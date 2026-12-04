@@ -15,7 +15,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { Button, Result, Space, Spin } from 'antd';
 import { ReloadOutlined, SyncOutlined } from './skins/icons';
 import { api } from './api/client';
-import type { AppInfo, MeInfo, SetupStatus } from './api/types';
+import type { AppInfo, SetupStatus } from './api/types';
 import { AppNameContext, AppVersionContext, DEFAULT_APP_NAME } from './appName';
 import Setup from './pages/Setup';
 import Login from './pages/Login';
@@ -162,7 +162,7 @@ export default function App() {
           return;
         }
         try {
-          await api.get<MeInfo>('/api/auth/me');
+          await api.get('/api/auth/me');
           setAuthed(true);
         } catch {
           setAuthed(false);

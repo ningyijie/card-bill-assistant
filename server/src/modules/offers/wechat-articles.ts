@@ -46,13 +46,14 @@ export interface WechatArticle { url: string; title: string; text: string }
 const tidy = (text: string) => text.replace(/[\t\p{Zs}]+/gu, ' ').trim();
 const heading = /^(?:#{1,6}\s*)?(?:[0-9]{1,2}\s*[、.．)）]|[（(][0-9]{1,2}[）)]|[一二三四五六七八九十]+、|[①②③④⑤⑥⑦⑧⑨⑩])|^#{1,6}\s+/;
 const promo = /优惠|立减|满减|满\s*\d+(?:\.\d+)?\s*元?\s*减|返现|打折|\d折|兑换|抢兑|领券|优惠券|代金券|消费达标|报名|立减金|积分|团办|抽奖|返刷卡金|支付有礼/;
+const isTag = (node: ReturnType<typeof parseDocument>['children'][number]) => 'name' in node && 'children' in node;
 
 function textFromHtml(html: string) {
   const document = parseDocument(html);
   const parts: string[] = [];
   const visit = (node: (typeof document.children)[number]) => {
-    if (DomUtils.isText(node)) parts.push(node.data);
-    if (!DomUtils.isTag(node) || /^(?:script|style|noscript|svg|iframe|template|video|audio)$/.test(node.name)) return;
+    if (node.type === 'text') parts.push(node.data);
+    if (!isTag(node) || /^(?:script|style|noscript|svg|iframe|template|video|audio)$/.test(node.name)) return;
     const block = /^(?:div|p|section|br|article|tr|li|h[1-6]|blockquote)$/.test(node.name);
     if (block) parts.push('\n');
     if (/^(?:li|h[1-6])$/.test(node.name)) parts.push('# ');
@@ -115,15 +116,15 @@ export function parseWechatPage(url: string, html: string): WechatArticle | unde
 
 export function parseWechatFeed(xml: string) {
   const document = parseDocument(xml, { xmlMode: true });
-  const root = document.children.find(DomUtils.isTag);
-  const channel = root?.name === 'rss' ? root.children.filter(DomUtils.isTag).find((tag) => tag.name === 'channel') : root;
+  const root = document.children.find(isTag);
+  const channel = root?.name === 'rss' ? root.children.filter(isTag).find((tag) => tag.name === 'channel') : root;
   if (!channel || !['channel', 'feed'].includes(channel.name)) throw new Error('该地址没有返回有效的 RSS 或 Atom 订阅');
 
   const articles: WechatArticle[] = [];
   const missingArticles: { url?: string; title?: string }[] = [];
-  for (const item of channel.children.filter(DomUtils.isTag)) {
+  for (const item of channel.children.filter(isTag)) {
     if (!['item', 'entry'].includes(item.name)) continue;
-    const fields = item.children.filter(DomUtils.isTag);
+    const fields = item.children.filter(isTag);
     const field = (name: string) => {
       const node = fields.find((tag) => tag.name === name);
       return node ? DomUtils.textContent(node).trim() : '';

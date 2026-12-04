@@ -334,7 +334,7 @@
 }
 
 /* React 手机模板在 1024px 以下启用，结果列表的触控和防溢出规则与之保持一致。 */
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .mobile-parser-submit-item.ant-form-item {
     margin-bottom: 0;
   }

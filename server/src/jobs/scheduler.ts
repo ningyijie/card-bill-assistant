@@ -13,6 +13,7 @@ import { refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshWechatFeed } from '../modules/offers/wechat-source';
 import { refreshWereadCollection } from '../modules/offers/wechat-weread-collection';
+import { runOccurrenceJob, waitForOccurrenceJob } from './occurrence-job';
 
 /** pending 发送预占的租约；进程中断后超过该时长可由下一次任务原子接管。 */
 const NOTIFY_PENDING_LEASE_MS = 15 * 60 * 1000;
@@ -42,6 +43,8 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   });
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
 
+  await runOccurrenceJob(new Date(), { force: true });
+  if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
   const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents] = await Promise.all([
     collectTodayEvents(),
     collectAnnualFeeReminderEvents(),
@@ -200,19 +203,20 @@ export async function runSchedulerTick(now: Date = new Date()): Promise<void> {
   }
 }
 
-/** 每分钟进入同一调度器；是否执行由运行状态和原有业务时刻共同决定。 */
+/** 每十分钟对齐钟表检查。上一轮拉信仍在进行时，期次任务也能按自己的时刻运行。 */
 export function startScheduler(): void {
   if (scheduledTask) return;
-  scheduledTask = cron.schedule('* * * * *', () => {
+  scheduledTask = cron.schedule('*/10 * * * *', () => {
+    void runOccurrenceJob();
     if (activeScheduledRuns.size > 0) return;
     trackScheduledRun(() => runSchedulerTick().catch(() => console.error('[cron] 调度检查失败，将在后续调度中重试')));
-  });
-  console.log(`[cron] 调度器已启动：每日 ${config.reminderHour}:00 邮箱同步和提醒推送，每 2 小时年费检查，升级等待每分钟检查`);
+  }, { timezone: 'Asia/Shanghai' });
+  console.log(`[cron] 调度器已启动：每十分钟检查，零点生成期次，每日 ${config.reminderHour}:00 邮箱同步和提醒推送，每 2 小时检查年费`);
 }
 
 /** 先切换升级状态阻止新业务，再等待已进入的同步/推送收尾，保留定时器运行。 */
 export async function waitForScheduledJobs(): Promise<void> {
-  if (activeScheduledRuns.size > 0) await Promise.allSettled([...activeScheduledRuns]);
+  await Promise.allSettled([...activeScheduledRuns, waitForOccurrenceJob()]);
 }
 
 /** 仅在进程退出时释放定时器。 */

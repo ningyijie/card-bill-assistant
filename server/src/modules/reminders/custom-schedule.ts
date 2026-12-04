@@ -2,6 +2,7 @@ import {
   addDays,
   dayOfMonthClamped,
   fromYmd,
+  isValidYmd,
   lastDayOfMonth,
   monthParts,
   shanghaiMidnight,
@@ -160,7 +161,9 @@ export function scheduleFromInput(input: {
   endDate?: Date | string | null;
 }): CustomScheduleLike {
   const parse = (value: Date | string): Date =>
-    typeof value === 'string' ? fromYmd(value.slice(0, 10)) : shanghaiMidnight(value);
+    typeof value === 'string'
+      ? (isValidYmd(value) ? fromYmd(value) : shanghaiMidnight(new Date(value)))
+      : shanghaiMidnight(value);
   return {
     type: input.type,
     interval: input.interval,

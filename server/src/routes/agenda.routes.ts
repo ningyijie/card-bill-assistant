@@ -1,12 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { today } from '../lib/dates';
-import { asyncHandler } from '../lib/errors';
+import { addDays, isValidYm, today } from '../lib/dates';
+import { asyncHandler, MAX_INT32, MAX_PAGE } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { loadLedgerData } from '../modules/bills/ledger-data';
-import { materializeCustomReminderOccurrences, occurrenceToView } from '../modules/reminders/custom-occurrences';
-import { buildBillsByCard, collectTodayEvents, collectUpcoming, type CustomReminderLike } from '../modules/reminders/reminder.engine';
+import { occurrenceToView } from '../modules/reminders/custom-occurrences';
+import { buildBillsByCard, collectTodayEvents, collectUpcoming } from '../modules/reminders/reminder.engine';
 import {
   billItem, cardBillView, groupAgendaHistory, occurrenceItem, summarizeAgenda, todayItems, upcomingItems,
 } from '../modules/bills/agenda';
@@ -14,16 +14,19 @@ import {
 const router = Router();
 router.use(requireAuth);
 
+const queryPositiveInt = z.union([z.string().regex(/^\d+$/).transform(Number), z.number()])
+  .pipe(z.number().int().positive().max(MAX_INT32));
+
 const querySchema = z.object({
   view: z.enum(['open', 'today', 'upcoming', 'history']).default('open'),
-  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  period: z.string().refine(isValidYm, '非法账单期次').optional(),
   bank: z.string().trim().max(64).optional(),
-  cardId: z.coerce.number().int().positive().optional(),
+  cardId: queryPositiveInt.optional(),
   cardIds: z.string().regex(/^\d+(,\d+)*$/).transform((value) => [...new Set(value.split(',').map(Number))])
-    .pipe(z.array(z.number().int().positive()).min(1).max(50)).optional(),
+    .pipe(z.array(z.number().int().positive().max(MAX_INT32)).min(1).max(50)).optional(),
   kind: z.enum(['credit_bill', 'fixed_bill', 'dynamic_bill', 'general', 'statement', 'fee', 'repayment']).optional(),
   q: z.string().trim().max(100).optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 }).refine((input) => !(input.cardId && input.cardIds), '卡片筛选条件不能同时使用');
 
@@ -31,17 +34,18 @@ router.get('/', asyncHandler(async (req, res) => {
   const input = querySchema.parse(req.query);
   const now = today();
   const includeCustom = input.cardId == null && input.cardIds == null && !input.bank;
-  if (includeCustom) await materializeCustomReminderOccurrences(now);
-  const [snapshot, occurrences, reminders, events] = await Promise.all([
+  const occurrenceScope = input.view === 'upcoming'
+    ? { reminder: { enabled: true }, targetDate: { gte: now, lte: addDays(now, 30) } }
+    : { availableDate: { lte: now } };
+  const [snapshot, occurrences, events] = await Promise.all([
     loadLedgerData(input, now),
-    includeCustom ? prisma.customReminderOccurrence.findMany({ where: { suspended: false } }) : Promise.resolve([]),
-    input.view === 'upcoming' && includeCustom ? prisma.customReminder.findMany() : Promise.resolve([]),
+    includeCustom ? prisma.customReminderOccurrence.findMany({ where: { suspended: false, ...occurrenceScope } }) : Promise.resolve([]),
     input.view === 'today' ? collectTodayEvents() : Promise.resolve(null),
   ]);
   const base = [
     ...snapshot.rows.map((row) => billItem(cardBillView(row), row.id == null
       ? [row.cardId] : snapshot.billById.get(row.id)?.linkedCardIds ?? [row.cardId])),
-    ...occurrences.map((row) => occurrenceItem(row, now)),
+    ...occurrences.filter(row => row.availableDate <= now).map(row => occurrenceItem(row, now)),
   ];
   let items = base;
   if (input.view === 'open') items = base.filter((item) => !item.completed && item.action !== 'none');
@@ -54,9 +58,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const owner = new Map(snapshot.allCards.map((card) => [card.id, card]));
     items = upcomingItems(base, collectUpcoming(
       reminderCards, buildBillsByCard(snapshot.bills.filter((bill) => !owner.get(bill.cardId)?.hidden)),
-      reminders.map((reminder) => ({ ...reminder, daysBefore: (reminder.daysBefore as number[]) ?? [],
-        fixedAmount: reminder.fixedAmount == null ? null : Number(reminder.fixedAmount) })) as CustomReminderLike[],
-      now, 30, occurrences.map(occurrenceToView),
+      occurrences.map(occurrenceToView), now, 30,
     ));
   }
   const cardById = new Map(snapshot.allCards.map((card) => [card.id, card]));

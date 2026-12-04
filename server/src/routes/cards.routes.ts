@@ -2,13 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client';
 import { prisma } from '../lib/prisma';
-import { ApiError, asyncHandler } from '../lib/errors';
+import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { withValidPin } from '../modules/auth/auth.service';
 import { decrypt, encrypt } from '../lib/crypto';
 import { computeCycle } from '../modules/reminders/reminder.engine';
 import { lastPassedCycle, openMissingCycle } from '../modules/bills/ledger';
-import { fromYmd, monthParts, today } from '../lib/dates';
+import { fromYmd, isValidYmd, monthParts, today } from '../lib/dates';
 import { allCardGroups, recomputePrimary } from '../lib/card-groups';
 import { reconcileUnfinishedPlaceholderCards } from '../lib/card-placeholders';
 import { annualFeeReviewStatuses, annualFeeSettlementModes, loadAnnualFeeTracking } from '../modules/bills/annual-fee-tracking';
@@ -26,6 +26,7 @@ router.use(requireAuth);
 const annualFeeDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, '年费收取日格式应为 YYYY-MM-DD')
+  .refine(isValidYmd, '非法日历日期')
   .nullable()
   .optional();
 
@@ -353,7 +354,7 @@ router.put('/:id/spend-progress/:ruleId', asyncHandler(async (req, res) => {
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '卡片 ID');
     const card = await prisma.card.findUnique({ where: { id } });
     if (!card || card.hidden) throw new ApiError(404, '卡档案不存在');
     const bills = await prisma.bill.findMany({
@@ -426,7 +427,7 @@ router.get(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '卡片 ID');
     const card = await prisma.card.findUnique({ where: { id } });
     if (!card || card.hidden) throw new ApiError(404, '卡档案不存在');
     const input = cardUpdateSchema.parse(req.body);
@@ -542,7 +543,7 @@ router.put(
 router.post(
   '/:id/primary',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '卡片 ID');
     const card = await prisma.card.findUnique({ where: { id } });
     if (!card || card.hidden) throw new ApiError(404, '卡档案不存在');
     if (card.status !== 'active') throw new ApiError(400, '已冻结或已注销的卡不能设为优先展示');
@@ -571,13 +572,20 @@ router.post(
 router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '卡片 ID');
     const card = await prisma.card.findUnique({ where: { id } });
     if (!card || card.hidden) throw new ApiError(404, '卡档案不存在');
     await prisma.$transaction(async (tx) => {
+      const cascaded = await tx.card.findMany({
+        where: { OR: [{ id }, { businessPrimaryId: id }] },
+        select: { id: true },
+      });
+      const feeKeys = [...new Set([id, ...cascaded.map((c) => c.id)])].map((cid) => `dashboard.fee.${cid}`);
       await tx.card.delete({ where: { id } });
+      await tx.appSetting.deleteMany({ where: { key: { in: feeKeys } } });
       await cleanupOrphanSharedTransactions(tx);
     });
+    await recomputePrimary();
     res.json({ ok: true });
   }),
 );
@@ -597,7 +605,7 @@ const secretSchema = z
 router.post(
   '/:id/secret',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '卡片 ID');
     const input = secretSchema.parse(req.body);
     await withValidPin(input.pin, async (key, tx) => {
       const card = await tx.card.findUnique({ where: { id } });
@@ -647,7 +655,7 @@ router.post(
 router.post(
   '/:id/secret/view',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '卡片 ID');
     const secrets = await withValidPin(req.body?.pin, async (key, tx) => {
       const card = await tx.card.findUnique({ where: { id } });
       if (!card || card.hidden) throw new ApiError(404, '卡档案不存在');

@@ -1,4 +1,4 @@
-import { fromYmd, ymd } from '../../lib/dates';
+import { fromYmd, isValidYmd } from '../../lib/dates';
 
 export interface ScreenshotTransaction {
   date: string;
@@ -28,7 +28,7 @@ function dateValue(value?: string): string | undefined {
   const m = value?.match(new RegExp(datePattern));
   if (!m) return undefined;
   const result = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  return Number.isFinite(fromYmd(result).getTime()) && ymd(fromYmd(result)) === result ? result : undefined;
+  return isValidYmd(result) ? result : undefined;
 }
 
 function moneyValue(value: string): number {
