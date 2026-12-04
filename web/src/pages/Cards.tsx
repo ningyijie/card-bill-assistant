@@ -245,6 +245,7 @@ function PalettePicker({ value, onChange }: {
 
 function CardForm({
   initial,
+  annualFeeOnly = false,
   restoreDraft,
   onDraftChange,
   onOk,
@@ -252,6 +253,7 @@ function CardForm({
   confirmLoading,
 }: {
   initial?: CardRow | null;
+  annualFeeOnly?: boolean;
   restoreDraft: CardFormDraft | null;
   onDraftChange: (draft: CardFormDraft) => void;
   onOk: (values: Partial<CardInput>) => void;
@@ -260,7 +262,11 @@ function CardForm({
 }) {
   const { isMobile } = useResponsive();
   const [form] = Form.useForm<CardFormValues>();
-  const baseline = useRef(cardFormInitialValues(initial)).current;
+  const initialValues = cardFormInitialValues(initial);
+  const baseline = useRef(annualFeeOnly ? {
+    annualFeeDate: initialValues.annualFeeDate,
+    annualFeePolicy: initialValues.annualFeePolicy,
+  } : initialValues).current;
   const formInitialValues = useRef({
     ...baseline,
     ...definedCardDraft(restoreDraft?.values),
@@ -348,7 +354,8 @@ function CardForm({
     </div>
   );
 
-  const title = initial ? `编辑卡片 - ${cardDisplayLabel(initial)}` : '新增卡片';
+  const actionTitle = annualFeeOnly ? '编辑年费' : initial ? '编辑卡片' : '新增卡片';
+  const title = initial ? `${actionTitle} - ${cardDisplayLabel(initial)}` : actionTitle;
   const requestClose = () => {
     if (confirmLoading) return;
     if (restoreDraft?.dirty) {
@@ -368,6 +375,12 @@ function CardForm({
       }
       onFinish={(v) => {
         const annualFeeDate = v.annualFeeDate ? v.annualFeeDate.format('YYYY-MM-DD') : null;
+        const feeDateUpdate = initial && annualFeeDate === (baseline.annualFeeDate?.format('YYYY-MM-DD') ?? null)
+          ? undefined : annualFeeDate;
+        if (annualFeeOnly) {
+          onOk({ annualFeeDate: feeDateUpdate, annualFeePolicy: v.annualFeePolicy ?? null });
+          return;
+        }
         const profile = normalizedCardRewardProfile(v.rewardProfile);
         const rewardProfile = JSON.stringify(profile) === JSON.stringify(normalizedCardRewardProfile(baseline.rewardProfile))
           ? undefined : profile;
@@ -375,7 +388,7 @@ function CardForm({
           onOk({
             ...(initial.businessRole === 'supplementary' ? { holderName: v.holderName } : {}),
             nickname: v.nickname,
-            annualFeeDate,
+            annualFeeDate: feeDateUpdate,
             annualFeePolicy: v.annualFeePolicy,
             rewardProfile,
             colorPalette: v.colorPalette ?? null,
@@ -387,13 +400,14 @@ function CardForm({
           ...(initial ? { cardLast4: undefined } : {}),
           dueDay: v.dueRule === 'fixed' ? v.dueDay ?? null : null,
           dueOffsetDays: v.dueRule === 'offset' ? v.dueOffsetDays ?? null : null,
-          annualFeeDate,
+          annualFeeDate: feeDateUpdate,
           rewardProfile,
           colorPalette: v.colorPalette ?? null,
         });
       }}
     >
       <Row gutter={[24, 20]} className="cards-edit-sections">
+        {!annualFeeOnly && <>
         {/* 左栏：基础信息 */}
         <Col xs={24} lg={isMobile ? 24 : 12}>
           <h3 className="cards-edit-section-title">基础信息</h3>
@@ -441,13 +455,6 @@ function CardForm({
               </Form.Item>
               <Form.Item label="归属主卡">
                 <Input readOnly value={withCardNickname(`尾号 ${initial.businessPrimaryCardLast4 ?? '----'}`, initial.businessPrimaryCardNickname)} />
-              </Form.Item>
-              <Form.Item
-                name="annualFeeDate"
-                label="年费收取日（可选）"
-                tooltip="每年该日期收取年费，也可由历史账单自动识别"
-              >
-                <DatePicker style={{ width: '100%' }} format="MM-DD" placeholder="如 03-15" />
               </Form.Item>
             </>
           ) : (
@@ -515,13 +522,6 @@ function CardForm({
               options={[5, 3, 2, 1, 0].map((n) => ({ value: n, label: n === 0 ? '当天' : `${n} 天前` }))}
             />
           </Form.Item>
-          <Form.Item
-            name="annualFeeDate"
-            label="年费收取日（可选）"
-            tooltip="每年该日期收取年费，将在年费出账前一期的还款日提醒；也可由历史账单自动识别"
-          >
-            <DatePicker style={{ width: '100%' }} format="MM-DD" placeholder="如 03-15" />
-          </Form.Item>
           </>
           )}
         </Col>
@@ -529,10 +529,32 @@ function CardForm({
           <h3 className="cards-edit-section-title">卡片权益（可选）</h3>
           <CardRewardFields />
         </Col>
+        </>}
         <Col span={24}>
-          <h3 className="cards-edit-section-title">年费与消费跟踪（均可选）</h3>
+          {!annualFeeOnly && <h3 className="cards-edit-section-title">年费与消费跟踪（均可选）</h3>}
+          {initial?.officialProfile && <Space orientation="vertical" size={4} style={{ marginBottom: 12 }}>
+            <Space wrap>
+              <Tag color={initial.officialProfile.status === 'ready' ? 'green' : 'gold'}>
+                {initial.officialProfile.status === 'ready' ? '已查到官网资料' : initial.officialProfile.status === 'pending' ? '等待同步官网' : '官网资料待核对'}
+              </Tag>
+              {initial.officialProfile.url && <a href={initial.officialProfile.url} target="_blank" rel="noreferrer">查看官方产品页</a>}
+            </Space>
+            {initial.officialProfile.message && <Typography.Text type="secondary">{initial.officialProfile.message}</Typography.Text>}
+            {initial.officialProfile.annualFeeDetail && <details>
+              <summary>查看官网年费条款</summary>
+              <Typography.Paragraph style={{ whiteSpace: 'pre-line', marginBottom: 0 }}>
+                {initial.officialProfile.annualFeeDetail}
+              </Typography.Paragraph>
+            </details>}
+          </Space>}
           <Form.Item name="annualFeePolicy" rules={[{ validator: validateAnnualFeePolicy }]}>
-            <CardAnnualFeeFields />
+            <CardAnnualFeeFields chargeDate={(
+              <Form.Item name="annualFeeDate" label="年费收取日"
+                tooltip={billingEditable ? '也可由历史账单识别，并在年费出账前一期的还款日提醒'
+                  : '也可由历史账单自动识别'}>
+                <DatePicker style={{ width: '100%' }} format="MM-DD" placeholder="如 03-15" />
+              </Form.Item>
+            )} />
           </Form.Item>
         </Col>
       </Row>
@@ -551,8 +573,8 @@ function CardForm({
       </div>
     );
     return (
-      <MobileFlow title={initial ? '编辑卡片' : '新增卡片'} onBack={requestClose} footer={footer}>
-        <Card size="small" title={title} className="cards-mobile-flow-card">
+      <MobileFlow title={actionTitle} onBack={requestClose} footer={footer}>
+        <Card size="small" title={annualFeeOnly && initial ? cardDisplayLabel(initial) : title} className="cards-mobile-flow-card">
           {formContent}
         </Card>
         {leaveConfirm && (
@@ -576,8 +598,10 @@ function CardForm({
       onOk={() => form.submit()}
       onCancel={requestClose}
       confirmLoading={confirmLoading}
+      okText={annualFeeOnly ? '保存' : undefined}
       destroyOnHidden
-      width={WIDE_MODAL_WIDTH}
+      width={annualFeeOnly ? 700 : WIDE_MODAL_WIDTH}
+      style={annualFeeOnly ? { top: 40 } : undefined}
     >
       {leaveConfirm && <InlineConfirm title="放弃未保存的修改？" description="退出后本次修改不会保存。" confirmText="放弃修改" onConfirm={onCancel} onCancel={() => setLeaveConfirm(false)} />}
       {formContent}
@@ -1550,6 +1574,7 @@ export default function Cards() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<CardRow | null | undefined>(undefined); // undefined=关闭, null=新增
+  const [annualFeeOnly, setAnnualFeeOnly] = useState(false);
   const [cardDraft, setCardDraft] = useState<CardFormDraft | null>(null);
   /** PIN 验证通过后进入卡信息完善流程（PIN 仅在 SecretModal 内存活） */
   const [secretCard, setSecretCard] = useState<ResponsiveSecretTarget | null>(null);
@@ -2020,10 +2045,11 @@ export default function Cards() {
     );
   };
 
-  const openEditing = (card: CardRow | null) => {
+  const openEditing = (card: CardRow | null, feeOnly = false) => {
     if (groupModalKey && card) setGroupDetailCardId(card.id);
     setRevealed(null);
     setCardDraft(null);
+    setAnnualFeeOnly(feeOnly);
     setEditing(card);
   };
 
@@ -2103,11 +2129,14 @@ export default function Cards() {
         showBusinessRole={shouldShowBusinessRole(group.cards, plain)}
       />
       {card.annualFeePolicy ? (
-        <CardAnnualFeeSummary policy={card.annualFeePolicy} onEdit={() => openEditing(card)}
+        <CardAnnualFeeSummary policy={card.annualFeePolicy} onEdit={() => openEditing(card, true)}
           onTrack={() => setAnnualFeeTrackingCardId(card.id)}
           onSpendProgress={() => setSpendProgressCardId(card.id)} />
       ) : (
-        <Button type="link" size="small" onClick={() => setAnnualFeeTrackingCardId(card.id)}>年费减免记录</Button>
+        <>
+          <Button type="link" size="small" onClick={() => openEditing(card, true)}>设置年费</Button>
+          <Button type="link" size="small" onClick={() => setAnnualFeeTrackingCardId(card.id)}>年费减免记录</Button>
+        </>
       )}
     </>
   );
@@ -2242,8 +2271,9 @@ export default function Cards() {
   if (isMobile && editing !== undefined) {
     return withAbnormalFlow(
       <CardForm
-        key={editing?.id ?? 'new'}
+        key={annualFeeOnly ? `fee-${editing?.id}` : editing?.id ?? 'new'}
         initial={editing}
+        annualFeeOnly={annualFeeOnly}
         restoreDraft={cardDraft}
         onDraftChange={setCardDraft}
         onOk={submit}
@@ -2480,8 +2510,9 @@ export default function Cards() {
 
       {editing !== undefined && (
         <CardForm
-          key={editing?.id ?? 'new'}
+          key={annualFeeOnly ? `fee-${editing?.id}` : editing?.id ?? 'new'}
           initial={editing}
+          annualFeeOnly={annualFeeOnly}
           restoreDraft={cardDraft}
           onDraftChange={setCardDraft}
           onOk={submit}

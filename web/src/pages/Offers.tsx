@@ -9,6 +9,7 @@ import { displayDate } from '../lib/displayDate';
 import { formatMoney } from '../lib/money';
 import { useResource } from '../lib/useResource';
 import { OfferEditor } from './offers/OfferEditor';
+import { CommunityOfferMatches, CommunityOfferSettings } from './offers/CommunityOffers';
 import { WechatOfferSources } from './offers/WechatOfferSources';
 import { WechatSubscriptions } from './offers/WechatSubscriptions';
 import { WechatSyncRuns } from './offers/WechatSyncRuns';
@@ -16,11 +17,12 @@ import type { WechatRunFilter } from './offers/WechatSyncRuns';
 import { OfferRecordEditor } from './offers/OfferPreferences';
 import type { RecordTarget } from './offers/OfferPreferences';
 import { discountTypes, paymentChannels } from './offers/types';
-import type { CatalogOffer, OfferCandidate, OfferCard, OfferCatalog, OfferFilters, OfferRecord, OfferRule, OfferSearchResult, OfferSource } from './offers/types';
+import type { CatalogOffer, CommunityOfferLead, OfferCandidate, OfferCard, OfferCatalog, OfferFilters, OfferRecord, OfferRule, OfferSearchResult, OfferSource } from './offers/types';
 import './offers/offers.css';
 
 const yuan = (amount: number) => formatMoney(amount, 'CNY');
 const paymentOptions = Object.entries(paymentChannels).map(([value, label]) => ({ value, label }));
+const businessDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
 const statusInfo = {
   ready: { name: '规则匹配', color: 'green' },
   action: { name: '先领取或兑换', color: 'blue' },
@@ -160,14 +162,27 @@ export default function Offers() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [sourceBusy, setSourceBusy] = useState<string>();
-  const [editor, setEditor] = useState<{ kind: OfferRule['kind']; offer?: CatalogOffer; merchant?: string }>();
+  const [editor, setEditor] = useState<{ kind: OfferRule['kind']; offer?: CatalogOffer; merchant?: string; lead?: CommunityOfferLead }>();
   const [record, setRecord] = useState<RecordTarget>();
   const [archive, setArchive] = useState<CatalogOffer>();
   const [history, setHistory] = useState<CatalogOffer>();
   const [articleSource, setArticleSource] = useState<string>();
   const [wechatRunFilter, setWechatRunFilter] = useState<WechatRunFilter>();
   const [offerCard, setOfferCard] = useState<number>();
+  const [cardSyncBusy, setCardSyncBusy] = useState(false);
   const [selectedTrackCards, setSelectedTrackCards] = useState<Record<number, number>>({});
+  const selectedProduct = cards.find(({ id }) => id === offerCard)?.profile.product;
+  const today = businessDate.format(new Date());
+  const cardOffers = library.flatMap((offer) => {
+    const { rule, review, applicableCardIds } = offer;
+    if (review === 'archived' || (review === 'ready' && rule.endsOn && rule.endsOn < today)) return [];
+    const matchedIds = cards.filter((card) => {
+      if (!applicableCardIds.includes(card.id) || (offerCard != null && offerCard !== card.id)) return false;
+      if (rule.cardIds.includes(card.id)) return true;
+      return review === 'ready' && (rule.bankName || (rule.product && card.profile.product) || (rule.network && card.profile.network));
+    }).map((card) => card.id);
+    return matchedIds.length ? [{ ...offer, applicableCardIds: matchedIds }] : [];
+  });
   const locking = useRef(false);
   const refresh = () => { void catalog.refresh(); };
   const lastQuery = useRef<OfferSearchResult['query'] | null>(null);
@@ -213,20 +228,46 @@ export default function Offers() {
     finally { setSourceBusy(undefined); void sources.refresh(); }
   }
 
+  async function syncSelectedCard() {
+    if (offerCard == null || cardSyncBusy) return;
+    setCardSyncBusy(true);
+    try {
+      const result = await api.post<{ sources: number; updated: number; failed: string[]; official?: { status: string; message?: string } }>(`/api/offers/cards/${offerCard}/refresh-sources`);
+      if (result.official?.status === 'ready' || result.official?.status === 'needs_review') {
+        message.success('已同步卡片官网资料，可在卡片设置中查看年费依据');
+      } else if (!result.sources) message.info(result.official?.message ?? '这张卡暂无对应的官网来源。可以在编辑卡片中填写卡产品名称。');
+      else if (result.failed.length) message.warning(`已更新 ${result.updated} 条。暂时无法读取 ${result.failed.join('、')}`);
+      else message.success(result.updated ? `已更新 ${result.updated} 条活动或权益` : '官网资料没有变化');
+      refresh();
+    } catch (reason) { message.error(reason instanceof Error ? reason.message : '卡片官网资料同步失败'); }
+    finally { setCardSyncBusy(false); }
+  }
+
   function libraryCards(items: CatalogOffer[], favorite = false, showCards = false) {
-    if (!items.length) return <Empty description={showCards ? '暂无匹配这类卡片的优惠' : favorite ? '还没有收藏的活动' : '暂无权益或活动'} />;
+    if (!items.length) return <Empty description={showCards ? '暂无匹配所选卡片的活动或权益' : favorite ? '还没有收藏的活动' : '暂无权益或活动'} />;
     return <div className="offers-results-grid">
       {items.map((offer) => {
         const applicable = cards.filter((card) => offer.applicableCardIds.includes(card.id));
         const selected = applicable.find((card) => card.id === selectedTrackCards[offer.id]) ?? applicable[0];
+        const { rule } = offer;
         return <Card key={offer.id} size="small" title={offer.rule.title}
           extra={<Space size={4} wrap>
+            {showCards && <Tag>{rule.kind === 'benefit' ? '卡片权益' : '限时活动'}</Tag>}
             {offer.sourceKey?.startsWith('wechat:') && <Tag>公众号</Tag>}
             {offer.review !== 'ready' && <Tag>{offer.review === 'draft' ? '待核对' : '已归档'}</Tag>}
           </Space>}>
           <Flex vertical gap={8}>
-            {showCards && <Space size={[4, 6]} wrap>{applicable.map((card) => <Tag key={card.id}>{cardDisplayLabel(card)}</Tag>)}</Space>}
-            {showCards && offer.rule.merchants.length > 0 && <Typography.Text type="secondary">{offer.rule.merchants.join('、')}</Typography.Text>}
+            {showCards && <Space size={[4, 6]} wrap>{applicable.map((card) => {
+              const state = offer.records.find((item) => item.cardId === card.id)?.state;
+              const missingProfile = !rule.cardIds.includes(card.id) && ((rule.product && !card.profile.product) || (rule.network && !card.profile.network));
+              const check = missingProfile ? '核对卡种或卡组织' : state?.eligible === false ? '未达资格'
+                : (rule.needsEligibility || rule.spendRuleId) && state?.eligible !== true ? '资格待核对' : '';
+              return <Tag key={card.id} color={check ? 'gold' : undefined}>
+                {cardDisplayLabel(card)}{check && ` · ${check}`}
+              </Tag>;
+            })}</Space>}
+            {showCards && !offer.sourceKey?.startsWith('card-') && offer.rule.merchants.length > 0 &&
+              <Typography.Text type="secondary">{offer.rule.merchants.join('、')}</Typography.Text>}
             <RuleDetails rule={offer.rule} verifiedAt={offer.verifiedAt} />
             {favorite && offer.records.filter(({ state }) => state.favorite).map(({ cardId, state }) => {
               const card = cards.find((item) => item.id === cardId);
@@ -253,9 +294,9 @@ export default function Offers() {
 
   const searchForm = (byQuestion: boolean) => <Card className="offers-search-panel">
     <Form<OfferFilters & { text: string }> layout="vertical" onFinish={(value) => void lookup(value, byQuestion)}>
-      <Form.Item name="text" label={byQuestion ? '你想买什么或去哪儿消费' : '商户名称'} rules={[{ required: true, whitespace: true }]}>
+      <Form.Item name="text" label={byQuestion ? '你想买什么或去哪儿消费' : '商户名称或卡种'} rules={[{ required: true, whitespace: true }]}>
         {byQuestion ? <Input.TextArea maxLength={240} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="比如：今晚吃海底捞，用哪张卡？" />
-          : <Input maxLength={80} placeholder="如 海底捞、奈雪" />}
+          : <Input maxLength={80} placeholder="如 海底捞、华夏Safari" />}
       </Form.Item>
       {byQuestion && catalog.data?.ollamaEnabled && <Typography.Paragraph type="secondary">复杂问法可由本地模型识别商户。</Typography.Paragraph>}
       <Collapse size="small" items={[{ key: 'filters', label: '城市、日期、预算（选填）',
@@ -278,12 +319,16 @@ export default function Offers() {
     { key: 'benefits', label: '我的权益', children: libraryCards(library.filter((item) => item.rule.kind === 'benefit')) },
     { key: 'card-offers', label: '我的卡优惠', children: <Flex vertical gap={12}>
       <Flex justify="space-between" align="center" wrap gap={8}>
-        <Select<number> allowClear value={offerCard} onChange={setOfferCard} style={{ minWidth: 168 }} aria-label="筛选适用卡片"
-          placeholder="全部持有卡片" options={cards.map((card) => ({ value: card.id, label: cardDisplayLabel(card) }))} />
-        {catalog.data?.ollamaEnabled === false && <Typography.Text type="secondary">本地 AI 未配置，当前用规则提取明确的优惠。</Typography.Text>}
+        <Space wrap>
+          <Select<number> allowClear value={offerCard} onChange={setOfferCard} style={{ minWidth: 168 }} aria-label="筛选适用卡片"
+            placeholder="全部持有卡片" options={cards.map((card) => ({ value: card.id, label: cardDisplayLabel(card) }))} />
+          {offerCard != null && <Button loading={cardSyncBusy} onClick={() => void syncSelectedCard()}>同步此卡官网</Button>}
+          {selectedProduct && <Button loading={busy} onClick={() => {
+            setTab('search'); void lookup({ text: selectedProduct }, false);
+          }}>搜索此卡的社区优惠</Button>}
+        </Space>
       </Flex>
-      {libraryCards(library.filter(({ rule, review, applicableCardIds }) => rule.kind === 'activity' && review !== 'archived'
-        && rule.cardIds.length > 0 && (offerCard == null ? applicableCardIds.length > 0 : applicableCardIds.includes(offerCard))), false, true)}
+      {libraryCards(cardOffers, false, true)}
     </Flex> },
     { key: 'saved', label: '已收藏', children: libraryCards(library.filter((item) => item.review === 'ready' && item.records.some((row) => row.state.favorite)), true) },
     { key: 'manage', label: '维护活动', children: <Flex vertical gap={12}>
@@ -299,6 +344,7 @@ export default function Offers() {
           setWechatRunFilter({ source: 'weread', account, accountId }); setTab('wechat-runs');
         }} />
         <Collapse items={[{ key: 'werss', label: '外部 WeRSS（可选）', children: <WechatOfferSources onImported={refresh} /> }]} />
+        <Collapse items={[{ key: 'community', label: '小红书和什么值得买', children: <CommunityOfferSettings /> }]} />
       </>}
       <Flex justify="space-between" align="center" wrap gap={6}>
         <Typography.Text strong>银行官网活动来源</Typography.Text>
@@ -311,12 +357,12 @@ export default function Offers() {
           <Space wrap>
             <Switch checked={source.enabled} disabled={Boolean(sourceBusy)} aria-label={`${source.name}自动同步`}
               onChange={(enabled) => void sourceChange(source, enabled)} />
-            <Typography.Text>每日同步</Typography.Text>
+            <Typography.Text>{source.referenceOnly ? '自动收录官网资料' : '每日同步'}</Typography.Text>
             <Button size="small" loading={sourceBusy === source.key} disabled={Boolean(sourceBusy && sourceBusy !== source.key)}
-              onClick={() => void sourceChange(source)}>立即刷新</Button>
+              onClick={() => void sourceChange(source)}>{source.referenceOnly ? '收录资料' : '立即刷新'}</Button>
             <a href={source.url} target="_blank" rel="noreferrer">官方来源</a>
           </Space>
-          <Typography.Text type="secondary">{source.lastSuccess ? `最近同步 ${displayDate(source.lastSuccess, { time: true })}` : '尚未同步'}</Typography.Text>
+          <Typography.Text type="secondary">{source.lastSuccess ? `${source.referenceOnly ? '已收录' : '最近同步'} ${displayDate(source.lastSuccess, { time: true })}` : '尚未同步'}</Typography.Text>
           {source.error && <Alert type="warning" title={source.error} />}
         </Flex>
       </Card>)}
@@ -367,9 +413,13 @@ export default function Offers() {
               <Button onClick={() => setEditor({ kind: 'activity', merchant: answer.query.merchant })}>录入银行 App 中的活动</Button>
             </Space>
           </Empty>}
+          <CommunityOfferMatches merchant={answer.query.merchant} onConfigure={() => setTab('sources')} onDraft={(lead) => {
+            const merchant = cards.some(({ profile }) => profile.product === answer.query.merchant) ? undefined : answer.query.merchant;
+            setEditor({ kind: 'activity', merchant, lead });
+          }} />
         </>}
       </>}
-      {editor && <OfferEditor offer={editor.offer} kind={editor.kind} merchant={editor.merchant} cards={cards} library={library} close={() => setEditor(undefined)}
+      {editor && <OfferEditor offer={editor.offer} kind={editor.kind} merchant={editor.merchant} lead={editor.lead} cards={cards} library={library} close={() => setEditor(undefined)}
         afterSave={(kind) => { refreshQuery(); setTab(kind === 'benefit' ? 'benefits' : 'manage'); }} />}
       {record && <OfferRecordEditor target={record} close={() => setRecord(undefined)} saved={refreshQuery} />}
       {history && <OfferHistory offer={history} close={() => setHistory(undefined)} />}

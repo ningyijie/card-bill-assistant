@@ -2,6 +2,7 @@ import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/errors';
 import { today } from '../../lib/dates';
 import { buildAnnualFeeSpendEligibility, buildSpendProgress, readSpendRules } from './card-spend-tracking';
+import type { SpendRule } from './card-spend-tracking';
 import { unbilledScreenshotFilter } from './screenshot-reconcile';
 
 export async function spendCard(id: number) {
@@ -31,26 +32,32 @@ export async function spendStatementDates(cardId: number, primaryId: number | nu
 
 export async function loadCardSpendProgress(id: number) {
   const card = await spendCard(id);
-  const rules = readSpendRules(card.annualFeePolicy);
   const now = today();
-  if (rules.length === 0) {
-    return { tracks: [], annualFee: buildAnnualFeeSpendEligibility(card.annualFeePolicy, [], now) };
-  }
+  const tracks = await loadSpendTracks(card, readSpendRules(card.annualFeePolicy), now);
+  return { tracks, annualFee: buildAnnualFeeSpendEligibility(card.annualFeePolicy, tracks, now) };
+}
+
+export async function loadSpendTracks(
+  card: Pick<Awaited<ReturnType<typeof spendCard>>, 'id' | 'statementDay' | 'businessPrimaryId' | 'businessPrimary'>,
+  rules: SpendRule[],
+  now: Date,
+) {
+  if (rules.length === 0) return [];
   const currencyFilter = rules.some((rule) => rule.metric === 'count')
     ? {} : { currency: { in: [...new Set(rules.map((rule) => rule.currency))] } };
   const [transactions, confirmations, statementDates] = await Promise.all([
     prisma.billTransaction.findMany({
-      where: { cardId: id, ...currencyFilter,
+      where: { cardId: card.id, ...currencyFilter,
         OR: [{ billId: { not: null } }, { statementMailLog: { bills: { some: {} } } },
           ...(rules.some((rule) => rule.basis !== 'statement_month') ? [unbilledScreenshotFilter] : [])] },
       select: { amount: true, currency: true, description: true, transactionDate: true,
         bill: { select: { period: true } },
         statementMailLog: { select: { bills: { select: { period: true, currency: true } } } } },
     }),
-    prisma.cardSpendConfirmation.findMany({ where: { cardId: id, ruleId: { in: rules.map((rule) => rule.id) } } }),
-    rules.some((rule) => rule.basis === 'statement_month') ? spendStatementDates(id, card.businessPrimaryId) : new Map<string, Date>(),
+    prisma.cardSpendConfirmation.findMany({ where: { cardId: card.id, ruleId: { in: rules.map((rule) => rule.id) } } }),
+    rules.some((rule) => rule.basis === 'statement_month') ? spendStatementDates(card.id, card.businessPrimaryId) : new Map<string, Date>(),
   ]);
-  const tracks = buildSpendProgress(
+  return buildSpendProgress(
     rules,
     transactions.map((row) => {
       const sharedPeriods = new Set(row.statementMailLog?.bills.filter((bill) => bill.currency === row.currency).map((bill) => bill.period));
@@ -60,5 +67,4 @@ export async function loadCardSpendProgress(id: number) {
     confirmations.map((row) => ({ ...row, amount: Number(row.amount) })),
     now, card.businessPrimary?.statementDay ?? card.statementDay, statementDates,
   );
-  return { tracks, annualFee: buildAnnualFeeSpendEligibility(card.annualFeePolicy, tracks, now) };
 }

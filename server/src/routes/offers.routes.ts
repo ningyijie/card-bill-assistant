@@ -6,12 +6,14 @@ import { recognizeOfferScreenshot } from '../modules/bills/screenshot-upload';
 import { extractOfferIntent, ollamaEnabled, resolveMerchantWithOllama } from '../modules/offers/intent';
 import { cardProfileSchema, idSchema, offerQuerySchema, offerRecordSchema, offerWriteSchema, readCardProfile, readOfferRule } from '../modules/offers/rules';
 import { appliesToCard } from '../modules/offers/compare';
-import { knownOfferMerchants, offerCatalog, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
-import { initialOfferSources, offerSourceStatus, offerSources, refreshOfferSource } from '../modules/offers/sources';
+import { knownOfferMerchants, offerCatalog, rewardCards, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
+import { initialOfferSources, offerSourceStatus, offerSources, refreshCardProductSources, refreshOfferSource } from '../modules/offers/sources';
 import { configureWechatFeed, importWechatArticle, refreshWechatFeed, wechatFeedSettings, wechatFeedStatus, wechatImportSchema } from '../modules/offers/wechat-source';
 import { configureWereadCollection, pollWereadScan, refreshWereadCollection, revokeWereadScan,
   startWereadScan, unsubscribeWereadCollection, wereadCollectionStatus, wereadOtp, wereadSettings } from '../modules/offers/wechat-weread-collection';
 import { listWechatSyncRuns, wechatSyncRunQuery } from '../modules/offers/wechat-sync-runs';
+import { syncOfficialCard } from '../modules/offers/official-card-sync';
+import { communitySearchSettings, communitySearchStatus, searchCommunityOffers, setCommunitySearchToken } from '../modules/offers/community-offers';
 import { withTransactionRetry } from '../parsers/pipeline';
 import { requireAuth } from './middleware';
 
@@ -24,10 +26,11 @@ router.get('/catalog', asyncHandler(async (_req, res) => {
 }));
 
 async function lookup(query: z.infer<typeof offerQuerySchema>) {
-  const sources = initialOfferSources(query.merchant);
+  const cards = await rewardCards();
+  const sources = initialOfferSources(query.merchant, cards);
   const attempts = await Promise.allSettled(sources.map(({ key }) => refreshOfferSource(key, 'initial')));
   const syncIssues = sources.filter((_, index) => attempts[index].status === 'rejected').map(({ name }) => name);
-  return { ...await searchRewardOffers(query), syncIssues };
+  return { ...await searchRewardOffers(query, cards), syncIssues };
 }
 
 router.get('/search', asyncHandler(async (req, res) => {
@@ -49,6 +52,18 @@ router.post('/ask', asyncHandler(async (req, res) => {
   res.json({ ...result, interpretation: modelMerchant ? 'ollama' : 'local' });
 }));
 
+router.get('/community', asyncHandler(async (req, res) => {
+  const merchant = offerQuerySchema.shape.merchant.parse(req.query.merchant);
+  res.json(await searchCommunityOffers(merchant));
+}));
+router.get('/community/settings', asyncHandler(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await communitySearchStatus());
+}));
+router.put('/community/settings', asyncHandler(async (req, res) => {
+  await setCommunitySearchToken(communitySearchSettings.parse(req.body));
+  res.json({ ok: true });
+}));
+
 router.get('/sources', asyncHandler(async (_req, res) => { res.json(await offerSourceStatus()); }));
 router.put('/sources/:key', asyncHandler(async (req, res) => {
   const key = sourceKeySchema.parse(req.params.key);
@@ -58,6 +73,11 @@ router.put('/sources/:key', asyncHandler(async (req, res) => {
 }));
 router.post('/sources/:key/refresh', asyncHandler(async (req, res) => {
   res.json(await refreshOfferSource(sourceKeySchema.parse(req.params.key), 'manual'));
+}));
+router.post('/cards/:cardId/refresh-sources', asyncHandler(async (req, res) => {
+  const cardId = idSchema.parse(req.params.cardId);
+  const [curated, official] = await Promise.all([refreshCardProductSources(cardId), syncOfficialCard(cardId, true)]);
+  res.json({ ...curated, official: official && { status: official.status, message: official.message } });
 }));
 router.get('/werss', asyncHandler(async (_req, res) => { res.json(await wechatFeedStatus()); }));
 router.put('/werss', asyncHandler(async (req, res) => {

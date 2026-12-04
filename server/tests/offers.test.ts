@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const recordRows = vi.hoisted(() => vi.fn());
 const spendProgress = vi.hoisted(() => vi.fn());
 const sourceDb = vi.hoisted(() => ({ findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() }));
-vi.mock('../src/lib/prisma', () => ({ prisma: { cardOfferRecord: { findMany: recordRows }, rewardSource: sourceDb } }));
+const sourceTransaction = vi.hoisted(() => vi.fn());
+vi.mock('../src/lib/prisma', () => ({ prisma: {
+  cardOfferRecord: { findMany: recordRows }, rewardSource: sourceDb, $transaction: sourceTransaction,
+} }));
 vi.mock('../src/modules/bills/card-spend-service', () => ({ loadCardSpendProgress: spendProgress }));
 
 import { fromYmd } from '../src/lib/dates';
@@ -88,17 +91,51 @@ describe('权益与活动', () => {
 
 describe('银行活动来源', () => {
   afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
-  it('按明细和标题的日期交集导入中信活动，随机上限与最低价分开', () => {
-    const html = `<p>活动时间：2026年6月1日至2026年11月30日</p>
-      <div>微信满立减</div><p>满<strong>200元</strong>随机立减最高<strong>88元</strong></p>
-      <p>海底捞火锅</p><div>支付宝满立减</div>
-      <p>2026年11月1日至11月30日期间每日10点起</p>
-      <p>海底捞火锅：到海底捞门店线下消费，使用微信支付时可参与本优惠活动</p>`;
-    const parsed = parseOfficialOfferPage(offerSources[0], html);
-    expect(parsed).toHaveLength(1);
-    expect(parsed[0]).toMatchObject({ review: 'ready', rule: { startsOn: '2026-11-01', endsOn: '2026-11-30',
-      startsAt: '10:00', threshold: 200, discount: { type: 'random', max: 88 }, channels: ['wechat'], limited: true } });
-    expect(() => parseOfficialOfferPage(offerSources[0], '<p>无法显示此页</p>')).toThrow('页面结构已变');
+  const paymentPage = `<p>活动时间：2026年6月1日至2026年11月30日</p>
+    <section><div class="tit_j">微信满立减</div>
+      <div class="nr_j"><p class="tit1_j">满<strong>200元</strong>随机立减最高<strong>88元</strong></p>
+        <div class="li_j"><p>华润万家</p></div><div class="li_j"><p>海底捞火锅</p></div>
+        <!--<div class="li_j"><p>下线商户</p></div>--></div></section>
+    <section><div class="tit_j">支付宝满立减</div>
+      <div class="nr_j"><p class="tit1_j">满200元随机立减最高88元</p>
+        <div class="li_j"><p>中国石化</p></div></div></section>
+    <div class="rule_detail">
+      <p>2026年11月1日至11月30日期间每日10点起，每自然月可参与2次优惠。</p>
+      <p>1、满200随机减最高88元（微信支付）</p><p>2、满200随机减最高88元（支付宝）</p>
+      <p>3、满100随机减最高15元（微信支付）</p>
+      <p>(1)海底捞火锅：在门店使用微信支付。</p></div>`;
+
+  it('导入支付页中每个商户对应的渠道和档位，并使用细则的有效期', () => {
+    const parsed = parseOfficialOfferPage(offerSources[0], paymentPage);
+    expect(parsed.map(({ rule }) => rule.merchants[0])).toEqual(['华润万家', '海底捞火锅', '中国石化']);
+    expect(parsed.find(({ key }) => key === 'citic-365:haidilao:wechat')).toMatchObject({
+      review: 'ready', rule: { startsOn: '2026-11-01', endsOn: '2026-11-30', startsAt: '10:00', threshold: 200,
+        discount: { type: 'random', max: 88 }, channels: ['wechat'], limited: true, totalUses: 2,
+        entry: expect.stringContaining('在门店使用微信支付'),
+      },
+    });
+    expect(parsed[2].rule.channels).toEqual(['alipay']);
+    expect(() => parseOfficialOfferPage(offerSources[0], paymentPage.replace('支付宝满立减', '缺少支付宝'))).toThrow('支付宝商户列表');
+    expect(() => parseOfficialOfferPage(offerSources[0], '<p>无法显示此页</p>')).toThrow('缺少日期或档位细则');
+  });
+
+  it('中信来源重新读取已缓存的官网页，并停止推荐官网已移除的商户', async () => {
+    sourceDb.findUnique.mockResolvedValue({ etag: 'previous', lastModified: 'previous' });
+    sourceDb.upsert.mockResolvedValue({});
+    sourceDb.update.mockResolvedValue({});
+    const fetchPage = vi.fn(async (_url: string, _init: RequestInit) => new Response(paymentPage));
+    vi.stubGlobal('fetch', fetchPage);
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    sourceTransaction.mockImplementation(async (run) => run({
+      rewardOffer: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 1 }), updateMany },
+      rewardOfferMerchant: { deleteMany: vi.fn(), createMany: vi.fn() },
+    }));
+    expect(await refreshOfferSource('citic-365', 'manual')).toEqual({ updated: 4 });
+    expect(fetchPage.mock.calls[0][1].headers).not.toHaveProperty('If-None-Match');
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { review: 'ready', sourceKey: { startsWith: 'citic-365:', notIn: expect.arrayContaining(['citic-365:haidilao:wechat']) } },
+      data: { review: 'draft', verifiedAt: null, fingerprint: null },
+    });
   });
 
   it('官网目录只收本站活动链接并存为待核对草稿', () => {
@@ -118,15 +155,52 @@ describe('银行活动来源', () => {
       <tr><td>活动对象</td><td>持卡超12个月的主卡持卡人</td></tr>
       <tr><td>活动规则</td><td>每月消费满1999元/3999元/9999元，每日10:00开启兑换</td></tr>
       <tr><td>咖啡奶茶场景</td><td>喜茶、奈雪饮品券</td><td>达标后凭权益+9积分兑换</td></tr>
+      <tr><td>线上购物场景</td><td>京东、名创优品等代金券</td></tr>
       </table>`;
     const source = offerSources.find(({ key }) => key === 'citic-9-points')!;
     const [entry] = parseOfficialOfferPage(source, html);
     expect(entry.rule).toMatchObject({ startsOn: '2026-10-01', endsOn: '2026-12-31',
-      merchants: ['奈雪', '喜茶'], discount: { type: 'service' }, needsEligibility: true, claimAt: '10:00' });
+      merchants: ['奈雪', '喜茶', '京东', '名创优品'], discount: { type: 'service' }, needsEligibility: true, claimAt: '10:00' });
     expect(entry.rule.threshold).toBeUndefined();
     expect(entry.rule.entry).toContain('和 9 积分');
     expect(initialOfferSources('奈雪の茶').map(({ key }) => key)).toEqual(['citic-365-redeem', 'citic-9-points']);
     expect(initialOfferSources('未收录商户')).toEqual([]);
+  });
+
+  it('9元享看按官网商品逐条收录，兑换价与适用档位留在规则说明', () => {
+    const html = `<table>
+      <tr><td>活动时间</td><td>2026年9月1日至2026年12月31日</td></tr>
+      <tr><td>活动对象</td><td>中信银行信用卡主卡持卡客户</td></tr>
+      <tr><td>活动规则</td><td>每月消费满1999元/3999元/9999元，每日10:00开启兑换</td></tr>
+      </table><table><tr><td>好礼内容</td><td>兑换价格</td><td>说明</td></tr>
+      <tr><td>优酷SVIP月卡</td><td>0.9元/月</td><td>视频平台会员</td></tr>
+      <tr><td>腾讯视频季卡</td><td>19元/季</td><td>视频平台会员</td></tr></table>`;
+    const source = offerSources.find(({ key }) => key === 'citic-9-video')!;
+    const rows = parseOfficialOfferPage(source, html);
+    expect(rows.map(({ rule }) => rule.merchants)).toEqual([['优酷'], ['腾讯视频']]);
+    expect(rows[0].rule).toMatchObject({ discount: { type: 'service' }, needsEligibility: true,
+      claimAt: '10:00', entry: expect.stringContaining('0.9元/月') });
+    expect(rows[0].rule.threshold).toBeUndefined();
+  });
+
+  it('按银行和卡种别名识别同名卡，官网权益进入该卡的查找结果', () => {
+    const held: RewardCard[] = [
+      { ...cards[0], nickname: 'Safari' }, { ...cards[1], nickname: 'Safari' }, cards[0],
+      { ...cards[0], id: 4, nickname: null },
+      { ...cards[0], id: 5, profile: { product: '华夏Safari白金卡' } },
+    ].map((card, index) => ({ ...card, id: index + 1 }));
+    const sources = initialOfferSources('华夏Safari', held);
+    expect(sources.map(({ key }) => key)).toEqual(['card-hxb-safari']);
+    expect(initialOfferSources('华夏Safari', [held[1], held[2], held[3]])).toEqual([]);
+    expect(extractOfferIntent('华夏Safari有哪些权益？', [])?.merchant).toBe('华夏Safari');
+
+    const html = '<h1>华夏银行美国运通Safari信用卡</h1><p>酒店礼遇</p><a>我要预约</a>';
+    const entries = parseOfficialOfferPage(sources[0], html);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ rule: { kind: 'benefit', product: '华夏银行美国运通Safari信用卡', needsEligibility: true } });
+    const matches = compareOffers([{ ...entries[0], id: 20, verifiedAt: null, records: new Map() }], held, { merchant: '酒店', date });
+    expect(matches.results.map(({ card, status }) => [card.id, status])).toEqual([[1, 'check'], [5, 'check']]);
+    expect(() => parseOfficialOfferPage(sources[0], '<h1>银行首页</h1><p>酒店礼遇</p>')).toThrow('未显示指定卡产品');
   });
 
   it('首次相关查询共享进行中的同步，后续查询和关闭自动同步的来源不重复下载', async () => {

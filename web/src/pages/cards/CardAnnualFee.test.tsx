@@ -46,6 +46,9 @@ describe('卡片年费进度', () => {
   it('收费方式和减免条件为空时仍可填写其他字段，清空币种时保留金额', async () => {
     const onChange = vi.fn();
     const { rerender } = render(<CardAnnualFeeFields value={null} onChange={onChange} />);
+    expect(screen.queryByLabelText('需刷次数')).toBeNull();
+    expect(screen.queryByLabelText('所需积分')).toBeNull();
+    fireEvent.click(screen.getByText('补充年费信息'));
     fireEvent.change(screen.getByLabelText('规则备注'), { target: { value: '柜台申请' } });
     expect(onChange).toHaveBeenLastCalledWith({ notes: '柜台申请' });
     expect(screen.getByLabelText('需刷次数')).toBeTruthy();
@@ -68,6 +71,7 @@ describe('卡片年费进度', () => {
   it('添加消费规则会打开独立的账单月设置', () => {
     const onChange = vi.fn();
     const { rerender } = render(<CardAnnualFeeFields value={null} onChange={onChange} />);
+    fireEvent.click(screen.getByText('其他消费跟踪'));
     fireEvent.click(screen.getByRole('button', { name: '添加消费跟踪规则' }));
     const draft = onChange.mock.calls[0][0];
     expect(draft.spendRules[0]).toMatchObject({ basis: 'statement_month', consecutive: 1, currency: 'CNY' });
@@ -80,10 +84,42 @@ describe('卡片年费进度', () => {
   it('配置单卡自然月笔数和次月返现，无需填写年费', async () => {
     const policy = { spendRules: [countRule] };
     render(<CardAnnualFeeFields value={policy} />);
+    fireEvent.click(screen.getByText('其他消费跟踪'));
     expect(screen.getByLabelText('目标消费笔数')).toHaveProperty('value', '10');
     expect(screen.getByLabelText('次月返现比例')).toHaveProperty('value', '1.00');
     expect(screen.getByLabelText('次月返现上限')).toHaveProperty('value', '100.00');
     await expect(validateAnnualFeePolicy(null, policy)).resolves.toBeUndefined();
+  });
+
+  it('积分或消费任选其一时可直接填写自然月金额，并沿用同一条年费规则', async () => {
+    const policy: CardAnnualFeePolicy = { waiver: 'spend_or_points', requiredPoints: 50_000, spendRules: [countRule] };
+    const onChange = vi.fn<(value: CardAnnualFeePolicy | null) => void>();
+    const { rerender } = render(<CardAnnualFeeFields value={policy} onChange={onChange} />);
+    expect(screen.getByText('满足以下任一条件即可减免。')).toBeTruthy();
+    expect(screen.getByLabelText('所需积分')).toHaveProperty('value', '50000');
+    expect(screen.queryByLabelText('需刷次数')).toBeNull();
+    await expect(validateAnnualFeePolicy(null, policy)).resolves.toBeUndefined();
+
+    fireEvent.change(screen.getByLabelText('每月消费金额'), { target: { value: '5000' } });
+    const draft = onChange.mock.lastCall![0]!;
+    const id = draft.annualFeeSpendRuleId;
+    expect(id).toMatch(/^[a-f0-9]{24}$/);
+    expect(draft.spendRules).toEqual([countRule, expect.objectContaining({
+      id, name: '年费消费达标', basis: 'calendar_month', currency: 'CNY', amount: 5000,
+    })]);
+    await expect(validateAnnualFeePolicy(null, draft)).rejects.toThrow('请选择消费跟踪的统计时间');
+    rerender(<CardAnnualFeeFields value={draft} onChange={onChange} />);
+
+    const reminder = screen.getByRole('checkbox', { name: '月底手机提醒' });
+    expect(reminder).toHaveProperty('checked', true);
+    fireEvent.click(reminder);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ monthlySpendReminder: false, annualFeeSpendRuleId: id }));
+
+    fireEvent.change(screen.getByLabelText('连续月数'), { target: { value: '3' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      annualFeeSpendRuleId: id,
+      spendRules: [countRule, expect.objectContaining({ id, amount: 5000, consecutive: 3 })],
+    }));
   });
 
   it('消费进度显示笔数和返现规则，保存当前自然月的银行笔数', async () => {

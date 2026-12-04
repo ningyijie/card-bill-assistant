@@ -78,6 +78,7 @@ export const offerWriteSchema = z.object({ rule: offerSchema, review: z.enum(['r
 
 export const cardProfileSchema = z.object({
   product: words().optional(),
+  officialUrl: safeOfficialUrl.optional(),
   network: z.enum(networks).optional(),
   points: z.number().int().min(0).max(100_000_000).optional(),
   upGold: z.number().int().min(0).max(100_000_000).optional(),

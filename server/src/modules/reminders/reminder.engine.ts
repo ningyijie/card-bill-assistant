@@ -1,3 +1,4 @@
+import { Prisma } from '../../generated/prisma/client';
 import { prisma } from '../../lib/prisma';
 import {
   addDays,
@@ -6,6 +7,7 @@ import {
   daysBetween,
   formatCn,
   fromYmd,
+  lastDayOfMonth,
   monthParts,
   periodOf,
   sameDay,
@@ -15,6 +17,8 @@ import {
 } from '../../lib/dates';
 import { computeRuleCycle, openMissingCycle } from '../bills/ledger';
 import { loadAnnualFeeTracking, needsAnnualFeeAction } from '../bills/annual-fee-tracking';
+import { loadSpendTracks } from '../bills/card-spend-service';
+import { buildAnnualFeeSpendEligibility, readAnnualFeeSpendConfig, readSpendRules } from '../bills/card-spend-tracking';
 import { materializeCustomReminderOccurrences, occurrenceToView, type CustomOccurrenceLike } from './custom-occurrences';
 import { customTargetDatesBetween } from './custom-schedule';
 
@@ -623,4 +627,67 @@ export async function collectAnnualFeeReminderEvents(now: Date = today()) {
     title: '年费减免待处理',
     body: actions.join('\n'),
   }));
+}
+
+type AnnualFeeEligibility = NonNullable<ReturnType<typeof buildAnnualFeeSpendEligibility>>;
+
+function annualFeePointsAdvice(points: AnnualFeeEligibility['points']): string | null {
+  if (!points) return null;
+  if (points.expired) return '积分兑换已截止。';
+  if (points.met) return '积分已足够抵扣，请在银行 App 核对并按规定办理。';
+  if (points.remaining !== null) return `积分抵扣还差 ${points.remaining.toLocaleString('zh-CN')} 积分。`;
+  return '可在银行 App 核对积分余额和抵扣条件。';
+}
+
+export async function collectAnnualFeeSpendReminderEvents(now: Date = today()) {
+  const { year, month } = monthParts(now);
+  const lastDay = lastDayOfMonth(year, month);
+  if (lastDay - dayOf(now) > 3) return [];
+
+  const monthKey = periodOf(now);
+  const cards = await prisma.card.findMany({
+    where: { hidden: false, status: 'active', annualFeePolicy: { not: Prisma.AnyNull } },
+    select: { id: true, bankName: true, nickname: true, cardLast4: true, annualFeePolicy: true, statementDay: true,
+      businessPrimaryId: true, businessPrimary: { select: { statementDay: true } } },
+    orderBy: { id: 'asc' },
+  });
+  const fireDate = fromYmd(`${monthKey}-01`);
+  const title = `${month}月年费减免消费进度`;
+  const events: { type: string; refId: number; title: string; body: string; fireDate: Date }[] = [];
+  for (const card of cards) {
+    const policy = readAnnualFeeSpendConfig(card.annualFeePolicy);
+    if (!policy?.annualFeeSpendRuleId || policy.charge === 'free' || policy.monthlySpendReminder === false) continue;
+    const rule = readSpendRules(card.annualFeePolicy).find((candidate) => candidate.id === policy.annualFeeSpendRuleId);
+    if (!rule || rule.basis !== 'calendar_month' || rule.start > monthKey || (rule.end && rule.end < monthKey)) continue;
+
+    const tracks = await loadSpendTracks(card, [rule], now).catch(() => {
+      console.error(`[job] 卡片 ${card.id} 的年费消费进度读取失败`);
+      return [];
+    });
+    const period = tracks[0]?.periods.at(-1);
+    if (!period || period.label !== monthKey) continue;
+    const eligibility = buildAnnualFeeSpendEligibility(card.annualFeePolicy, tracks, now);
+    const spend = eligibility?.spend;
+    const byCount = rule.metric === 'count';
+    const format = byCount ? (value: number) => `${value} 笔` : (value: number) => money(rule.currency, value);
+    const target = format(byCount ? rule.count : rule.amount);
+    const bank = byCount ? period.bankCount ?? null : period.bankAmount;
+    const estimated = byCount ? period.estimatedCount ?? null : period.estimatedAmount;
+    const known = bank ?? estimated;
+    const { remaining } = period;
+    const progress = known === null || remaining === null
+      ? `本月进度待核对，目标 ${target}。`
+      : `本月${bank === null ? '账单估算' : '银行确认'} ${format(known)}，目标 ${target}，${remaining === 0 ? '已达标' : `还差 ${format(remaining)}`}。`;
+    const streak = spend && `本期最长连续达标 ${spend.confirmed}/${spend.required} 个月（银行确认）。`;
+    let advice = '请在银行 App 核对本月有效消费。';
+    if (spend?.met) advice = '连续消费条件已满足，可核对年费减免是否需要办理。';
+    else if (remaining === 0 && bank !== null) advice = '本月已计入连续达标，请按规则跟踪后续月份。';
+    else if (remaining !== null && remaining > 0 && !eligibility?.points?.met) {
+      advice = `先核对银行有效消费，如有计划内消费，可在 ${month}月${lastDay}日 前按银行规则完成。`;
+    }
+    const label = [card.bankName, card.nickname, `尾号 ${card.cardLast4}`].filter(Boolean).join(' · ');
+    events.push({ type: 'annual_fee_spend', refId: card.id, fireDate, title,
+      body: [label, progress, streak, advice, annualFeePointsAdvice(eligibility?.points ?? null)].filter(Boolean).join('\n') });
+  }
+  return events;
 }

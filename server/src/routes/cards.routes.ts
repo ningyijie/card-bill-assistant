@@ -14,6 +14,7 @@ import { reconcileUnfinishedPlaceholderCards } from '../lib/card-placeholders';
 import { annualFeeReviewStatuses, annualFeeSettlementModes, loadAnnualFeeTracking } from '../modules/bills/annual-fee-tracking';
 import { loadCardSpendProgress, spendCard, spendStatementDates } from '../modules/bills/card-spend-service';
 import { cardProfileSchema, readCardProfile } from '../modules/offers/rules';
+import { manualOfficialFeeProfile, sameOfficialFee, startOfficialCardSync, visibleOfficialProfile } from '../modules/offers/official-card-sync';
 import {
   annualFeeWaivers, readSpendRules,
   spendAmountSchema, spendCountSchema, spendDateSchema, spendPeriods, spendRuleIdSchema, spendRulesSchema,
@@ -42,6 +43,7 @@ const annualFeePolicySchema = z.object({
   notes: z.string().trim().max(400).optional(),
   spendRules: spendRulesSchema.optional(),
   annualFeeSpendRuleId: spendRuleIdSchema.optional(),
+  monthlySpendReminder: z.boolean().optional(),
   pointsDeadline: spendDateSchema.optional(),
 }).refine((policy) => !policy.annualFeeSpendRuleId || policy.spendRules?.some((rule) => rule.id === policy.annualFeeSpendRuleId), {
   path: ['annualFeeSpendRuleId'],
@@ -181,6 +183,7 @@ router.get(
           annualFeeDateManual: card.annualFeeDateManual,
           annualFeePolicy: card.annualFeePolicy,
           rewardProfile: readCardProfile(card.rewardProfile),
+          officialProfile: visibleOfficialProfile(card),
           colorPalette: card.colorPalette,
           businessRole: card.businessRole,
           businessPrimaryCardId: card.businessPrimaryId,
@@ -262,6 +265,7 @@ router.post(
       return created;
     });
     await recomputePrimary();
+    startOfficialCardSync(card.id, card);
     res.status(201).json({ id: card.id });
   }),
 );
@@ -383,6 +387,7 @@ router.get(
       annualFeeDateManual: card.annualFeeDateManual,
       annualFeePolicy: card.annualFeePolicy,
       rewardProfile: readCardProfile(card.rewardProfile),
+      officialProfile: visibleOfficialProfile(card),
       colorPalette: card.colorPalette,
       businessRole: card.businessRole,
       businessPrimaryCardId: card.businessPrimaryId,
@@ -473,6 +478,8 @@ router.put(
           : {}),
         ...(input.colorPalette !== undefined ? { colorPalette: input.colorPalette } : {}),
         ...(input.annualFeePolicy !== undefined ? { annualFeePolicy: input.annualFeePolicy ?? Prisma.DbNull } : {}),
+        ...(input.annualFeePolicy !== undefined && !sameOfficialFee(input.annualFeePolicy, card.annualFeePolicy ?? null)
+          ? { officialProfile: manualOfficialFeeProfile(card.officialProfile) } : {}),
         ...(input.rewardProfile !== undefined ? { rewardProfile: input.rewardProfile } : {}),
       };
     let hiddenPlaceholder = false;
@@ -522,6 +529,10 @@ router.put(
       hiddenPlaceholder
     ) {
       await recomputePrimary();
+    }
+    if (input.rewardProfile !== undefined || input.nickname !== undefined || input.status === 'active') {
+      startOfficialCardSync(card.id, { ...card, nickname: input.nickname === undefined ? card.nickname : input.nickname,
+        rewardProfile: input.rewardProfile ?? card.rewardProfile });
     }
     res.json({ ok: true });
   }),

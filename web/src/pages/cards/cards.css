@@ -803,3 +803,16 @@
   align-items: center;
   gap: 8px;
 }
+
+.cards-annual-fee-editor .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.cards-annual-fee-editor > div:first-child {
+  padding-inline: 6px;
+}
+
+.cards-annual-fee-editor .cards-annual-fee-currency {
+  width: 68px;
+  flex-shrink: 0;
+}

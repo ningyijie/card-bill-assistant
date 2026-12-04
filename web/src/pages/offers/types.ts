@@ -65,4 +65,13 @@ export interface OfferSearchResult {
   syncIssues?: string[];
   interpretation?: 'local' | 'ollama';
 }
-export interface OfferSource { key: string; name: string; url: string; enabled: boolean; lastSuccess: string | null; error: string | null }
+export const communityPlatforms = { xiaohongshu: '小红书', smzdm: '什么值得买' } as const;
+type OfferCommunityPlatform = keyof typeof communityPlatforms;
+export interface CommunityOfferLead { platform: OfferCommunityPlatform; title: string; url: string; excerpt?: string; draft?: OfferRule }
+export interface CommunityOfferResult {
+  leads: CommunityOfferLead[];
+  links: { platform: OfferCommunityPlatform; name: string; url: string }[];
+  configured: boolean;
+  unavailable: string[];
+}
+export interface OfferSource { key: string; name: string; url: string; enabled: boolean; lastSuccess: string | null; error: string | null; referenceOnly?: boolean }

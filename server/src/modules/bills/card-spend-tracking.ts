@@ -198,20 +198,27 @@ export function buildSpendProgress(
   });
 }
 
-export function buildAnnualFeeSpendEligibility(
-  policy: unknown,
-  progress: ReturnType<typeof buildSpendProgress>,
-  now: Date,
-) {
-  const parsed = z.object({
+const annualFeeSpendConfigSchema = z.object({
     waiver: z.enum(['spend', 'spend_or_points']),
     annualFeeSpendRuleId: spendRuleIdSchema.optional(),
     requiredPoints: z.number().int().positive().optional(),
     availablePoints: z.number().int().nonnegative().optional(),
     pointsDeadline: spendDateSchema.optional(),
-  }).safeParse(policy);
-  if (!parsed.success) return null;
-  const config = parsed.data;
+    charge: z.string().optional(),
+    monthlySpendReminder: z.boolean().optional(),
+});
+
+export function readAnnualFeeSpendConfig(policy: unknown) {
+  return annualFeeSpendConfigSchema.safeParse(policy).data;
+}
+
+export function buildAnnualFeeSpendEligibility(
+  policy: unknown,
+  progress: ReturnType<typeof buildSpendProgress>,
+  now: Date,
+) {
+  const config = readAnnualFeeSpendConfig(policy);
+  if (!config) return null;
   const selected = progress.find(({ rule }) => rule.id === config.annualFeeSpendRuleId);
   const requiredPeriods = selected && selected.rule.basis !== 'date_range' ? selected.rule.consecutive : 1;
   const spend = selected ? {

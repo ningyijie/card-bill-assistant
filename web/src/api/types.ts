@@ -211,17 +211,32 @@ export interface CardAnnualFeePolicy {
   notes?: string;
   spendRules?: CardSpendRule[];
   annualFeeSpendRuleId?: string;
+  monthlySpendReminder?: boolean;
 }
 
 export const cardNetworks = ['银联', 'Visa', '万事达', '美国运通', 'JCB', '其他'] as const;
 
 export interface CardRewardProfile {
   product?: string;
+  officialUrl?: string;
   network?: typeof cardNetworks[number];
   points?: number;
   upGold?: number;
   valuePer1000Points?: number;
   valuePer1000UpGold?: number;
+}
+
+export interface CardOfficialProfile {
+  status: 'pending' | 'ready' | 'needs_review' | 'needs_product' | 'not_found' | 'ambiguous' | 'unavailable';
+  title?: string;
+  url?: string;
+  message?: string;
+  annualFeeDetail?: string;
+  checkedAt?: string;
+  automaticFee?: CardAnnualFeePolicy;
+  benefits?: number;
+  activities?: number;
+  pendingActivities?: number;
 }
 
 export interface CardRow {
@@ -248,6 +263,7 @@ export interface CardRow {
   annualFeeDateManual: boolean;
   annualFeePolicy?: CardAnnualFeePolicy | null;
   rewardProfile?: CardRewardProfile;
+  officialProfile?: CardOfficialProfile;
   /** 卡片配色序号（前端色表下标），null=按卡片 id 自动轮换 */
   colorPalette: number | null;
   /** 账单明确的业务身份；standalone 表示普通套卡。 */

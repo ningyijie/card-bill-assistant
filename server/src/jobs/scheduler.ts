@@ -3,13 +3,14 @@ import type { ScheduledTask } from 'node-cron';
 import { prisma } from '../lib/prisma';
 import { config } from '../config';
 import { today } from '../lib/dates';
-import { collectAnnualFeeReminderEvents, collectTodayEvents } from '../modules/reminders/reminder.engine';
+import { collectAnnualFeeReminderEvents, collectAnnualFeeSpendReminderEvents, collectTodayEvents } from '../modules/reminders/reminder.engine';
 import { syncAllEnabledAccounts } from '../modules/email/email.service';
 import { resolveNotificationChannels, sendNotificationChannelBatch } from '../notify/notification.service';
 import { getUpgradeRuntimeState, isUpgradeBusinessBlocked } from '../modules/upgrades/upgrade.runtime';
 import { runUpgradeReminderCheck } from '../modules/upgrades/upgrade-reminder';
 import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { refreshEnabledOfferSources } from '../modules/offers/sources';
+import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshWechatFeed } from '../modules/offers/wechat-source';
 import { refreshWereadCollection } from '../modules/offers/wechat-weread-collection';
 
@@ -41,9 +42,13 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   });
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
 
-  const [{ now, cardEvents, customEvents }, annualFeeEvents, offerEvents] = await Promise.all([
+  const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents] = await Promise.all([
     collectTodayEvents(),
     collectAnnualFeeReminderEvents(),
+    collectAnnualFeeSpendReminderEvents().catch(() => {
+      console.error('[job] 本次年费消费提醒读取失败');
+      return [];
+    }),
     collectOfferReminderEvents().catch(() => {
       console.error('[job] 本次活动提醒读取失败');
       return [];
@@ -59,6 +64,7 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
     })),
     ...customEvents.map((e) => ({ type: e.type, refId: e.refId, title: e.title, body: e.body, fireDate: now })),
     ...annualFeeEvents,
+    ...spendEvents,
     ...offerEvents,
   ]);
 }
@@ -184,6 +190,7 @@ export async function runSchedulerTick(now: Date = new Date()): Promise<void> {
     await Promise.all([
       runDailyReminderJob(),
       refreshEnabledOfferSources().catch(() => console.error('[job] 本次活动来源同步失败')),
+      refreshOfficialCards().catch(() => console.error('[job] 本次卡片官网资料同步失败')),
       refreshWechatFeed().catch(() => console.error('[job] 本次 WeRSS 同步失败')),
       weread,
     ]);

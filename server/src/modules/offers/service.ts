@@ -3,7 +3,7 @@ import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/errors';
 import { ymd } from '../../lib/dates';
 import { loadCardSpendProgress } from '../bills/card-spend-service';
-import { appliesToCard, compareOffers, normalizedName } from './compare';
+import { appliesToCard, cardProductName, compareOffers, normalizedName } from './compare';
 import type { RewardCard, SearchOffer } from './compare';
 import { readCardProfile, readOfferRecord, readOfferRule } from './rules';
 import type { OfferQuery, RewardOfferInput } from './rules';
@@ -18,7 +18,10 @@ export async function rewardCards(): Promise<RewardCard[]> {
     where: { hidden: false, status: 'active' }, orderBy: [{ bankName: 'asc' }, { id: 'asc' }],
     select: { id: true, bankName: true, nickname: true, displayLast4: true, rewardProfile: true },
   });
-  return rows.map(({ rewardProfile, ...row }) => ({ ...row, profile: readCardProfile(rewardProfile) }));
+  return rows.map(({ rewardProfile, ...row }) => {
+    const card = { ...row, profile: readCardProfile(rewardProfile) };
+    return { ...card, profile: { ...card.profile, product: cardProductName(card) } };
+  });
 }
 
 export async function saveOfferInTransaction(
@@ -57,10 +60,10 @@ export async function knownOfferMerchants() {
   return [...new Set(rows.flatMap((row) => readOfferRule(row.rule)?.merchants ?? []))];
 }
 
-export async function searchRewardOffers(input: OfferQuery) {
+export async function searchRewardOffers(input: OfferQuery, heldCards?: RewardCard[]) {
   const query = { ...input, date: input.date ?? ymd() };
   const [cards, rows] = await Promise.all([
-    rewardCards(),
+    heldCards ?? rewardCards(),
     prisma.rewardOffer.findMany({
       where: { review: 'ready', merchantKeys: { some: { key: normalizedName(query.merchant) } } }, select: offerSelect,
     }),

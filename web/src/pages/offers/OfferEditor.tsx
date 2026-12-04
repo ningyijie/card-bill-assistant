@@ -5,7 +5,7 @@ import type { CardSpendProgressResponse } from '../../api/types';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { useResource } from '../../lib/useResource';
 import { discountTypes, networkOptions, paymentChannels } from './types';
-import type { CatalogOffer, OfferCard, OfferRule } from './types';
+import type { CatalogOffer, CommunityOfferLead, OfferCard, OfferRule } from './types';
 
 const optionalText = ['bankName', 'product', 'network', 'startsOn', 'endsOn', 'startsAt', 'endsAt', 'claimOn', 'claimAt',
   'cycle', 'spendRuleId', 'entry', 'sourceUrl', 'sourceText', 'stacking'] as const;
@@ -15,13 +15,13 @@ const separate = (value?: string) => value?.split(/[，,、\n]/).map((part) => p
 
 type OfferDraft = Omit<OfferRule, 'merchants' | 'cities' | 'stores'> & { merchants?: string; cities?: string; stores?: string };
 
-export function OfferEditor({ offer, kind, merchant, cards, library, close, afterSave }: {
-  offer?: CatalogOffer; kind: OfferRule['kind']; merchant?: string; cards: OfferCard[]; library: CatalogOffer[];
+export function OfferEditor({ offer, kind, merchant, lead, cards, library, close, afterSave }: {
+  offer?: CatalogOffer; kind: OfferRule['kind']; merchant?: string; lead?: CommunityOfferLead; cards: OfferCard[]; library: CatalogOffer[];
   close: () => void; afterSave: (kind: OfferRule['kind']) => void;
 }) {
   const [form] = Form.useForm<OfferDraft>();
   const selectedKind = Form.useWatch('kind', form) ?? kind;
-  const discount = Form.useWatch(['discount', 'type'], form) ?? offer?.rule.discount.type ?? 'fixed';
+  const discount = Form.useWatch(['discount', 'type'], form) ?? offer?.rule.discount.type ?? lead?.draft?.discount.type ?? (lead ? 'service' : 'fixed');
   const cardIds = Form.useWatch('cardIds', form) ?? [];
   const tracks = useResource<CardSpendProgressResponse>(cardIds.length === 1 ? `/api/cards/${cardIds[0]}/spend-progress` : null).data?.tracks ?? [];
   const [saving, setSaving] = useState(false);
@@ -38,6 +38,10 @@ export function OfferEditor({ offer, kind, merchant, cards, library, close, afte
     try {
       const rule = { ...values, merchants: separate(values.merchants), cities: separate(values.cities), stores: separate(values.stores) };
       for (const key of optionalText) if (!rule[key]) delete rule[key];
+      if (lead && review === 'ready' && !rule.cardIds?.length && !rule.bankName && !rule.network) {
+        setError('请核对并填写活动适用的卡片、银行或卡组织，也可以先保存草稿。');
+        return;
+      }
       if (rule.threshold == null) delete rule.threshold;
       if (rule.totalUses == null) delete rule.totalUses;
       rule.discount = Object.fromEntries(Object.entries(rule.discount ?? { type: 'service' }).filter(([, value]) => value != null)) as OfferRule['discount'];
@@ -68,12 +72,13 @@ export function OfferEditor({ offer, kind, merchant, cards, library, close, afte
     finally { setReading(false); }
   }
 
-  const current = offer?.rule;
+  const current = offer?.rule ?? lead?.draft;
   return (
     <Modal open title={offer ? '编辑权益与活动' : '新增权益或活动'} footer={null} onCancel={close} width={760}>
       <Form<OfferDraft> layout="vertical" form={form} onFinish={(value) => void save(value, 'ready')}
         initialValues={current ? { ...current, merchants: current.merchants.join('、'), cities: current.cities.join('、'), stores: current.stores.join('、') }
-          : { kind, merchants: merchant, discount: { type: 'fixed' }, cardIds: [], channels: [], weekdays: [] }}>
+          : { kind, merchants: merchant, discount: { type: lead ? 'service' : 'fixed' }, cardIds: [], channels: [], weekdays: [],
+            ...(lead ? { title: lead.title, sourceUrl: lead.url, sourceText: lead.excerpt, needsEligibility: true } : {}) }}>
         <Space wrap className="offers-form-toolbar">
           <Button loading={reading} onClick={() => file.current?.click()}>上传活动截图</Button>
           <input type="file" hidden ref={file} accept="image/png,image/jpeg" onChange={(event) => {
@@ -81,6 +86,7 @@ export function OfferEditor({ offer, kind, merchant, cards, library, close, afte
           }} />
         </Space>
         {ocrNote && <Alert type="info" title="已填入识别结果，请对照截图补齐商户、资格和有效期。" />}
+        {lead && <Alert type="info" title="已带入社区线索。可以先保存草稿，核对适用卡片和活动条件后再发布。" />}
         <div className="offers-field-grid">
           <Form.Item name="title" label="名称" rules={[{ required: true, message: '请输入活动名称' }]}><Input maxLength={120} /></Form.Item>
           <Form.Item name="kind" label="类型"><Select options={options({ activity: '限时活动', benefit: '卡片权益' })} /></Form.Item>

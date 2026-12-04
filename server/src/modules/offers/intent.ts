@@ -19,7 +19,7 @@ export function extractOfferIntent(question: string, merchants: string[], now = 
   const known = [...new Set([...merchants, ...commonOfferMerchants])].sort((a, b) => b.length - a.length);
   const merchant = known.find((name) => key.includes(normalizedName(name)))
     ?? text.match(/(?:吃|喝|买|去)\s*([^ ，。！？,.?]{1,28}?)(?=\s*(?:[,，。！？?]|有什么|怎么|用什么|用哪|哪个|有优惠|有券|$))/)?.[1]
-    ?? text.match(/^([^\s，。！?？]{1,30})\s*(?:有[什么]*优惠|用哪张卡|优惠)[?？]?$/)?.[1]
+    ?? text.match(/^([^\s，。！?？]{1,30}?)\s*(?:有(?:什么|哪些)?(?:优惠|权益)|用哪张卡|优惠)[?？]?$/)?.[1]
     ?? (/^[\p{Script=Han}a-zA-Z0-9&· ]{1,24}$/u.test(text) && !/优惠|哪张卡|怎么办|今晚|明天|预算/.test(text) ? text : undefined);
   if (!merchant) return null;
   const explicitDate = text.match(/\b20\d{2}-\d{2}-\d{2}\b/)?.[0];

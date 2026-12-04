@@ -225,7 +225,9 @@ describe('PUT /api/cards/:id 保存后归组检查', () => {
       ];
       for (const policy of policies) {
         expect((await save(policy)).status).toBe(200);
-        expect(prisma.card.update).toHaveBeenLastCalledWith({ where: { id: 2 }, data: { annualFeePolicy: policy } });
+        expect(prisma.card.update).toHaveBeenLastCalledWith({
+          where: { id: 2 }, data: { annualFeePolicy: policy, officialProfile: { feeManual: true } },
+        });
       }
       expect((await save({})).status).toBe(200);
       expect(prisma.card.update).toHaveBeenLastCalledWith({ where: { id: 2 }, data: { annualFeePolicy: Prisma.DbNull } });
@@ -234,12 +236,14 @@ describe('PUT /api/cards/:id 保存后归组检查', () => {
       expect((await save({ amount: -1 })).status).toBe(400);
       expect((await save({ cycleEnd: '2027-02-30' })).status).toBe(400);
       expect(prisma.card.update).toHaveBeenCalledTimes(policies.length + 1);
-      const rule = { id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: '返年费', basis: 'statement_month',
+      const rule = { id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: '返年费', basis: 'calendar_month',
         currency: 'CNY', start: '2026-04', amount: 5000, consecutive: 6 };
       const alternatives = { waiver: 'spend_or_points', requiredPoints: 50000, availablePoints: 48000,
-        pointsDeadline: '2026-06-30', annualFeeSpendRuleId: rule.id, spendRules: [rule] };
+        pointsDeadline: '2026-06-30', annualFeeSpendRuleId: rule.id, spendRules: [rule], monthlySpendReminder: false };
       expect((await save(alternatives)).status).toBe(200);
-      expect(prisma.card.update).toHaveBeenLastCalledWith({ where: { id: 2 }, data: { annualFeePolicy: alternatives } });
+      expect(prisma.card.update).toHaveBeenLastCalledWith({
+        where: { id: 2 }, data: { annualFeePolicy: alternatives, officialProfile: { feeManual: true } },
+      });
       expect((await save({ ...alternatives, spendRules: [] })).status).toBe(400);
     });
   });

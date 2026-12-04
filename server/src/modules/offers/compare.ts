@@ -1,4 +1,5 @@
 import { fromYmd } from '../../lib/dates';
+import { findCardProduct } from './card-product-sources';
 import type { CardProfile, OfferQuery, OfferRecordState, RewardOfferInput } from './rules';
 
 export interface RewardCard {
@@ -16,7 +17,9 @@ export interface SearchOffer {
   records: Map<number, OfferRecordState>;
 }
 
-const canonicalBrands: Record<string, string> = { 海底捞火锅: '海底捞', 奈雪的茶: '奈雪', 奈雪の茶: '奈雪', 喜茶go: '喜茶' };
+const canonicalBrands: Record<string, string> = {
+  海底捞火锅: '海底捞', 奈雪的茶: '奈雪', 奈雪の茶: '奈雪', 喜茶go: '喜茶', 中石化: '中国石化', 中石油: '中国石油',
+};
 export function normalizedName(value: string): string {
   const clean = value.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '');
   return canonicalBrands[clean] ?? clean;
@@ -39,10 +42,20 @@ export function activeOn(rule: RewardOfferInput, date: string): boolean {
   return !rule.weekdays.length || rule.weekdays.includes(weekday);
 }
 
+export function cardProductName(card: RewardCard) {
+  return card.profile.product || findCardProduct(card.bankName, card.nickname)?.name;
+}
+
 export function appliesToCard(rule: RewardOfferInput, card: RewardCard): boolean {
   if (rule.cardIds.length && !rule.cardIds.includes(card.id)) return false;
   if (rule.bankName && normalizedBank(rule.bankName) !== normalizedBank(card.bankName)) return false;
-  if (rule.product && card.profile.product && normalizedName(rule.product) !== normalizedName(card.profile.product)) return false;
+  if (rule.product) {
+    const product = cardProductName(card);
+    const expected = findCardProduct(rule.bankName ?? card.bankName, rule.product);
+    if (!product && expected && !rule.cardIds.includes(card.id)) return false;
+    if (product && normalizedName(rule.product) !== normalizedName(product)
+      && (!expected || expected.id !== findCardProduct(card.bankName, product)?.id)) return false;
+  }
   return !rule.network || !card.profile.network || rule.network === card.profile.network;
 }
 
@@ -83,9 +96,10 @@ function assess(offer: SearchOffer, card: RewardCard, query: OfferQuery & { date
   const { rule } = offer;
   const state = offer.records.get(card.id);
   const claimed = state?.status === 'claimed' && (!state.voucherEndsOn || state.voucherEndsOn >= query.date);
+  const product = cardProductName(card);
   const scopeVerified = rule.cardIds.includes(card.id)
-    || Boolean(rule.bankName && (!rule.product || card.profile.product) && (!rule.network || card.profile.network))
-    || Boolean(rule.network && rule.network === card.profile.network && (!rule.product || card.profile.product));
+    || Boolean(rule.bankName && (!rule.product || product) && (!rule.network || card.profile.network))
+    || Boolean(rule.network && rule.network === card.profile.network && (!rule.product || product));
   const quote = comparableQuote(rule, query.budget, card, claimed ? state : undefined);
   const needsCheck: string[] = [];
   const neededActions: string[] = [];

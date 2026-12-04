@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import Offers from './Offers';
-import type { OfferSearchResult } from './offers/types';
+import type { CatalogOffer, OfferRule, OfferSearchResult } from './offers/types';
 import { ResponsiveProvider } from '../responsive';
 
 afterEach(() => vi.restoreAllMocks());
@@ -60,6 +60,40 @@ it('有收录但预算不足时提示筛选条件，并可从查询结果打开�
   expect(await screen.findByText('当前预算、地点、时间或支付方式与已收录的活动条件不符。')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '查看活动来源' }));
   expect(await screen.findByText('中信活动源')).toBeTruthy();
+});
+
+it('查询时显示小红书和什么值得买，并可保存带原文地址的活动草稿', async () => {
+  const xhs = 'https://www.xiaohongshu.com/explore/00112233445566778899aabb';
+  const smzdm = 'https://post.smzdm.com/p/abcd0000/';
+  const request = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url.startsWith('/api/offers/community?')) return {
+      configured: true, unavailable: [],
+      links: [
+        { platform: 'xiaohongshu', name: '小红书', url: 'https://www.xiaohongshu.com/search_result/?keyword=offer' },
+        { platform: 'smzdm', name: '什么值得买', url: 'https://search.smzdm.com/?s=offer' },
+      ],
+      leads: [
+        { platform: 'xiaohongshu', url: xhs, title: '小红书的奈雪优惠' },
+        { platform: 'smzdm', url: smzdm, title: '什么值得买的奈雪优惠', excerpt: '中信银行信用卡奈雪满40元减5元。' },
+      ],
+    };
+    return { cards: [], offers: [], ollamaEnabled: false };
+  });
+  const submit = vi.spyOn(api, 'post').mockImplementation(async (url) => url.endsWith('/ask') ? {
+    query: { merchant: '奈雪', date: '2026-12-04' }, results: [], tiers: [], combinations: [], prefersCombination: false,
+  } : {});
+  renderOffers();
+  fireEvent.change(screen.getByLabelText('你想买什么或去哪儿消费'), { target: { value: '想喝奈雪' } });
+  fireEvent.click(screen.getByRole('button', { name: '查询划算方案' }));
+  expect(await screen.findByRole('link', { name: '去小红书搜索' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: '去什么值得买搜索' })).toBeTruthy();
+  expect(request).toHaveBeenCalledWith('/api/offers/community?merchant=' + encodeURIComponent('奈雪'));
+  fireEvent.click(screen.getAllByRole('button', { name: '录入活动草稿' })[1]);
+  expect(await screen.findByDisplayValue(smzdm)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith('/api/offers', expect.objectContaining({
+    review: 'draft', rule: expect.objectContaining({ merchants: ['奈雪'], sourceUrl: smzdm, needsEligibility: true }),
+  })));
 });
 
 it('保存公众号 RSS，遇到微信验证页后保留文章链接并允许粘贴正文', async () => {
@@ -182,4 +216,43 @@ it('我的卡优惠显示已关联卡片的整理结果和领取路径', async (
   expect(screen.getByText(/2026-12-01 至 2026-12-31.*需先领券/)).toBeTruthy();
   expect(screen.queryByText('公众号未整理的长文')).toBeNull();
   expect(screen.queryByText('未关联到持有卡')).toBeNull();
+});
+
+it('按所选卡片显示官网活动和卡片权益，并标出尚需核对的卡种', async () => {
+  const cards = [
+    { id: 1, bankName: '中信银行', nickname: '悦卡', displayLast4: '1234', profile: { product: '悦卡' } },
+    { id: 2, bankName: '中信银行', nickname: '待完善资料', displayLast4: '2345', profile: {} },
+    { id: 3, bankName: '华夏银行', nickname: 'UP卡', displayLast4: '3456', profile: { product: 'UP卡' } },
+  ];
+  const official = (id: number, title: string, applicableCardIds: number[], rule: Partial<OfferRule> = {}): CatalogOffer => ({
+    id, applicableCardIds, verifiedAt: null, review: 'ready', sourceKey: `official:${id}`, records: [],
+    rule: { title, bankName: '中信银行', kind: 'activity', cardIds: [], merchants: ['海底捞'],
+      cities: [], stores: [], channels: [], weekdays: [], discount: { type: 'service' },
+      requiresClaim: false, requiresRegistration: false, needsEligibility: false, limited: false, stackWith: [], ...rule },
+  });
+  vi.spyOn(api, 'get').mockResolvedValue({ cards, ollamaEnabled: false, offers: [
+    official(1, '中信精彩365', [1, 2], { needsEligibility: true }),
+    official(2, '悦卡权益', [1, 2], { kind: 'benefit', product: '悦卡' }),
+    official(3, '华夏UP卡权益', [3], { kind: 'benefit', bankName: '华夏银行', cardIds: [3] }),
+    official(4, '已结束活动', [1, 2], { endsOn: '2020-01-01' }),
+    official(5, '适用范围未提供', [1, 2, 3], { bankName: undefined }),
+  ] });
+  const sync = vi.spyOn(api, 'post').mockResolvedValue({ sources: 1, updated: 2, failed: [] });
+  renderOffers();
+  fireEvent.click(screen.getByRole('tab', { name: '我的卡优惠' }));
+  expect(await screen.findByText('中信精彩365')).toBeTruthy();
+  expect(screen.getByText('悦卡权益')).toBeTruthy();
+  expect(screen.getByText('中信银行（2345） · 待完善资料 · 核对卡种或卡组织')).toBeTruthy();
+  expect(screen.queryByText('已结束活动')).toBeNull();
+  expect(screen.queryByText('适用范围未提供')).toBeNull();
+
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '筛选适用卡片' }));
+  fireEvent.click(await screen.findByTitle('中信银行（2345） · 待完善资料'));
+  await waitFor(() => expect(screen.queryByText('华夏UP卡权益')).toBeNull());
+  expect(screen.queryByText('中信银行（1234） · 悦卡 · 资格待核对')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '同步此卡官网' }));
+  await waitFor(() => expect(sync).toHaveBeenCalledWith('/api/offers/cards/2/refresh-sources'));
+  fireEvent.click(within(screen.getByText('中信精彩365').closest('.ant-card') as HTMLElement)
+    .getByRole('button', { name: '收藏 / 跟踪' }));
+  expect(within(await screen.findByRole('dialog')).getByText('中信银行（2345） · 待完善资料')).toBeTruthy();
 });

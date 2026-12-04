@@ -12,6 +12,7 @@ vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts: s
 vi.mock('../src/modules/reminders/reminder.engine', () => ({
   collectTodayEvents: collect,
   collectAnnualFeeReminderEvents: vi.fn(async () => []),
+  collectAnnualFeeSpendReminderEvents: vi.fn(async () => []),
 }));
 vi.mock('../src/modules/upgrades/upgrade-reminder', () => ({ runUpgradeReminderCheck: remindUpgrade }));
 vi.mock('../src/modules/offers/sources', () => ({ refreshEnabledOfferSources: refreshOffers }));
