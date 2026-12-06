@@ -10,14 +10,18 @@ import { boundedOfferDocument } from './sources';
 import { wechatBanksIn } from './wechat-articles';
 import { matchWechatCardOffers, verifyWechatCardOffers } from './wechat-card-offers';
 
-const platforms = {
+export const communityPlatforms = {
   xiaohongshu: { name: '小红书', domain: 'xiaohongshu.com', search: 'https://www.xiaohongshu.com/search_result/', parameter: 'keyword' },
   smzdm: { name: '什么值得买', domain: 'smzdm.com', search: 'https://search.smzdm.com/', parameter: 's' },
 } as const;
-type Platform = keyof typeof platforms;
-type Lead = { platform: Platform; title: string; url: string; excerpt?: string; draft?: RewardOfferInput };
+export type CommunityPlatform = keyof typeof communityPlatforms;
+export type CommunityLead = { platform: CommunityPlatform; title: string; url: string; excerpt?: string; draft?: RewardOfferInput };
+type Platform = CommunityPlatform;
+type Lead = CommunityLead;
+const platforms = communityPlatforms;
 
 const smzdmCreditCards = 'https://www.smzdm.com/zy/category/av6ko9y/';
+export const smzdmCreditCardOffers = 'https://www.smzdm.com/zy/specialty/app6lu22o/';
 const searchKey = 'offerCommunitySearchToken';
 export const communitySearchSettings = z.object({ token: z.string().trim().regex(/^tvly-[a-zA-Z0-9_-]{5,104}$/, '请输入 Tavily API Key').nullable() });
 
@@ -39,7 +43,7 @@ export async function setCommunitySearchToken({ token }: z.infer<typeof communit
   searches.clear();
 }
 
-function articleAddress(platform: Platform, raw: string): { url: URL; id: string } | undefined {
+export function articleAddress(platform: Platform, raw: string): { url: URL; id: string } | undefined {
   let url: URL;
   try { url = new URL(raw); } catch { return; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 600) return;
@@ -67,7 +71,7 @@ function fromSmzdmCreditCards(html: string): Lead[] {
   const entries = DomUtils.getElementsByTagName('a', document.children, true);
   return entries.flatMap((anchor): Lead[] => {
     const classes = anchor.attribs.class?.split(/\s+/) ?? [];
-    if (!classes.some((name) => name === 'haowen-item' || name === 'side-haojia-max')) return [];
+    if (!classes.some((name) => ['haowen-item', 'side-haojia-max', 'recommend-haowen-item'].includes(name))) return [];
     const address = articleAddress('smzdm', anchor.attribs.href ?? '');
     const title = htmlText(anchor.attribs.title ?? '');
     if (!address || !title) return [];
@@ -76,20 +80,21 @@ function fromSmzdmCreditCards(html: string): Lead[] {
   });
 }
 
-let smzdmCache: { expires: number; data: Promise<Lead[]> } | undefined;
-function smzdmArticles() {
-  if (smzdmCache && smzdmCache.expires > Date.now()) return smzdmCache.data;
+const smzdmCache = new Map<string, { expires: number; data: Promise<Lead[]> }>();
+export function smzdmArticles(address: typeof smzdmCreditCards | typeof smzdmCreditCardOffers = smzdmCreditCards) {
+  const cached = smzdmCache.get(address);
+  if (cached && cached.expires > Date.now()) return cached.data;
   const data = (async () => {
-    const response = await fetch(smzdmCreditCards, { redirect: 'error', signal: AbortSignal.timeout(4_000), headers: { Accept: 'text/html' } });
+    const response = await fetch(address, { redirect: 'error', signal: AbortSignal.timeout(4_000), headers: { Accept: 'text/html' } });
     if (!response.ok) { await response.body?.cancel(); throw new Error('什么值得买公开频道暂时不可用'); }
     const entries = fromSmzdmCreditCards(await boundedOfferDocument(response));
     if (!entries.length) throw new Error('什么值得买公开频道暂时没有可读取的条目');
     return entries;
   })().catch((reason) => {
-    if (smzdmCache?.data === data) smzdmCache = undefined;
+    if (smzdmCache.get(address)?.data === data) smzdmCache.delete(address);
     throw reason;
   });
-  smzdmCache = { expires: Date.now() + 30 * 60_000, data };
+  smzdmCache.set(address, { expires: Date.now() + 30 * 60_000, data });
   return data;
 }
 

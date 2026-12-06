@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import Offers from './Offers';
+import { CommunityOfferSettings } from './offers/CommunityOffers';
 import type { CatalogOffer, OfferRule, OfferSearchResult } from './offers/types';
 import { ResponsiveProvider } from '../responsive';
 
@@ -94,6 +95,58 @@ it('查询时显示小红书和什么值得买，并可保存带原文地址的�
   await waitFor(() => expect(submit).toHaveBeenCalledWith('/api/offers', expect.objectContaining({
     review: 'draft', rule: expect.objectContaining({ merchants: ['奈雪'], sourceUrl: smzdm, needsEligibility: true }),
   })));
+});
+
+it('公开社区来源可立即同步并展示同步数量和小红书可用性', async () => {
+  const read = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url.endsWith('/community/daily')) return { enabled: true, drafts: 4, lastAttempt: null, lastSuccess: null, error: null };
+    if (url.endsWith('/community/settings')) return { configured: false };
+    if (url.endsWith('/sources')) return [];
+    return { cards: [], offers: [], ollamaEnabled: false };
+  });
+  const sync = vi.spyOn(api, 'post').mockResolvedValue({
+    updated: 2, duplicates: 1, warning: '小红书免登录搜索暂未返回可读取的笔记。',
+  });
+  renderOffers();
+  fireEvent.click(screen.getByRole('tab', { name: '活动来源' }));
+  fireEvent.click(screen.getByRole('button', { name: '小红书和什么值得买' }));
+  expect(await screen.findByText(/社区草稿 4 条/)).toBeTruthy();
+  expect(screen.getByRole('switch', { name: '每日自动同步社区优惠' }).getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '立即同步公开来源' }));
+  await waitFor(() => expect(sync).toHaveBeenCalledWith('/api/offers/community/daily/refresh'));
+  expect(await screen.findByText(/新增 2 条草稿，跳过 1 条重复/)).toBeTruthy();
+  expect(read).toHaveBeenCalledWith('/api/offers/community/daily');
+});
+
+it('Apify 保存密钥后可同步小红书，完成后锁定当天的手动运行', async () => {
+  const path = '/api/offers/community/apify';
+  let configured = false;
+  let attemptedToday = false;
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === path) return { configured, attemptedToday, drafts: attemptedToday ? 3 : 0 };
+    if (url.endsWith('/sources')) return [];
+    return { cards: [], offers: [], ollamaEnabled: false };
+  });
+  const save = vi.spyOn(api, 'put').mockImplementation(async () => {
+    configured = true;
+    return { ok: true };
+  });
+  const sync = vi.spyOn(api, 'post').mockImplementation(async () => {
+    attemptedToday = true;
+    return { notes: 5, images: 2, updated: 3, duplicates: 1, warning: null };
+  });
+  render(<ConfigProvider theme={{ token: { motion: false } }}>
+    <App><CommunityOfferSettings onImported={() => {}} showOffers={() => {}} /></App>
+  </ConfigProvider>);
+  fireEvent.click(screen.getByText('小红书每日同步（Apify）'));
+  fireEvent.change(screen.getByLabelText('Apify API Token'), { target: { value: 'apify_api_test_only_key_fake' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存 Apify 密钥' }));
+  const button = await screen.findByRole('button', { name: '立即同步小红书' });
+  expect(save).toHaveBeenCalledWith(path, { token: 'apify_api_test_only_key_fake' });
+  fireEvent.click(button);
+  expect(await screen.findByText(/今日已运行 · 小红书草稿 3 条/)).toBeTruthy();
+  expect(sync).toHaveBeenCalledExactlyOnceWith(path + '/refresh');
+  expect(button.hasAttribute('disabled')).toBe(true);
 });
 
 it('保存公众号 RSS，遇到微信验证页后保留文章链接并允许粘贴正文', async () => {

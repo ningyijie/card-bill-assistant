@@ -11,6 +11,8 @@ import { runUpgradeReminderCheck } from '../modules/upgrades/upgrade-reminder';
 import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
+import { refreshCommunityDaily } from '../modules/offers/community-daily';
+import { refreshApifyXiaohongshu } from '../modules/offers/apify-xiaohongshu';
 import { refreshWechatFeed } from '../modules/offers/wechat-source';
 import { refreshWereadCollection } from '../modules/offers/wechat-weread-collection';
 import { runOccurrenceJob, waitForOccurrenceJob } from './occurrence-job';
@@ -194,6 +196,8 @@ export async function runSchedulerTick(now: Date = new Date()): Promise<void> {
       runDailyReminderJob(),
       refreshEnabledOfferSources().catch(() => console.error('[job] 本次活动来源同步失败')),
       refreshOfficialCards().catch(() => console.error('[job] 本次卡片官网资料同步失败')),
+      refreshCommunityDaily(false, now).catch(() => console.error('[job] 本次社区优惠同步失败')),
+      refreshApifyXiaohongshu(false, now).catch(() => console.error('[job] 本次小红书同步失败')),
       refreshWechatFeed().catch(() => console.error('[job] 本次 WeRSS 同步失败')),
       weread,
     ]);

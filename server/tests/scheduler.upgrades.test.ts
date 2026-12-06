@@ -6,6 +6,8 @@ const sync = vi.hoisted(() => vi.fn());
 const collect = vi.hoisted(() => vi.fn());
 const remindUpgrade = vi.hoisted(() => vi.fn());
 const refreshOffers = vi.hoisted(() => vi.fn());
+const refreshCommunity = vi.hoisted(() => vi.fn());
+const refreshApify = vi.hoisted(() => vi.fn());
 vi.mock('../src/jobs/occurrence-job', () => ({ runOccurrenceJob: vi.fn(async () => {}), waitForOccurrenceJob: vi.fn(async () => {}) }));
 vi.mock('node-cron', () => ({ default: { schedule: cron.schedule } }));
 vi.mock('../src/lib/prisma', () => ({ prisma: {} }));
@@ -17,6 +19,8 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
 }));
 vi.mock('../src/modules/upgrades/upgrade-reminder', () => ({ runUpgradeReminderCheck: remindUpgrade }));
 vi.mock('../src/modules/offers/sources', () => ({ refreshEnabledOfferSources: refreshOffers }));
+vi.mock('../src/modules/offers/community-daily', () => ({ refreshCommunityDaily: refreshCommunity }));
+vi.mock('../src/modules/offers/apify-xiaohongshu', () => ({ refreshApifyXiaohongshu: refreshApify }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents: vi.fn(async () => []) }));
 vi.mock('../src/notify/notification.service', () => ({ resolveNotificationChannels: vi.fn(), sendNotificationChannelBatch: vi.fn() }));
 
@@ -43,6 +47,8 @@ beforeEach(() => {
   });
   sync.mockResolvedValue(undefined);
   refreshOffers.mockResolvedValue(undefined);
+  refreshCommunity.mockResolvedValue(undefined);
+  refreshApify.mockResolvedValue(undefined);
   remindUpgrade.mockResolvedValue({ pushed: 0, skipped: 0, failed: 0 });
   collect.mockResolvedValue({ now: new Date(2026, 8, 9), cardEvents: [], customEvents: [] });
   mode('ready');
@@ -68,6 +74,8 @@ describe('持续运行的统一调度器', () => {
     expect(remindUpgrade).toHaveBeenCalledTimes(4);
     expect(sync).not.toHaveBeenCalled();
     expect(refreshOffers).not.toHaveBeenCalled();
+    expect(refreshCommunity).not.toHaveBeenCalled();
+    expect(refreshApify).not.toHaveBeenCalled();
     expect(collect).not.toHaveBeenCalled();
     expect(cron.destroy).not.toHaveBeenCalled();
     expect(isSchedulerStarted()).toBe(true);
@@ -92,6 +100,7 @@ describe('持续运行的统一调度器', () => {
     await tick(8, 0);
     expect(sync).toHaveBeenCalledTimes(1);
     expect(refreshOffers).toHaveBeenCalledTimes(1);
+    expect(refreshCommunity).toHaveBeenCalledWith(false, new Date(2026, 8, 9, 8, 0));
     expect(collect).toHaveBeenCalledTimes(1);
     await tick(8, 10);
     await tick(8, 30);
@@ -101,6 +110,8 @@ describe('持续运行的统一调度器', () => {
     await tick(10, 30);
     expect(sync).toHaveBeenCalledTimes(1);
     expect(collect).toHaveBeenCalledTimes(1);
+    expect(refreshCommunity).toHaveBeenCalledTimes(1);
+    expect(refreshApify).toHaveBeenCalledExactlyOnceWith(false, new Date(2026, 8, 9, 8, 0));
     expect(remindUpgrade).not.toHaveBeenCalled();
   });
 

@@ -14,6 +14,8 @@ import { configureWereadCollection, pollWereadScan, refreshWereadCollection, rev
 import { listWechatSyncRuns, wechatSyncRunQuery } from '../modules/offers/wechat-sync-runs';
 import { syncOfficialCard } from '../modules/offers/official-card-sync';
 import { communitySearchSettings, communitySearchStatus, searchCommunityOffers, setCommunitySearchToken } from '../modules/offers/community-offers';
+import { communityDailyStatus, configureCommunityDaily, refreshCommunityDaily } from '../modules/offers/community-daily';
+import { apifySettings, apifyStatus, refreshApifyXiaohongshu, setApifyToken } from '../modules/offers/apify-xiaohongshu';
 import { withTransactionRetry } from '../parsers/pipeline';
 import { requireAuth } from './middleware';
 
@@ -62,6 +64,27 @@ router.get('/community/settings', asyncHandler(async (_req, res) => {
 router.put('/community/settings', asyncHandler(async (req, res) => {
   await setCommunitySearchToken(communitySearchSettings.parse(req.body));
   res.json({ ok: true });
+}));
+router.get('/community/daily', asyncHandler(async (_req, res) => {
+  res.json(await communityDailyStatus());
+}));
+router.put('/community/daily', asyncHandler(async (req, res) => {
+  const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+  await configureCommunityDaily(enabled);
+  res.json({ ok: true });
+}));
+router.post('/community/daily/refresh', asyncHandler(async (_req, res) => {
+  res.json(await refreshCommunityDaily(true));
+}));
+router.get('/community/apify', asyncHandler(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await apifyStatus());
+}));
+router.put('/community/apify', asyncHandler(async (req, res) => {
+  await setApifyToken(apifySettings.parse(req.body));
+  res.json({ ok: true });
+}));
+router.post('/community/apify/refresh', asyncHandler(async (_req, res) => {
+  res.json(await refreshApifyXiaohongshu(true));
 }));
 
 router.get('/sources', asyncHandler(async (_req, res) => { res.json(await offerSourceStatus()); }));

@@ -42,6 +42,7 @@ export const articleUrlSchema = z.string().trim().max(600).transform((value, ctx
 });
 
 export interface WechatArticle { url: string; title: string; text: string }
+export type OfferArticleEvidence = Pick<WechatArticle, 'title' | 'text'> & Partial<Pick<WechatArticle, 'url'>>;
 
 const tidy = (text: string) => text.replace(/[\t\p{Zs}]+/gu, ' ').trim();
 const heading = /^(?:#{1,6}\s*)?(?:[0-9]{1,2}\s*[、.．)）]|[（(][0-9]{1,2}[）)]|[一二三四五六七八九十]+、|[①②③④⑤⑥⑦⑧⑨⑩])|^#{1,6}\s+/;
@@ -144,7 +145,7 @@ export function parseWechatFeed(xml: string) {
 const bankAliases: Record<string, string> = {
   工商银行: '工商银行|工行', 建设银行: '建设银行|建行', 农业银行: '农业银行|农行', 中国银行: '中国银行|中行',
   交通银行: '交通银行|交行', 邮储银行: '邮储银行|邮政储蓄|邮储', 招商银行: '招商银行|招行|掌上生活',
-  华夏银行: '华夏银行|华夏信用卡|华夏卡|华夏UP|华夏白', 中信银行: '中信银行|中信信用卡|中信卡|中信精彩|动卡空间',
+  华夏银行: '华夏银行|华夏信用卡|华夏卡|华夏UP|华夏白|华夏Safari|华夏运通Safari', 中信银行: '中信银行|中信信用卡|中信卡|中信精彩|动卡空间',
   兴业银行: '兴业银行|兴业信用卡|兴业团办|兴业卡|好兴动', 浙商银行: '浙商银行|浙商信用卡|浙商卡|浙商文旅',
   广发银行: '广发银行|广发信用卡|广发卡|发现精彩', 平安银行: '平安银行|平安信用卡|平安卡',
   光大银行: '光大银行|光大信用卡|光大卡', 浦发银行: '浦发银行|浦发信用卡|浦发卡',
@@ -173,7 +174,7 @@ export function statedWechatDiscount(text: string) {
   return undefined;
 }
 
-export function articleDrafts(article: WechatArticle, ownedBanks: string[], knownMerchants: string[], automatic = false) {
+export function articleDrafts(article: OfferArticleEvidence, ownedBanks: string[], knownMerchants: string[], automatic = false, alsoMatch?: RegExp) {
   const banks = [...new Set([...Object.keys(bankAliases), ...ownedBanks])];
   const patterns = banks.map((bank) => [bank, (bankAliases[bank] ?? bank).split('|').map(normalizedName)] as const);
   const normalizedOwned = new Set(ownedBanks.map((name) => normalizedName(name).replace(/^中国/, '')));
@@ -186,8 +187,9 @@ export function articleDrafts(article: WechatArticle, ownedBanks: string[], know
     sections.at(-1)!.push(line);
   }
 
-  const candidates = sections.filter((section) => promo.test(section.join(' ')));
-  if (automatic && !candidates.length && !promo.test(article.title)) return [];
+  const hasPromotion = (text: string) => promo.test(text) || Boolean(alsoMatch?.test(text));
+  const candidates = sections.filter((section) => hasPromotion(section.join(' ')));
+  if (automatic && !candidates.length && !hasPromotion(article.title)) return [];
   const chosen = candidates.length ? candidates : [lines];
   const unique = new Set<string>();
   return chosen.slice(0, 25).flatMap((section) => {

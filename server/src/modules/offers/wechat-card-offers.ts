@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { cardProductCatalog, findCardProduct } from './card-product-sources';
 import { normalizedName } from './compare';
 import type { RewardCard } from './compare';
 import { askOllama } from './ollama';
 import { offerSchema } from './rules';
 import type { RewardOfferInput } from './rules';
 import { articleDrafts, statedWechatDiscount, wechatBanksIn } from './wechat-articles';
-import type { WechatArticle } from './wechat-articles';
+import type { OfferArticleEvidence } from './wechat-articles';
 
 const fields = offerSchema.shape;
 const extractedOffer = z.object({
@@ -49,8 +50,8 @@ percent.rate 是减免比例，六折写 40。threshold 是单笔消费门槛，
 
 const normalizedBank = (value: string) => normalizedName(value).replace(/^中国/, '');
 const normalizedPath = (value: string) => normalizedName(value).replace(/[→>»]/g, '');
-const cardRestriction = /(?:指定|特定|部分)(?:信用)?卡|(?:仅限|专属|专享|限持|限用)[^，。；;\n]{0,22}(?:卡|持卡人)|(?:白金|钻石|金卡|普卡|Safari|UP卡|优享白|悠然白)|(?:Visa|Master\s*card|万事达|运通|JCB|银联)(?:品牌|组织|信用)?卡/i;
-const productRestriction = /(?:指定|特定|部分)(?:信用)?卡|白金|钻石|金卡|普卡|Safari|UP卡|优享白|悠然白/i;
+const productRestriction = /(?:指定|特定|部分)(?:信用)?卡|白金|钻石|金卡|普卡|Safari|UP卡|优享白|悠然白|联名(?:信用)?卡|爱吃(?:版|信用卡)|信运无界/i;
+const cardRestriction = /(?:仅限|专属|专享|限持|限用)[^，。；;\n]{0,22}(?:卡|持卡人)|(?:Visa|Master\s*card|万事达|运通|JCB|银联)(?:品牌|组织|信用)?卡/i;
 const networkText = { 银联: /银联/, Visa: /visa|维萨/i, 万事达: /万事达|master\s*card/i,
   美国运通: /运通|american\s*express|amex/i, JCB: /jcb/i, 其他: /其他卡组织/ };
 
@@ -61,6 +62,15 @@ function productName(value: string, bankName: string) {
     if (prefix && name.startsWith(prefix)) { name = name.slice(prefix.length); break; }
   }
   return name.replace(/(?:信用卡|贷记卡|卡)$/, '');
+}
+
+export function knownCardProductsIn(text: string, bank: string) {
+  const subject = normalizedName(text);
+  return cardProductCatalog.filter((product) => normalizedBank(product.bank) === normalizedBank(bank)
+    && [product.name, ...product.aliases].some((label) => {
+      const name = normalizedName(label);
+      return name.length > 2 ? subject.includes(name) : subject.includes(name + '信用卡');
+    }));
 }
 
 function hasRuleAmounts(rule: RewardOfferInput, evidence: string) {
@@ -81,7 +91,7 @@ function supportedDates(rule: RewardOfferInput, evidence: string) {
   return [rule.startsOn, rule.endsOn, rule.claimOn].every((value) => !value || dates.has(value));
 }
 
-export async function extractWechatCardOffers(article: WechatArticle, verified: RewardOfferInput[] = []) {
+export async function extractWechatCardOffers(article: OfferArticleEvidence, verified: RewardOfferInput[] = []) {
   if (verified.length && verified.length <= 12) {
     const response = titleResponse.safeParse(await askOllama(
       '按顺序把优惠压缩成中文短标题，返回 titles。保留商户和原有优惠条件，例如奈雪满40元减8元、奈雪满100元返现5%，最高返20元。',
@@ -109,7 +119,7 @@ export async function extractWechatCardOffers(article: WechatArticle, verified: 
     const { scope, firstLine, lastLine, ...details } = candidate;
     if (lastLine < firstLine || lastLine > lines.length || lastLine - firstLine > 12) return [];
     const evidence = lines.slice(firstLine - 1, lastLine).join('\n').slice(0, 2_000);
-    if (scope === 'bank' && (!details.bankName || details.product || details.network || cardRestriction.test(evidence))) return [];
+    if (scope === 'bank' && (!details.bankName || details.product || details.network || cardRestriction.test(evidence) || productRestriction.test(evidence))) return [];
     if (scope === 'restricted' && !details.product && !details.network) return [];
     if (details.product && !details.bankName) return [];
     if (details.network && !networkText[details.network].test(evidence)) return [];
@@ -126,20 +136,27 @@ export async function extractWechatCardOffers(article: WechatArticle, verified: 
   });
 }
 
-export function verifyWechatCardOffers(article: WechatArticle, cards: RewardCard[], merchants: string[]) {
+const recurringBenefits = /机场贵宾厅|高铁贵宾厅|机场接送|接送机|体检服务|道路救援|航空里程|酒店权益|旅行保险|洗车权益/;
+
+export function verifyWechatCardOffers(article: OfferArticleEvidence, cards: RewardCard[], merchants: string[], allowRecurringBenefits = false) {
   const banks = cards.map(({ bankName }) => bankName);
-  const candidates = articleDrafts(article, banks, merchants, true);
+  const candidates = articleDrafts(article, banks, merchants, true, allowRecurringBenefits ? recurringBenefits : undefined);
   const rules = candidates.flatMap(({ rule }) => {
     const evidence = rule.sourceText ?? '';
     if (!rule.bankName) return [];
+    if (allowRecurringBenefits && new Set(wechatBanksIn(evidence, banks).map(normalizedBank)).size > 1) return [];
     const evidenceText = normalizedName(evidence);
-    const restrictions = cardRestriction.test(`${article.title}\n${evidence}`);
+    const subject = `${article.title}\n${evidence}`;
+    const restrictedProduct = productRestriction.test(subject) || knownCardProductsIn(subject, rule.bankName).length > 0;
+    const restrictions = restrictedProduct || cardRestriction.test(subject);
     const products = new Map<string, string>();
     for (const card of cards) {
       if (normalizedBank(card.bankName) !== normalizedBank(rule.bankName)) continue;
       const label = card.profile.product ?? card.nickname;
       const name = label && productName(label, card.bankName);
-      if (label && name && name.length >= 2 && ['卡', '信用卡', '贷记卡'].some((suffix) => evidenceText.includes(name + suffix))) {
+      const aliases = label && findCardProduct(card.bankName, label)?.aliases || [];
+      if (label && name && [name, ...aliases.map((alias) => productName(alias, card.bankName))].some((alias) =>
+        alias.length >= 2 && ['卡', '信用卡', '贷记卡'].some((suffix) => evidenceText.includes(alias + suffix)))) {
         products.set(name, label);
       }
     }
@@ -147,21 +164,29 @@ export function verifyWechatCardOffers(article: WechatArticle, cards: RewardCard
     const network = networks.length === 1 && (products.size === 1 || /(?:Visa|Master\s*card|万事达|运通|JCB|银联)(?:品牌|组织|信用)?卡/i.test(evidence))
       ? networks[0] : undefined;
     if (products.size > 1 || networks.length > 1 || (restrictions && !products.size
-      && (!network || productRestriction.test(`${article.title}\n${evidence}`)))) return [];
+      && (!network || restrictedProduct))) return [];
     const product = products.values().next().value;
     const discount = rule.discount;
+    let benefit: string | undefined;
     let terms: string;
     switch (discount.type) {
       case 'fixed': terms = `减${discount.amount}元`; break;
       case 'random': terms = `随机减最高${discount.max}元`; break;
       case 'cashback': terms = `返现${discount.rate}%${discount.cap == null ? '' : `，最高返${discount.cap}元`}`; break;
+      case 'service':
+        benefit = allowRecurringBenefits && product && /(?:每年|每月|每季度|全年|有效期内)|享.{0,12}次/.test(evidence)
+          ? evidence.match(recurringBenefits)?.[0] : undefined;
+        if (!benefit) return [];
+        terms = benefit;
+        break;
       default: return [];
     }
     const dateRange = evidence.normalize('NFKC').match(/\b(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?:日)?\s*(?:至|到|~|—|-)\s*(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/);
     const date = (index: number) => dateRange && `${dateRange[index]}-${dateRange[index + 1].padStart(2, '0')}-${dateRange[index + 2].padStart(2, '0')}`;
     const entry = evidence.match(/(?:领取|兑换|使用|活动)路径\s*[：:]\s*([^。\n；]+)/)?.[1]?.trim().slice(0, 300);
     const summary = (rule.threshold == null ? '' : `满${rule.threshold}元`) + terms;
-    const parsed = offerSchema.safeParse({ ...rule, product, network, entry,
+    const parsed = offerSchema.safeParse({ ...rule, product, network, entry, ...(benefit && !dateRange
+      ? { kind: 'benefit', merchants: [...new Set([...rule.merchants, benefit])] } : {}),
       startsOn: date(1) ?? undefined, endsOn: date(4) ?? undefined,
       title: [rule.bankName, rule.merchants.slice(0, 2).join('、'), summary].filter(Boolean).join(' · ').slice(0, 120),
     });

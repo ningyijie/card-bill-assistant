@@ -254,6 +254,8 @@ export default function Offers() {
           extra={<Space size={4} wrap>
             {showCards && <Tag>{rule.kind === 'benefit' ? '卡片权益' : '限时活动'}</Tag>}
             {offer.sourceKey?.startsWith('wechat:') && <Tag>公众号</Tag>}
+            {offer.sourceKey?.startsWith('community:') && <Tag>{offer.rule.sourceUrl?.includes('xiaohongshu.com')
+              ? '小红书' : '什么值得买'}</Tag>}
             {offer.review !== 'ready' && <Tag>{offer.review === 'draft' ? '待核对' : '已归档'}</Tag>}
           </Space>}>
           <Flex vertical gap={8}>
@@ -344,7 +346,8 @@ export default function Offers() {
           setWechatRunFilter({ source: 'weread', account, accountId }); setTab('wechat-runs');
         }} />
         <Collapse items={[{ key: 'werss', label: '外部 WeRSS（可选）', children: <WechatOfferSources onImported={refresh} /> }]} />
-        <Collapse items={[{ key: 'community', label: '小红书和什么值得买', children: <CommunityOfferSettings /> }]} />
+        <Collapse items={[{ key: 'community', label: '小红书和什么值得买', children: <CommunityOfferSettings
+          onImported={refresh} showOffers={() => setTab('card-offers')} /> }]} />
       </>}
       <Flex justify="space-between" align="center" wrap gap={6}>
         <Typography.Text strong>银行官网活动来源</Typography.Text>
@@ -413,7 +416,7 @@ export default function Offers() {
               <Button onClick={() => setEditor({ kind: 'activity', merchant: answer.query.merchant })}>录入银行 App 中的活动</Button>
             </Space>
           </Empty>}
-          <CommunityOfferMatches merchant={answer.query.merchant} onConfigure={() => setTab('sources')} onDraft={(lead) => {
+          <CommunityOfferMatches merchant={answer.query.merchant} showSources={() => setTab('sources')} onDraft={(lead) => {
             const merchant = cards.some(({ profile }) => profile.product === answer.query.merchant) ? undefined : answer.query.merchant;
             setEditor({ kind: 'activity', merchant, lead });
           }} />
