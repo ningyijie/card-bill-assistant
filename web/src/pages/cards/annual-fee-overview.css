@@ -1,0 +1,33 @@
+.annual-fee-overview-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(60vh, 38rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.annual-fee-overview-search {
+  width: min(100%, 15rem);
+}
+
+.annual-fee-overview-row .ant-card-body {
+  padding: 10px 12px;
+}
+
+.annual-fee-overview-conditions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 8px 16px;
+}
+
+.annual-fee-overview-condition {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cards-mobile-annual-fee-entry {
+  margin-bottom: 8px;
+}

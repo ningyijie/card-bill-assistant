@@ -12,7 +12,7 @@ import { fromYmd, isValidYmd, monthParts, today } from '../lib/dates';
 import { allCardGroups, recomputePrimary } from '../lib/card-groups';
 import { reconcileUnfinishedPlaceholderCards } from '../lib/card-placeholders';
 import { annualFeeReviewStatuses, annualFeeSettlementModes, loadAnnualFeeTracking } from '../modules/bills/annual-fee-tracking';
-import { loadCardSpendProgress, spendCard, spendStatementDates } from '../modules/bills/card-spend-service';
+import { loadAnnualFeeOverview, loadCardSpendProgress, spendCard, spendStatementDates } from '../modules/bills/card-spend-service';
 import { cardProfileSchema, readCardProfile } from '../modules/offers/rules';
 import { manualOfficialFeeProfile, sameOfficialFee, startOfficialCardSync, visibleOfficialProfile } from '../modules/offers/official-card-sync';
 import {
@@ -310,6 +310,10 @@ router.put(
     res.json({ ok: true });
   }),
 );
+
+router.get('/annual-fee-overview', asyncHandler(async (_req, res) => {
+  res.json(await loadAnnualFeeOverview());
+}));
 
 router.get('/:id/spend-progress', asyncHandler(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id);

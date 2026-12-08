@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Alert, App, Button, Card, Collapse, Flex, Form, Input, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Alert, App, Button, Card, Collapse, Flex, Form, Input, InputNumber, Space, Spin, Switch, Tag, Typography } from 'antd';
 import { api } from '../../api/client';
 import { displayDate } from '../../lib/displayDate';
 import { useResource } from '../../lib/useResource';
@@ -44,21 +44,40 @@ export function CommunityOfferMatches({ merchant, onDraft, showSources }: {
   </Card>;
 }
 
+type ApifySchedule = { enabled: boolean; intervalDays: number; maxNotes: number };
+
 function ApifySettings({ onImported }: { onImported: () => void }) {
   const { message } = App.useApp();
   const path = '/api/offers/community/apify';
-  const status = useResource<{ configured: boolean; drafts: number; attemptedToday: boolean; lastAttempt: string | null;
+  const status = useResource<{ configured: boolean; schedule: ApifySchedule; drafts: number; canRun: boolean;
+    nextEligibleAt: string | null; nextScheduledAt: string | null; lastAttempt: string | null;
     lastSuccess: string | null; error: string | null }>(path);
   const [form] = Form.useForm<{ token: string }>();
-  const [busy, setBusy] = useState<'save' | 'sync'>();
+  const [scheduleForm] = Form.useForm<Pick<ApifySchedule, 'intervalDays' | 'maxNotes'>>();
+  const [busy, setBusy] = useState<'save' | 'sync' | 'schedule'>();
+  const data = status.data;
+  const schedule = data?.schedule;
+  useEffect(() => {
+    if (schedule) scheduleForm.setFieldsValue({ intervalDays: schedule.intervalDays, maxNotes: schedule.maxNotes });
+  }, [schedule, scheduleForm]);
+
   async function saveToken(token: string | null) {
     setBusy('save');
     try {
       await api.put(path, { token });
       form.resetFields();
       await status.refresh();
-      message.success(token ? '已启用小红书每日同步' : '已停用小红书每日同步');
+      message.success(token ? '已保存 Apify 密钥' : '已清除 Apify 密钥并暂停同步');
     } catch (reason) { message.error(reason instanceof Error ? reason.message : '保存 Apify 密钥失败'); }
+    finally { setBusy(undefined); }
+  }
+  async function saveSchedule(value: ApifySchedule) {
+    setBusy('schedule');
+    try {
+      await api.put(path + '/schedule', value);
+      await status.refresh();
+      message.success(value.enabled ? '已保存小红书同步设置' : '已暂停小红书同步');
+    } catch (reason) { message.error(reason instanceof Error ? reason.message : '保存同步设置失败'); }
     finally { setBusy(undefined); }
   }
   async function sync() {
@@ -74,8 +93,26 @@ function ApifySettings({ onImported }: { onImported: () => void }) {
     finally { setBusy(undefined); }
   }
   return <Flex vertical gap={8}>
-    <Typography.Text type="secondary">保存密钥后每天按持有的卡搜索一次。识别正文和配图，符合的优惠去重后存为草稿。</Typography.Text>
-    <Typography.Text type="secondary">每次上限 $0.10。Apify 本月用量接近 $5 或无法核验时暂停。手动同步计入当天次数。</Typography.Text>
+    <Typography.Text type="secondary">按持有的卡搜索，识别正文和配图，符合的优惠去重后存为草稿。</Typography.Text>
+    {schedule && <>
+      <Space wrap>
+        <Switch aria-label="启用小红书同步" checked={schedule.enabled} disabled={Boolean(busy)}
+          onChange={(enabled) => void saveSchedule({ ...schedule, enabled })} />
+        <Typography.Text>{!schedule.enabled ? '同步已暂停' : data.configured ? '同步已启用' : '待配置 Apify 密钥'}</Typography.Text>
+      </Space>
+      <Form form={scheduleForm} layout="vertical" onFinish={(values) => void saveSchedule({ ...schedule, ...values })}>
+        <Space wrap align="start">
+          <Form.Item name="intervalDays" label="同步间隔（天）" rules={[{ required: true, type: 'integer', min: 1, max: 30 }]}>
+            <InputNumber min={1} max={30} precision={0} />
+          </Form.Item>
+          <Form.Item name="maxNotes" label="单次最多笔记数" rules={[{ required: true, type: 'integer', min: 5, max: 20 }]}>
+            <InputNumber min={5} max={20} precision={0} />
+          </Form.Item>
+        </Space>
+        <Button htmlType="submit" loading={busy === 'schedule'} disabled={Boolean(busy)}>保存同步设置</Button>
+      </Form>
+    </>}
+    <Typography.Text type="secondary">自动和手动同步共用间隔，失败也计入间隔。每次上限 $0.10，本月用量接近 $5 或无法核验时停止搜索。</Typography.Text>
     <Form form={form} layout="vertical" onFinish={({ token }) => void saveToken(token.trim())}>
       <Form.Item name="token" label="Apify API Token" rules={[{ required: true, whitespace: true, message: '请输入 Apify API Token' }]}
         extra={status.data?.configured ? '已配置，重新填写可更换密钥。' : undefined}>
@@ -87,12 +124,16 @@ function ApifySettings({ onImported }: { onImported: () => void }) {
         <Button type="link" href="https://console.apify.com/settings/integrations" target="_blank" rel="noreferrer">获取 Apify 密钥</Button>
       </Space>
     </Form>
-    {status.data?.configured && <Space wrap>
-      <Button loading={busy === 'sync'} disabled={busy === 'save' || status.data.attemptedToday}
+    {data?.configured && <Space wrap>
+      <Button loading={busy === 'sync'} disabled={Boolean(busy) || !data.canRun}
         onClick={() => void sync()}>立即同步小红书</Button>
+      <Button type="link" size="small" disabled={Boolean(busy)} onClick={() => void status.refresh()}>刷新状态</Button>
       <Typography.Text type="secondary">
-        {status.data.attemptedToday ? '今日已运行 · ' : ''}小红书草稿 {status.data.drafts} 条
-        {status.data.lastSuccess ? ` · 最近成功 ${displayDate(status.data.lastSuccess, { time: true })}` : ''}
+        小红书草稿 {data.drafts} 条
+        {data.lastAttempt ? ` · 上次尝试 ${displayDate(data.lastAttempt, { time: true })}` : ''}
+        {data.lastSuccess ? ` · 最近成功 ${displayDate(data.lastSuccess, { time: true })}` : ''}
+        {data.nextEligibleAt ? ` · 最早可手动同步 ${displayDate(data.nextEligibleAt, { time: true })}` : ''}
+        {data.nextScheduledAt ? ` · 下次自动同步 ${displayDate(data.nextScheduledAt, { time: true })}` : ''}
       </Typography.Text>
     </Space>}
     {(status.error || status.data?.error) && <Alert type="warning" title={status.error || status.data?.error} />}
@@ -152,7 +193,7 @@ export function CommunityOfferSettings({ onImported, showOffers }: { onImported:
     {daily.data?.error && <Alert type="warning" title={daily.data.error} />}
     {daily.error && <Alert type="warning" title={daily.error} />}
     <Collapse size="small" items={[
-      { key: 'apify', label: '小红书每日同步（Apify）', children: <ApifySettings onImported={onImported} /> },
+      { key: 'apify', label: '小红书同步（Apify）', children: <ApifySettings onImported={onImported} /> },
       { key: 'search', label: '手动查询的联网搜索（可选）', children: <>
       <Typography.Text type="secondary">添加 Tavily API Key 后，手动「搜优惠」也可查询两个平台已被收录的公开内容。</Typography.Text>
       {status.error && <Alert type="warning" title={status.error} />}

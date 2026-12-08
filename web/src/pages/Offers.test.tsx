@@ -118,33 +118,47 @@ it('公开社区来源可立即同步并展示同步数量和小红书可用性'
   expect(read).toHaveBeenCalledWith('/api/offers/community/daily');
 });
 
-it('Apify 保存密钥后可同步小红书，完成后锁定当天的手动运行', async () => {
+it('Apify 可暂停或调整同步设置，手动同步后显示下次时间', async () => {
   const path = '/api/offers/community/apify';
   let configured = false;
-  let attemptedToday = false;
+  let synced = false;
+  let schedule = { enabled: true, intervalDays: 3, maxNotes: 10 };
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === path) return { configured, attemptedToday, drafts: attemptedToday ? 3 : 0 };
+    if (url === path) return { configured, schedule, canRun: configured && schedule.enabled && !synced, drafts: synced ? 3 : 0,
+      nextEligibleAt: synced ? '2026-12-15T00:00:00.000Z' : null };
     if (url.endsWith('/sources')) return [];
     return { cards: [], offers: [], ollamaEnabled: false };
   });
-  const save = vi.spyOn(api, 'put').mockImplementation(async () => {
-    configured = true;
+  const save = vi.spyOn(api, 'put').mockImplementation(async (url, payload) => {
+    if (url.endsWith('/schedule')) schedule = payload as typeof schedule;
+    else configured = true;
     return { ok: true };
   });
   const sync = vi.spyOn(api, 'post').mockImplementation(async () => {
-    attemptedToday = true;
+    synced = true;
     return { notes: 5, images: 2, updated: 3, duplicates: 1, warning: null };
   });
   render(<ConfigProvider theme={{ token: { motion: false } }}>
     <App><CommunityOfferSettings onImported={() => {}} showOffers={() => {}} /></App>
   </ConfigProvider>);
-  fireEvent.click(screen.getByText('小红书每日同步（Apify）'));
+  fireEvent.click(screen.getByText('小红书同步（Apify）'));
   fireEvent.change(screen.getByLabelText('Apify API Token'), { target: { value: 'apify_api_test_only_key_fake' } });
   fireEvent.click(screen.getByRole('button', { name: '保存 Apify 密钥' }));
   const button = await screen.findByRole('button', { name: '立即同步小红书' });
   expect(save).toHaveBeenCalledWith(path, { token: 'apify_api_test_only_key_fake' });
+  fireEvent.click(screen.getByRole('switch', { name: '启用小红书同步' }));
+  expect(await screen.findByText('同步已暂停')).toBeTruthy();
+  expect(button.hasAttribute('disabled')).toBe(true);
+  expect(save).toHaveBeenCalledWith(path + '/schedule', { enabled: false, intervalDays: 3, maxNotes: 10 });
+  fireEvent.click(screen.getByRole('switch', { name: '启用小红书同步' }));
+  expect(await screen.findByText('同步已启用')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('同步间隔（天）'), { target: { value: '7' } });
+  fireEvent.change(screen.getByLabelText('单次最多笔记数'), { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存同步设置' }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(path + '/schedule', { enabled: true, intervalDays: 7, maxNotes: 5 }));
+  await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
   fireEvent.click(button);
-  expect(await screen.findByText(/今日已运行 · 小红书草稿 3 条/)).toBeTruthy();
+  expect(await screen.findByText(/小红书草稿 3 条.*最早可手动同步/)).toBeTruthy();
   expect(sync).toHaveBeenCalledExactlyOnceWith(path + '/refresh');
   expect(button.hasAttribute('disabled')).toBe(true);
 });

@@ -3,7 +3,7 @@ import { DomUtils, parseDocument, parseFeed } from 'htmlparser2';
 import { ymd } from '../../lib/dates';
 import { prisma } from '../../lib/prisma';
 import { withTransactionRetry } from '../../parsers/pipeline';
-import { apifyConfigured } from './apify-xiaohongshu';
+import { hasApifySource } from './apify-xiaohongshu';
 import { articleAddress, communityPlatforms, smzdmArticles, smzdmCreditCardOffers } from './community-offers';
 import type { CommunityLead, CommunityPlatform } from './community-offers';
 import { normalizedName } from './compare';
@@ -183,7 +183,7 @@ async function runOnce(manual: boolean, now: Date) {
       return { ...empty, warning };
     }
     const merchants = [...new Set([...await knownOfferMerchants(), ...commonOfferMerchants])];
-    const platforms: CommunityPlatform[] = (await apifyConfigured()) ? ['smzdm'] : ['smzdm', 'xiaohongshu'];
+    const platforms: CommunityPlatform[] = (await hasApifySource()) ? ['smzdm'] : ['smzdm', 'xiaohongshu'];
     const results = await Promise.allSettled(platforms.map((platform) => readers[platform]()));
     const warnings: string[] = [];
     let updated = 0;

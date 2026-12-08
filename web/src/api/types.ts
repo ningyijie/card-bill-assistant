@@ -196,6 +196,14 @@ export interface CardSpendProgressResponse {
   } | null;
 }
 
+export interface AnnualFeeOverviewResponse {
+  asOf: string;
+  spending: (Pick<CardSpendProgress, 'rule' | 'bankStreak' | 'estimatedStreak'> & {
+    cardId: number;
+    latest: CardSpendProgress['periods'][number] | null;
+  })[];
+}
+
 export interface CardAnnualFeePolicy {
   charge?: 'annual' | 'firstYearFree' | 'free' | 'other';
   amount?: number;

@@ -17,10 +17,12 @@ vi.mock('../src/modules/offers/service', () => ({
   rewardCards: held, knownOfferMerchants: async () => ['海底捞'], saveOfferInTransaction: save,
 }));
 
-import { apifyImageUrl, apifyKeywords, apifyStatus, refreshApifyXiaohongshu, setApifyToken } from '../src/modules/offers/apify-xiaohongshu';
+import { apifyImageUrl, apifyKeywords, apifyStatus, hasApifySource, refreshApifyXiaohongshu,
+  saveApifySchedule, setApifyToken } from '../src/modules/offers/apify-xiaohongshu';
 
 const now = new Date('2026-12-06T08:00:00+08:00');
 const tomorrow = new Date('2026-12-07T08:00:00+08:00');
+const nextRun = new Date('2026-12-09T08:00:00+08:00');
 const token = 'apify_api_test_only_key_fake';
 const image = 'https://sns-webpic-qc.xhscdn.com/poster.jpg';
 const cards = [
@@ -52,20 +54,24 @@ const dataset = [
   { record_type: 'target', status: 'ok', note: 'maxResults reached' },
 ];
 
-let savedToken: string | undefined;
+const settings = new Map<string, string>();
 let state: { lastAttempt?: Date; lastSuccess?: Date; error?: string | null };
 const drafts = new Map<string, RewardOfferInput>();
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('ENCRYPTION_KEY', '0'.repeat(64));
-  savedToken = undefined;
+  vi.stubEnv('REMINDER_HOUR', '8');
+  settings.clear();
   state = {};
   drafts.clear();
   held.mockResolvedValue(cards);
   ocr.mockResolvedValue(poster);
-  db.appSetting.findUnique.mockImplementation(async () => savedToken && { value: savedToken });
-  db.appSetting.upsert.mockImplementation(async ({ create }) => { savedToken = create.value; });
-  db.appSetting.deleteMany.mockImplementation(async () => { savedToken = undefined; });
+  db.appSetting.findUnique.mockImplementation(async ({ where }) => {
+    const value = settings.get(where.key);
+    return value === undefined ? null : { value };
+  });
+  db.appSetting.upsert.mockImplementation(async ({ create }) => { settings.set(create.key, create.value); });
+  db.appSetting.deleteMany.mockImplementation(async ({ where }) => { settings.delete(where.key); });
   db.rewardSource.findUnique.mockImplementation(async () => state);
   db.rewardSource.upsert.mockImplementation(async ({ update }) => { state = { ...state, ...update }; });
   db.rewardSource.update.mockImplementation(async ({ data }) => { state = { ...state, ...data }; });
@@ -76,7 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-function network(usage: unknown) {
+function network(usage: unknown, maxNotes = 10) {
   return vi.fn(async (address: string, init?: RequestInit) => {
     if (address === image) {
       expect(init?.headers).not.toHaveProperty('Authorization');
@@ -88,7 +94,7 @@ function network(usage: unknown) {
     if (url.pathname.includes('/users/me/usage/monthly')) return Response.json(usage);
     expect(url.searchParams.get('maxTotalChargeUsd')).toBe('0.10');
     const body = JSON.parse(init?.body as string);
-    expect(body).toMatchObject({ maxResults: 2, maxItems: 20, enrichNoteDetails: true, includeComments: false });
+    expect(body).toMatchObject({ maxResults: 2, maxItems: maxNotes, enrichNoteDetails: true, includeComments: false });
     expect(JSON.stringify(body)).not.toMatch(/9944|2288|私人记号|apify_api/);
     return Response.json(dataset);
   });
@@ -98,8 +104,9 @@ it('正文和海报合并生成持卡优惠，保留各档、过滤其他卡与�
   const request = network({ data: { totalUsageCreditsUsdAfterVolumeDiscount: 0.043 } });
   vi.stubGlobal('fetch', request);
   await setApifyToken({ token });
-  expect(savedToken).not.toContain(token);
-  expect(await apifyStatus()).not.toHaveProperty('token');
+  expect(settings.get('offerApifyToken')).not.toContain(token);
+  expect(await apifyStatus(now)).toMatchObject({ schedule: { enabled: true, intervalDays: 3, maxNotes: 10 }, canRun: true });
+  expect(await apifyStatus(now)).not.toHaveProperty('token');
   expect(await refreshApifyXiaohongshu(true, now)).toMatchObject({ notes: 6, images: 1, updated: 4, warning: null });
   expect([...drafts.values()].map((rule) => rule.title)).toEqual([
     expect.stringContaining('无消费门槛，90元购100元券'),
@@ -112,9 +119,11 @@ it('正文和海报合并生成持卡优惠，保留各档、过滤其他卡与�
   expect([...drafts.values()][2].threshold).toBeUndefined();
   expect([...drafts.values()].every((rule) => !rule.sourceUrl)).toBe(true);
   expect(save.mock.calls.every(([, , review]) => review === 'draft')).toBe(true);
-  expect((await refreshApifyXiaohongshu(true, now)).warning).toContain('今天已经运行');
+  expect((await refreshApifyXiaohongshu(true, now)).warning).toContain('还未到下次同步时间');
+  expect((await refreshApifyXiaohongshu(true, tomorrow)).warning).toContain('还未到下次同步时间');
+  expect(await apifyStatus(tomorrow)).toMatchObject({ canRun: false, nextEligibleAt: nextRun, nextScheduledAt: nextRun });
   expect(request).toHaveBeenCalledTimes(3);
-  expect(await refreshApifyXiaohongshu(false, tomorrow)).toMatchObject({ updated: 0, duplicates: 4 });
+  expect(await refreshApifyXiaohongshu(false, nextRun)).toMatchObject({ updated: 0, duplicates: 4 });
 });
 
 it('没有密钥、接近免费额度或用量查询异常时不发起计费运行', async () => {
@@ -125,10 +134,28 @@ it('没有密钥、接近免费额度或用量查询异常时不发起计费运�
   await setApifyToken({ token });
   expect((await refreshApifyXiaohongshu(true, now)).warning).toContain('免费额度');
   expect(request).toHaveBeenCalledTimes(1);
-  expect(state.lastAttempt).toBeUndefined();
+  expect(state.lastAttempt).toBe(now);
+  expect((await refreshApifyXiaohongshu(true, tomorrow)).warning).toContain('还未到下次同步时间');
+  expect(request).toHaveBeenCalledTimes(1);
   vi.stubGlobal('fetch', network({ data: {} }));
-  expect((await refreshApifyXiaohongshu(true, now)).warning).toContain('无法核验');
+  expect((await refreshApifyXiaohongshu(true, nextRun)).warning).toContain('无法核验');
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('暂停时保留密钥且手动与自动均不请求，启用后采用配置的笔记限额', async () => {
+  const request = network({ data: { totalUsageCreditsUsdAfterVolumeDiscount: 0.043 } }, 5);
+  vi.stubGlobal('fetch', request);
+  await setApifyToken({ token });
+  await saveApifySchedule({ enabled: false, intervalDays: 7, maxNotes: 5 });
+  expect(await apifyStatus(now)).toMatchObject({ configured: true, canRun: false, nextScheduledAt: null });
+  expect((await refreshApifyXiaohongshu(true, now)).warning).toContain('同步已暂停');
+  await refreshApifyXiaohongshu(false, now);
+  expect(request).not.toHaveBeenCalled();
+  await saveApifySchedule({ enabled: true, intervalDays: 7, maxNotes: 5 });
+  expect(await refreshApifyXiaohongshu(true, now)).toMatchObject({ notes: 5, updated: 4 });
+  await setApifyToken({ token: null });
+  expect(await apifyStatus(now)).toMatchObject({ configured: false, schedule: { enabled: false, intervalDays: 7, maxNotes: 5 } });
+  expect(await hasApifySource()).toBe(true);
 });
 
 it('只识别可信配图并按日轮换有限的公开卡名关键词', () => {
@@ -136,9 +163,8 @@ it('只识别可信配图并按日轮换有限的公开卡名关键词', () => {
   expect(apifyImageUrl('https://127.0.0.1/poster.jpg')).toBeUndefined();
   expect(apifyImageUrl('https://sns-webpic-qc.xhscdn.com.private.example/poster.jpg')).toBeUndefined();
   const portfolio = Array.from({ length: 14 }, (_, index) => ({ ...cards[0], bankName: String.fromCharCode(0x4e10 + index) + '甲银行' }));
-  const first = apifyKeywords(portfolio, '2026-12-06');
-  const next = apifyKeywords(portfolio, '2026-12-07');
-  expect(first).toHaveLength(10);
-  expect(next).toHaveLength(10);
-  expect(new Set([...first, ...next]).size).toBe(14);
+  const schedule = { intervalDays: 3, maxNotes: 10 };
+  const windows = ['2026-12-06', '2026-12-09', '2026-12-12'].map((date) => apifyKeywords(portfolio, date, schedule));
+  expect(windows.map((keywords) => keywords.length)).toEqual([5, 5, 5]);
+  expect(new Set(windows.flat()).size).toBe(14);
 });

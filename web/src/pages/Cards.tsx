@@ -51,6 +51,7 @@ import { Popup, SearchBar } from 'antd-mobile';
 import dayjs from 'dayjs';
 import { useLocation, useNavigate } from 'react-router';
 import { AnnualFeeTracking } from './cards/AnnualFeeTracking';
+import { AnnualFeeOverview } from './cards/AnnualFeeOverview';
 import { CardSpendProgress } from './cards/CardSpendProgress';
 import { formatMoney } from '../lib/money';
 import {
@@ -1592,6 +1593,7 @@ export default function Cards() {
   const [groupModalKey, setGroupModalKey] = useState<string | null>(location.state?.sourceSnapshot?.groupModalKey ?? null);
   const [groupDetailCardId, setGroupDetailCardId] = useState<number | null>(location.state?.sourceSnapshot?.groupDetailCardId ?? null);
   const [annualFeeTrackingCardId, setAnnualFeeTrackingCardId] = useState<number | null>(null);
+  const [annualFeeOverviewOpen, setAnnualFeeOverviewOpen] = useState(false);
   const [spendProgressCardId, setSpendProgressCardId] = useState<number | null>(null);
   const spendProgressCard = rows.find((card) => card.id === spendProgressCardId);
   const [markTarget, setMarkTarget] = useState<MarkPaidTarget | null>(null);
@@ -2181,6 +2183,11 @@ export default function Cards() {
   const withAbnormalFlow = (content: React.ReactNode) => (
     <>
       {content}
+      {annualFeeOverviewOpen && <AnnualFeeOverview
+        open={editing === undefined && spendProgressCardId === null}
+        cards={rows} onClose={() => setAnnualFeeOverviewOpen(false)}
+        onEdit={(card) => openEditing(card, true)}
+        onDetails={(card) => setSpendProgressCardId(card.id)} />}
       {annualFeeTrackingCardId !== null && (
         <AnnualFeeTracking cardId={annualFeeTrackingCardId} onClose={() => setAnnualFeeTrackingCardId(null)} />
       )}
@@ -2370,6 +2377,8 @@ export default function Cards() {
               </Button>
             </div>
           )}
+          {rows.length > 0 && <Button block className="cards-mobile-annual-fee-entry"
+            onClick={() => setAnnualFeeOverviewOpen(true)}>年费进度</Button>}
 
           {loadError && (
             <Alert
@@ -2470,6 +2479,7 @@ export default function Cards() {
           >
             刷新
           </Button>
+          <Button onClick={() => setAnnualFeeOverviewOpen(true)}>年费进度</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditing(null)}>
             新增卡片
           </Button>

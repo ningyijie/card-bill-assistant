@@ -1,7 +1,7 @@
 import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/errors';
-import { today } from '../../lib/dates';
-import { buildAnnualFeeSpendEligibility, buildSpendProgress, readSpendRules } from './card-spend-tracking';
+import { today, ymd } from '../../lib/dates';
+import { buildAnnualFeeSpendEligibility, buildSpendProgress, readAnnualFeeSpendConfig, readSpendRules } from './card-spend-tracking';
 import type { SpendRule } from './card-spend-tracking';
 import { unbilledScreenshotFilter } from './screenshot-reconcile';
 
@@ -35,6 +35,32 @@ export async function loadCardSpendProgress(id: number) {
   const now = today();
   const tracks = await loadSpendTracks(card, readSpendRules(card.annualFeePolicy), now);
   return { tracks, annualFee: buildAnnualFeeSpendEligibility(card.annualFeePolicy, tracks, now) };
+}
+
+export async function loadAnnualFeeOverview() {
+  const now = today();
+  const cards = await prisma.card.findMany({
+    where: { hidden: false, status: { in: ['active', 'frozen'] } },
+    select: { id: true, annualFeePolicy: true, statementDay: true, businessPrimaryId: true,
+      businessPrimary: { select: { statementDay: true } } },
+  });
+  const tracked = cards.flatMap((card) => {
+    const config = readAnnualFeeSpendConfig(card.annualFeePolicy);
+    if (!config?.annualFeeSpendRuleId || config.charge === 'free') return [];
+    const rule = readSpendRules(card.annualFeePolicy).find(({ id }) => id === config.annualFeeSpendRuleId);
+    return rule ? [{ card, rule }] : [];
+  });
+  async function summarize({ card, rule }: typeof tracked[number]) {
+    const tracks = await loadSpendTracks(card, [rule], now);
+    const { periods, bankStreak, estimatedStreak } = tracks[0];
+    return { cardId: card.id, rule, latest: periods.at(-1) ?? null, bankStreak, estimatedStreak };
+  }
+  const spending: Awaited<ReturnType<typeof summarize>>[] = [];
+  // 总览只读用于年费的规则，并控制同一时间的账单查询数量。
+  for (let offset = 0; offset < tracked.length; offset += 4) {
+    spending.push(...await Promise.all(tracked.slice(offset, offset + 4).map(summarize)));
+  }
+  return { asOf: ymd(now), spending };
 }
 
 export async function loadSpendTracks(

@@ -15,7 +15,7 @@ import { listWechatSyncRuns, wechatSyncRunQuery } from '../modules/offers/wechat
 import { syncOfficialCard } from '../modules/offers/official-card-sync';
 import { communitySearchSettings, communitySearchStatus, searchCommunityOffers, setCommunitySearchToken } from '../modules/offers/community-offers';
 import { communityDailyStatus, configureCommunityDaily, refreshCommunityDaily } from '../modules/offers/community-daily';
-import { apifySettings, apifyStatus, refreshApifyXiaohongshu, setApifyToken } from '../modules/offers/apify-xiaohongshu';
+import { apifySchedule, apifySettings, apifyStatus, refreshApifyXiaohongshu, saveApifySchedule, setApifyToken } from '../modules/offers/apify-xiaohongshu';
 import { withTransactionRetry } from '../parsers/pipeline';
 import { requireAuth } from './middleware';
 
@@ -81,6 +81,10 @@ router.get('/community/apify', asyncHandler(async (_req, res) => {
 }));
 router.put('/community/apify', asyncHandler(async (req, res) => {
   await setApifyToken(apifySettings.parse(req.body));
+  res.json({ ok: true });
+}));
+router.put('/community/apify/schedule', asyncHandler(async (req, res) => {
+  await saveApifySchedule(apifySchedule.parse(req.body));
   res.json({ ok: true });
 }));
 router.post('/community/apify/refresh', asyncHandler(async (_req, res) => {

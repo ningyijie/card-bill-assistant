@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { config } from '../../config';
 import { decrypt, encrypt } from '../../lib/crypto';
-import { ymd } from '../../lib/dates';
+import { addDays, shanghaiMidnight, ymd } from '../../lib/dates';
 import { prisma } from '../../lib/prisma';
 import { withTransactionRetry } from '../../parsers/pipeline';
 import { recognizeOfferScreenshot } from '../bills/screenshot-upload';
@@ -15,14 +15,13 @@ import { noteDate, xiaohongshuDrafts } from './xiaohongshu-offers';
 
 const sourceKey = 'apify-xiaohongshu';
 const tokenKey = 'offerApifyToken';
+const scheduleKey = 'offerApifySchedule';
 const draftPrefix = 'apify-xhs:';
 const apiOrigin = 'https://api.apify.com';
 const actorPath = '/v2/acts/hyperbach~xiaohongshu-scraper/run-sync-get-dataset-items';
 const freeMonthlyUsd = 5;
-const dailyMaxUsd = 0.10;
-const notesPerRun = 20;
+const runMaxUsd = 0.10;
 const notesPerKeyword = 2;
-const imagesPerRun = 24;
 
 const usageSchema = z.object({ data: z.object({ totalUsageCreditsUsdAfterVolumeDiscount: z.number().nonnegative() }) });
 const noteSchema = z.object({
@@ -35,23 +34,64 @@ type Note = z.infer<typeof noteSchema>;
 
 export const apifySettings = z.object({ token: z.string().trim()
   .regex(/^apify_api_[a-zA-Z0-9_-]{10,160}$/, '请输入 Apify API Token').nullable() });
+export const apifySchedule = z.strictObject({
+  enabled: z.boolean(),
+  intervalDays: z.number().int().min(1).max(30),
+  maxNotes: z.number().int().min(5).max(20),
+});
+type ApifySchedule = z.infer<typeof apifySchedule>;
+const defaultSchedule: ApifySchedule = { enabled: true, intervalDays: 3, maxNotes: 10 };
 
 const credential = () => prisma.appSetting.findUnique({ where: { key: tokenKey } });
-export async function apifyConfigured() {
-  return Boolean((await credential())?.value);
+const scheduleRecord = (db: Pick<typeof prisma, 'appSetting'> = prisma) =>
+  db.appSetting.findUnique({ where: { key: scheduleKey } });
+
+function readSchedule(record: { value: string } | null): ApifySchedule {
+  if (!record) return defaultSchedule;
+  try {
+    return apifySchedule.parse(JSON.parse(record.value));
+  } catch {
+    return { ...defaultSchedule, enabled: false };
+  }
 }
 
-export async function apifyStatus() {
-  const [configured, state, drafts] = await Promise.all([
-    apifyConfigured(), prisma.rewardSource.findUnique({ where: { key: sourceKey } }),
+export async function hasApifySource() {
+  const [token, schedule] = await Promise.all([credential(), scheduleRecord()]);
+  return Boolean(token?.value || schedule);
+}
+
+export async function saveApifySchedule(schedule: ApifySchedule) {
+  const value = JSON.stringify(schedule);
+  await prisma.appSetting.upsert({ where: { key: scheduleKey }, create: { key: scheduleKey, value }, update: { value } });
+}
+
+function nextEligible(lastAttempt: Date | null | undefined, schedule: ApifySchedule) {
+  return lastAttempt ? addDays(lastAttempt, schedule.intervalDays) : null;
+}
+
+function nextScheduled(now: Date, eligible: Date | null) {
+  const earliest = eligible && eligible > now ? eligible : now;
+  const slot = new Date(shanghaiMidnight(earliest).getTime() + config.reminderHour * 3_600_000);
+  return slot < earliest ? addDays(slot, 1) : slot;
+}
+
+export async function apifyStatus(now = new Date()) {
+  const [token, record, state, drafts] = await Promise.all([
+    credential(), scheduleRecord(), prisma.rewardSource.findUnique({ where: { key: sourceKey } }),
     prisma.rewardOffer.count({ where: { review: 'draft', sourceKey: { startsWith: draftPrefix } } }),
   ]);
-  return { configured, drafts, lastAttempt: state?.lastAttempt ?? null, lastSuccess: state?.lastSuccess ?? null,
-    attemptedToday: Boolean(state?.lastAttempt && ymd(state.lastAttempt) === ymd()), error: state?.error ?? null };
+  const configured = Boolean(token?.value);
+  const schedule = readSchedule(record);
+  const eligible = nextEligible(state?.lastAttempt, schedule);
+  const waiting = eligible !== null && eligible > now;
+  return { configured, schedule, drafts, lastAttempt: state?.lastAttempt ?? null, lastSuccess: state?.lastSuccess ?? null,
+    canRun: configured && schedule.enabled && !waiting, nextEligibleAt: schedule.enabled && waiting ? eligible : null,
+    nextScheduledAt: configured && schedule.enabled ? nextScheduled(now, eligible) : null, error: state?.error ?? null };
 }
 
 export async function setApifyToken({ token }: z.infer<typeof apifySettings>) {
   if (token === null) {
+    await saveApifySchedule({ ...readSchedule(await scheduleRecord()), enabled: false });
     await prisma.appSetting.deleteMany({ where: { key: tokenKey } });
     return;
   }
@@ -59,7 +99,7 @@ export async function setApifyToken({ token }: z.infer<typeof apifySettings>) {
   await prisma.appSetting.upsert({ where: { key: tokenKey }, create: { key: tokenKey, value }, update: { value } });
 }
 
-export function apifyKeywords(cards: RewardCard[], today: string) {
+export function apifyKeywords(cards: RewardCard[], today: string, schedule: Pick<ApifySchedule, 'intervalDays' | 'maxNotes'>) {
   const names = cards.flatMap(({ bankName, profile }) => {
     if (!/^[\p{Script=Han}]{2,24}银行$/u.test(bankName)) return [];
     const product = findCardProduct(bankName, profile.product)?.name;
@@ -69,9 +109,9 @@ export function apifyKeywords(cards: RewardCard[], today: string) {
     ];
   });
   const all = [...new Set(names)].sort();
-  const size = notesPerRun / notesPerKeyword;
+  const size = Math.ceil(schedule.maxNotes / notesPerKeyword);
   if (all.length <= size) return all;
-  const offset = Math.floor(Date.parse(today) / 86_400_000) * size % all.length;
+  const offset = Math.floor(Date.parse(today) / (schedule.intervalDays * 86_400_000)) * size % all.length;
   return [...all.slice(offset), ...all.slice(0, offset)].slice(0, size);
 }
 
@@ -85,6 +125,7 @@ async function requestApify(path: string, token: string, input?: Record<string, 
     await response.body?.cancel();
     if ([401, 403].includes(response.status)) throw new ApifySyncError('Apify 密钥不可用，请确认它具有读取本月用量和运行 Actor 的权限。');
     if (response.status === 402) throw new ApifySyncError('Apify 的额度或计费限制阻止了运行。');
+    if (response.status === 429) throw new ApifySyncError('Apify 请求频率受限，下次同步前将继续等待设定间隔。');
     throw new ApifySyncError(input ? 'Apify 未返回本次搜索结果。' : '无法核验 Apify 本月用量，已暂停搜索。');
   }
   return JSON.parse(await boundedOfferDocument(response, input ? 4_000_000 : 500_000)) as unknown;
@@ -99,15 +140,15 @@ async function checkBudget(token: string) {
   });
   const usage = usageSchema.safeParse(data);
   if (!usage.success) throw new ApifySyncError('无法核验 Apify 本月用量，已暂停搜索。');
-  if (usage.data.data.totalUsageCreditsUsdAfterVolumeDiscount + dailyMaxUsd > freeMonthlyUsd - 0.10) {
+  if (usage.data.data.totalUsageCreditsUsdAfterVolumeDiscount + runMaxUsd > freeMonthlyUsd - 0.10) {
     throw new ApifySyncError('Apify 本月免费额度即将耗尽，已暂停搜索。');
   }
 }
 
-async function getNotes(token: string, keywords: string[]) {
-  const input = { channels: [], keywords, maxResults: notesPerKeyword, maxItems: notesPerRun,
+async function getNotes(token: string, keywords: string[], maxNotes: number) {
+  const input = { channels: [], keywords, maxResults: notesPerKeyword, maxItems: maxNotes,
     enrichNoteDetails: true, includeComments: false };
-  const query = new URLSearchParams({ maxTotalChargeUsd: dailyMaxUsd.toFixed(2), timeout: '90' });
+  const query = new URLSearchParams({ maxTotalChargeUsd: runMaxUsd.toFixed(2), timeout: '90' });
   const result = await requestApify(actorPath + '?' + query, token, input);
   if (!Array.isArray(result)) throw new ApifySyncError('Apify 返回的数据格式不正确。');
   const notes: Note[] = [];
@@ -122,7 +163,7 @@ async function getNotes(token: string, keywords: string[]) {
     seen.add(identity);
     notes.push(note);
   }
-  return notes.slice(0, notesPerRun);
+  return notes.slice(0, maxNotes);
 }
 
 export function apifyImageUrl(raw: string) {
@@ -146,6 +187,7 @@ async function imageText(url: string) {
 }
 
 async function collectDrafts(notes: Note[], cards: RewardCard[], merchants: string[], today: string) {
+  const imagesPerRun = Math.min(24, notes.length * 2);
   const images = notes.map((note) => [...new Set((note.images ?? []).slice(0, 6)
     .flatMap(({ url }) => url ? apifyImageUrl(url) ?? [] : []))].slice(0, 3));
   const texts = notes.map((): string[] => []);
@@ -185,28 +227,40 @@ export function refreshApifyXiaohongshu(manual = false, now = new Date()) {
 }
 
 async function runOnce(manual: boolean, now: Date): Promise<SyncResult> {
-  const stored = await credential();
+  const [stored, record, state] = await Promise.all([
+    credential(), scheduleRecord(), prisma.rewardSource.findUnique({ where: { key: sourceKey } }),
+  ]);
   if (!stored?.value) return { ...empty, warning: manual ? '请先保存 Apify API Token。' : null };
+  const schedule = readSchedule(record);
+  const paused = { ...empty, warning: manual ? '小红书同步已暂停。' : null };
+  const waiting = (eligible: Date | null) => eligible !== null && eligible > now;
+  const waitResult = { ...empty, warning: manual ? '还未到下次同步时间，手动和自动同步共用间隔。' : null };
+  if (!schedule.enabled) return paused;
+  if (waiting(nextEligible(state?.lastAttempt, schedule))) return waitResult;
   const cards = await rewardCards();
   const today = ymd(now);
-  const keywords = apifyKeywords(cards, today);
+  const keywords = apifyKeywords(cards, today, schedule);
   if (!keywords.length) return { ...empty, warning: manual ? '暂无可搜索的启用信用卡。' : null };
-  const attemptedToday = (date?: Date | null) => Boolean(date && ymd(date) === today);
-  const alreadyStarted = { ...empty, warning: manual ? '今天已经运行过小红书同步，明天可再次运行。' : null };
-  const state = await prisma.rewardSource.findUnique({ where: { key: sourceKey } });
-  if (attemptedToday(state?.lastAttempt)) return alreadyStarted;
   try {
     const token = decrypt(config.encryptionKey, Buffer.from(stored.value, 'base64'));
-    await checkBudget(token);
     const started = await withTransactionRetry(() => prisma.$transaction(async (tx) => {
-      const state = await tx.rewardSource.findUnique({ where: { key: sourceKey } });
-      if (attemptedToday(state?.lastAttempt)) return false;
+      const [latest, current] = await Promise.all([
+        tx.rewardSource.findUnique({ where: { key: sourceKey } }), scheduleRecord(tx),
+      ]);
+      const effective = readSchedule(current);
+      if (!effective.enabled) return 'paused';
+      if (current?.value !== record?.value || waiting(nextEligible(latest?.lastAttempt, effective))) return 'wait';
       await tx.rewardSource.upsert({ where: { key: sourceKey }, create: { key: sourceKey, enabled: true, lastAttempt: now },
         update: { lastAttempt: now } });
-      return true;
+      return 'started';
     }, { isolationLevel: 'Serializable' }));
-    if (!started) return alreadyStarted;
-    const notes = await getNotes(token, keywords);
+    if (started === 'paused') return paused;
+    if (started === 'wait') return waitResult;
+    await checkBudget(token);
+    const current = await scheduleRecord();
+    if (!readSchedule(current).enabled) return paused;
+    if (current?.value !== record?.value) return waitResult;
+    const notes = await getNotes(token, keywords, schedule.maxNotes);
     const merchants = [...new Set([...await knownOfferMerchants(), ...commonOfferMerchants])];
     const { drafts, images, errors } = await collectDrafts(notes, cards, merchants, today);
     let updated = 0;

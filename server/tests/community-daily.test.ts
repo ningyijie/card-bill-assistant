@@ -8,9 +8,10 @@ const db = vi.hoisted(() => ({
 }));
 const save = vi.hoisted(() => vi.fn());
 const held = vi.hoisted(() => vi.fn());
+const apifySource = vi.hoisted(() => vi.fn());
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 vi.mock('../src/parsers/pipeline', () => ({ withTransactionRetry: (fn: () => unknown) => fn() }));
-vi.mock('../src/modules/offers/apify-xiaohongshu', () => ({ apifyConfigured: async () => false }));
+vi.mock('../src/modules/offers/apify-xiaohongshu', () => ({ hasApifySource: apifySource }));
 vi.mock('../src/modules/offers/service', () => ({
   knownOfferMerchants: vi.fn(async () => []), rewardCards: held, saveOfferInTransaction: save,
 }));
@@ -45,6 +46,7 @@ beforeEach(() => {
   state = undefined;
   stored.clear();
   held.mockResolvedValue(cards);
+  apifySource.mockResolvedValue(false);
   db.$transaction.mockImplementation((callback) => callback(db));
   db.rewardSource.findUnique.mockImplementation(async () => state);
   db.rewardSource.upsert.mockImplementation(async ({ create, update }) => {
@@ -97,4 +99,12 @@ it('小红书公开列表有可读笔记时收录，关闭后自动同步暂停�
   expect(await refreshCommunityDaily(true, chinaNow)).toMatchObject({ updated: 4, warning: null });
   expect([...stored.values()].find((rule) => rule.sourceUrl === xhs)).toMatchObject({ cardIds: [9], merchants: ['海底捞'] });
   expect(await communityDailyStatus()).toMatchObject({ enabled: false, drafts: 4 });
+});
+
+it('由 Apify 管理的小红书暂停后，公开社区同步仅拉取什么值得买', async () => {
+  apifySource.mockResolvedValue(true);
+  const request = vi.fn(async (address: string | URL) => new Response(String(address) === feed ? feedPage : boardPage));
+  vi.stubGlobal('fetch', request);
+  expect(await refreshCommunityDaily(true, chinaNow)).toMatchObject({ updated: 3, warning: null });
+  expect(request.mock.calls.every(([address]) => new URL(address).hostname.endsWith('.smzdm.com'))).toBe(true);
 });
