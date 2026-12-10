@@ -48,7 +48,7 @@ describe('年费自然月消费推送', () => {
     const [event] = await collectAnnualFeeSpendReminderEvents(monthEnd);
     expect(event.body).toContain('测试银行 · 白金卡 · 尾号 1234');
     expect(event.body).toContain('本月账单估算 CNY ¥4,500.00，目标 CNY ¥5,000.00，还差 CNY ¥500.00');
-    expect(event.body).toContain('本期最长连续达标 0/3 个月（银行确认）');
+    expect(event.body).toContain('银行确认最长连续 0/3 个月');
     expect(event.body).toContain('积分已足够抵扣');
     expect(event.body).not.toContain('计划内消费');
   });
@@ -63,6 +63,17 @@ describe('年费自然月消费推送', () => {
     const [confirmed] = await collectAnnualFeeSpendReminderEvents(monthEnd);
     expect(confirmed.body).toContain('本月银行确认 CNY ¥5,000.00，目标 CNY ¥5,000.00，已达标');
     expect(confirmed.body).toContain('本月已计入连续达标');
+  });
+
+  it('连续消费按账单估算已达标时单列银行进度，并提示核对减免', async () => {
+    db.billTransaction.findMany.mockResolvedValue([
+      ...[9, 10, 11].map((month) => ({ ...transaction(5000), transactionDate: fromYmd(`2026-${String(month).padStart(2, '0')}-23`) })),
+      { ...transaction(1000), transactionDate: fromYmd('2026-12-23') },
+    ]);
+    const [event] = await collectAnnualFeeSpendReminderEvents(fromYmd('2026-12-31'));
+    expect(event.body).toContain('账单估算最长连续 3/3 个月，估算已达标。银行确认最长连续 0/3 个月');
+    expect(event.body).toContain('请在银行 App 核对连续消费及年费减免进度');
+    expect(event.body).not.toContain('计划内消费');
   });
 
   it('跳过关闭提醒、长期免年费、其他统计周期以及不在有效期内的规则', async () => {

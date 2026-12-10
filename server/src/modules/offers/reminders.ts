@@ -34,7 +34,7 @@ export async function collectOfferReminderEvents(now = today()) {
       anchor = deadline;
       text = `有效期至 ${deadline}`;
     } else {
-      if (!rule.spendRuleId || state.eligible === true || date > monthEnd || monthEnd > soon
+      if (rule.cycle === 'month' || !rule.spendRuleId || state.eligible === true || date > monthEnd || monthEnd > soon
         || rule.endsOn && rule.endsOn < date || rule.startsOn && rule.startsOn > date) continue;
       if (!spend.has(row.cardId)) spend.set(row.cardId, await loadCardSpendProgress(row.cardId));
       const period = spend.get(row.cardId)?.tracks.find((track) => track.rule.id === rule.spendRuleId)?.periods.at(-1);

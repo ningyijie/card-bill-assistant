@@ -2,10 +2,14 @@ import express, { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { ApiError, asyncHandler } from '../lib/errors';
+import { isValidYm, periodOf, today } from '../lib/dates';
+import { spendAmountSchema } from '../modules/bills/card-spend-tracking';
 import { recognizeOfferScreenshot } from '../modules/bills/screenshot-upload';
 import { extractOfferIntent, ollamaEnabled, resolveMerchantWithOllama } from '../modules/offers/intent';
 import { cardProfileSchema, idSchema, offerQuerySchema, offerRecordSchema, offerWriteSchema, readCardProfile, readOfferRule } from '../modules/offers/rules';
 import { appliesToCard } from '../modules/offers/compare';
+import { loadBenefitCoverage, refreshHeldCardBenefits } from '../modules/offers/benefit-coverage';
+import { loadMonthlyBenefits, saveMonthlyBenefitSaving } from '../modules/offers/monthly-benefits';
 import { knownOfferMerchants, offerCatalog, rewardCards, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
 import { initialOfferSources, offerSourceStatus, offerSources, refreshCardProductSources, refreshOfferSource } from '../modules/offers/sources';
 import { configureWechatFeed, importWechatArticle, refreshWechatFeed, wechatFeedSettings, wechatFeedStatus, wechatImportSchema } from '../modules/offers/wechat-source';
@@ -21,11 +25,27 @@ import { requireAuth } from './middleware';
 
 const router = Router();
 router.use(requireAuth);
+const benefitMonth = z.string().refine((value) => isValidYm(value) && value <= periodOf(today()), '请选择有效的月份');
+
+router.get('/monthly-benefits', asyncHandler(async (req, res) => {
+  const { month } = z.object({ month: benefitMonth }).parse(req.query);
+  res.json(await loadMonthlyBenefits(month));
+}));
+
+router.put('/monthly-benefits/:offerId/:cardId', asyncHandler(async (req, res) => {
+  const { offerId, cardId } = z.object({ offerId: idSchema, cardId: idSchema }).parse(req.params);
+  const { month, amount } = z.object({ month: benefitMonth, amount: spendAmountSchema.nullable() }).parse(req.body);
+  await saveMonthlyBenefitSaving(offerId, cardId, month, amount);
+  res.json({ ok: true });
+}));
 const sourceKeySchema = z.enum(offerSources.map((source) => source.key));
 
 router.get('/catalog', asyncHandler(async (_req, res) => {
   res.json({ ...await offerCatalog(), ollamaEnabled: ollamaEnabled() });
 }));
+
+router.get('/benefit-coverage', asyncHandler(async (_req, res) => { res.json(await loadBenefitCoverage()); }));
+router.post('/benefits/refresh', asyncHandler(async (_req, res) => { res.json(await refreshHeldCardBenefits()); }));
 
 async function lookup(query: z.infer<typeof offerQuerySchema>) {
   const cards = await rewardCards();

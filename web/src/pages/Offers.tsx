@@ -15,6 +15,8 @@ import { WechatSubscriptions } from './offers/WechatSubscriptions';
 import { WechatSyncRuns } from './offers/WechatSyncRuns';
 import type { WechatRunFilter } from './offers/WechatSyncRuns';
 import { OfferRecordEditor } from './offers/OfferPreferences';
+import { BenefitCoverage } from './offers/BenefitCoverage';
+import { MonthlyBenefits } from './offers/MonthlyBenefits';
 import type { RecordTarget } from './offers/OfferPreferences';
 import { discountTypes, paymentChannels } from './offers/types';
 import type { CatalogOffer, CommunityOfferLead, OfferCandidate, OfferCard, OfferCatalog, OfferFilters, OfferRecord, OfferRule, OfferSearchResult, OfferSource } from './offers/types';
@@ -43,8 +45,9 @@ function detail(rule: OfferRule) {
     case 'percent': return `减免 ${d.rate}%${d.cap ? `，最高 ${yuan(d.cap)}` : ''}`;
     case 'random': return `随机立减${d.min != null ? ` ${yuan(d.min)} 至 ${yuan(d.max ?? 0)}` : `，最高 ${yuan(d.max ?? 0)}`}`;
     case 'points': return `${(d.cost ?? 0).toLocaleString('zh-CN')} ${d.unit}兑 ${yuan(d.amount ?? 0)}${d.purchasePrice ? `，另付 ${yuan(d.purchasePrice)}` : ''}`;
-    case 'cashback': return `次月返现 ${d.rate}%${d.cap ? `，最高 ${yuan(d.cap)}` : ''}`;
-    case 'service': return discountTypes.service;
+    case 'cashback': return rule.cycle === 'month' ? `返 ${d.rate}%${d.cap ? `，月上限 ${yuan(d.cap)}` : ''}`
+      : `次月返现 ${d.rate}%${d.cap ? `，最高 ${yuan(d.cap)}` : ''}`;
+    case 'service': return rule.faceValue ? `${rule.cycle === 'month' ? '每月' : ''}权益面值 ${yuan(rule.faceValue)}` : discountTypes.service;
   }
 }
 
@@ -87,7 +90,7 @@ function CandidateCard({ result, date, first, follow }: {
       <Typography.Text>{cardDisplayLabel(card)}</Typography.Text>
       <RuleDetails rule={rule} verifiedAt={result.verifiedAt} />
       {quote.pay != null && <Typography.Text strong>
-        预计实付 {yuan(quote.pay)}{quote.cashback != null ? ` · 预计次月返 ${yuan(quote.cashback)}` : ''}
+        预计实付 {yuan(quote.pay)}{quote.cashback != null ? ` · ${rule.cycle === 'month' ? '本笔按比例估算' : '预计次月返'} ${yuan(quote.cashback)}` : ''}
         {quote.pointCost?.valuePer1000 != null && quote.comparableCost != null && ` · 含兑换估值 ${yuan(quote.comparableCost)}`}
       </Typography.Text>}
       {quote.pointCost && <Typography.Text type="secondary">
@@ -169,6 +172,7 @@ export default function Offers() {
   const [articleSource, setArticleSource] = useState<string>();
   const [wechatRunFilter, setWechatRunFilter] = useState<WechatRunFilter>();
   const [offerCard, setOfferCard] = useState<number>();
+  const [benefitCard, setBenefitCard] = useState<number>();
   const [cardSyncBusy, setCardSyncBusy] = useState(false);
   const [selectedTrackCards, setSelectedTrackCards] = useState<Record<number, number>>({});
   const selectedProduct = cards.find(({ id }) => id === offerCard)?.profile.product;
@@ -318,7 +322,13 @@ export default function Offers() {
   const items = [
     { key: 'ask', label: '问 AI', children: tab === 'ask' ? searchForm(true) : null },
     { key: 'search', label: '搜优惠', children: tab === 'search' ? searchForm(false) : null },
-    { key: 'benefits', label: '我的权益', children: libraryCards(library.filter((item) => item.rule.kind === 'benefit')) },
+    { key: 'benefits', label: '我的权益', children: tab === 'benefits' && <Flex vertical gap={12}>
+      <BenefitCoverage cards={cards} offers={library} today={today} selected={benefitCard} onSelect={setBenefitCard} onSynced={refresh} />
+      {libraryCards(library.filter((item) => item.rule.kind === 'benefit'
+        && (benefitCard == null || item.applicableCardIds.includes(benefitCard))))}
+    </Flex> },
+    { key: 'monthly', label: '月度权益', children: tab === 'monthly' &&
+      <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail} /> },
     { key: 'card-offers', label: '我的卡优惠', children: <Flex vertical gap={12}>
       <Flex justify="space-between" align="center" wrap gap={8}>
         <Space wrap>

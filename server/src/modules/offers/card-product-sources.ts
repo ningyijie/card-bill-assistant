@@ -6,7 +6,7 @@ import { offerSchema } from './rules';
 
 type CardOffer = Pick<RewardOfferInput, 'kind' | 'title' | 'merchants' | 'entry'>
   & Partial<Pick<RewardOfferInput, 'discount' | 'channels' | 'threshold' | 'requiresClaim' | 'requiresRegistration'
-    | 'network' | 'startsOn' | 'endsOn' | 'claimAt' | 'limited'>>
+    | 'network' | 'startsOn' | 'endsOn' | 'claimAt' | 'limited' | 'cycle' | 'faceValue' | 'estimateByChannel' | 'totalUses'>>
   & { id: string; evidence: string[] };
 
 interface CardProduct {
@@ -45,6 +45,7 @@ export const cardProductCatalog: CardProduct[] = [
       benefit('health', '健康体检', ['健康体检服务'], ['体检', '健康体检'], '在华彩生活 Safari 卡权益查看本周期体检套餐及预约入口。'),
       { id: 'overseas', kind: 'activity', title: '合格境外消费返现', merchants: ['境外消费', '消费返现'],
         evidence: ['2026年1月1日起至2026年12月31日', '合格境外消费1.5%', '每月最高返现人民币600元'],
+        cycle: 'month', discount: { type: 'cashback', rate: 1.5, cap: 600 },
         startsOn: '2026-01-01', endsOn: '2026-12-31', requiresRegistration: true, limited: true,
         entry: '官网列明成功报名后，合格境外消费返1.5%，每位持卡人每月最高600元。适用交易、报名资格和活动额度以华彩生活为准。' },
     ],
@@ -53,8 +54,8 @@ export const cardProductCatalog: CardProduct[] = [
     id: 'hxb-up', bank: '华夏银行', name: '华夏UP信用卡', aliases: ['UP', 'UP卡', '华夏UP', '华夏UP卡', '华夏UP信用卡白金卡', '华夏UP信用卡金卡'],
     url: 'https://creditcard.hxb.com.cn/creditcard/cpzx/cpjs/hxbzxl/2026081622323722877/index.shtml',
     identity: '华夏UP信用卡', offers: [
-      benefit('up-gold', 'UP成长金兑换', ['每个自然月任意交易满10笔', '次月可使用UP成长金'], ['UP成长金', 'UP金'],
-        '官网规则为本自然月交易满10笔，次月可用UP成长金兑换指定权益。金卡、白金卡累计及兑换上限不同，商品和所需UP金以权益页为准。'),
+      { ...benefit('up-gold', 'UP成长金兑换', ['每个自然月任意交易满10笔', '次月可使用UP成长金'], ['UP成长金', 'UP金'],
+        '官网规则为本自然月交易满10笔，次月可用UP成长金兑换指定权益。金卡、白金卡累计及兑换上限不同，商品和所需UP金以权益页为准。'), cycle: 'month' },
     ],
   },
   {
@@ -123,9 +124,13 @@ export const cardProductCatalog: CardProduct[] = [
     aliases: ['文旅卡', '浙商文旅卡', '文旅白', '诗画浙江文旅卡', '诗画浙江文旅联名信用卡'],
     url: 'https://www.czbank.com/cn/personal/credit_card/products/various_shopping/202607/t20260717_180693.shtml', identity: '诗画浙江文旅联名信用卡', offers: [
       { id: 'cashback', kind: 'activity', title: '文旅卡微信与支付宝消费返现', merchants: ['消费返现'],
-        evidence: ['微信、支付宝渠道消费返1%立减金', '每月累计上限为100元'], channels: ['wechat', 'alipay'],
-        entry: '官网展示微信、支付宝消费返1%立减金，普通档每月累计上限100元。达标条件、活动期间及加码资格以浙商银行手机银行为准。' },
-      benefit('local', '县域商户立减权益', ['县域金融活动商户立减权益'], ['文旅', '县域商户'], '到浙商银行手机银行核对当期县域商户及领取条件。'),
+        evidence: ['微信、支付宝渠道消费返1%立减金', '每月累计上限为100元', '办理分期达标当月累计上限为200元'], channels: ['wechat', 'alipay'],
+        cycle: 'month', estimateByChannel: true, discount: { type: 'cashback', rate: 1, cap: 100 },
+        entry: '微信、支付宝合格消费累计1%立减金，标准月上限100元，分期达标档最高200元。同时持有浙商红利卡时共享上限，兑换资格以银行为准。' },
+      { ...benefit('local', '县域商户立减权益', ['每月享20元县域金融活动商户立减权益'], ['文旅', '县域商户'],
+        '到浙商银行手机银行核对当期县域商户及领取条件。'), cycle: 'month', faceValue: 20 },
+      { ...benefit('welcome', '新客文旅惠民卡', ['新客户享价值199元', '文旅惠民卡'], ['文旅', '文旅惠民卡'],
+        '活动期间的新客礼，资格、领取方式和使用条件以浙商银行为准。'), cycle: 'once', faceValue: 199 },
     ],
   },
   {
@@ -154,15 +159,19 @@ export const cardProductCatalog: CardProduct[] = [
   {
     id: 'ccb-family', bank: '建设银行', name: '龙卡家庭挚爱信用卡',
     aliases: ['家庭挚爱', '家庭挚爱卡', '建行家庭挚爱', '龙卡家庭挚爱信用卡银联版', '家庭挚爱银联版'],
-    url: 'https://creditcard.ccb.com/cn/creditcard/cards/20160418_1460955785.html', identity: '龙卡家庭挚爱信用卡', offers: [
-      { ...benefit('ride', '同城代驾', ['2026年1月1日至2026年12月31日', '同城单程30公里内免费代驾服务'], ['代驾'],
+    // 官网信用卡域名可能无法通过 Node 的 TLS 握手。收录已核对的条款，并沿用官网起止日期。
+    url: 'https://creditcard.ccb.com/cn/creditcard/cards/20160418_1460955785.html', identity: '龙卡家庭挚爱信用卡', referenceOnly: true, offers: [
+      { ...benefit('ride', '同城代驾', [], ['代驾'],
         '银联版主卡激活后，在建行手机银行 → 信用卡 → 卡权益 → 家庭关爱预约及查看剩余次数。'),
-      network: '银联', startsOn: '2026-01-01', endsOn: '2026-12-31' },
-      { ...benefit('medical', '专家门诊预约与导诊', ['2026年1月1日至2026年12月31日', '专家门诊预约+全程导诊服务'], ['专家挂号', '导诊', '陪诊'],
+        totalUses: 4, network: '银联', startsOn: '2026-01-01', endsOn: '2026-12-31' },
+      { ...benefit('transfer', '境内机场与高铁接送', [], ['机场接送', '高铁接送', '接送机'],
+        '银联版主卡激活后可预约境内机场或高铁单程接送，至少提前6小时在建行手机银行家庭关爱专区预约。'),
+        totalUses: 2, network: '银联', startsOn: '2026-01-01', endsOn: '2026-12-31' },
+      { ...benefit('medical', '专家门诊预约与导诊', [], ['专家挂号', '导诊', '陪诊'],
         '银联版按官网规则供本人及指定亲属共享，在建行手机银行「家庭关爱」核对城市和预约条件。'),
-      network: '银联', startsOn: '2026-01-01', endsOn: '2026-12-31' },
+        totalUses: 6, network: '银联', startsOn: '2026-01-01', endsOn: '2026-12-31' },
       { id: 'overseas', kind: 'activity', title: '银联版境外合格消费返现', merchants: ['境外消费', '消费返现'],
-        evidence: ['2026年5月1日至2027年4月30日', '1%基础返现', '每卡每自然月至高可获1500元人民币'],
+        evidence: [],
         network: '银联', startsOn: '2026-05-01', endsOn: '2027-04-30', limited: true,
         entry: '官网列明境外银联合格消费有机会获1%基础返现，指定国家或地区有机会加码。适用渠道、地区及每月资金池以建行活动细则为准。' },
     ],
@@ -209,6 +218,11 @@ export function findCardProduct(bank: string, value?: string | null) {
   if (!name) return undefined;
   return cardProductCatalog.find((product) => bankKey(product.bank) === bankKey(bank)
     && [product.name, ...product.aliases].some((alias) => normalize(alias) === name));
+}
+
+export function findCardProductSources(bank: string, productName?: string | null) {
+  const product = findCardProduct(bank, productName);
+  return product ? cardProductSources.filter(({ productIds }) => productIds.includes(product.id)) : [];
 }
 
 export function parseCardProductPage(source: CardProductSource, document: ReturnType<typeof parseDocument>): OfficialEntry[] {

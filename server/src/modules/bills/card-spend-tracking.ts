@@ -109,7 +109,7 @@ export function spendPeriods(
 }
 
 /** 常见非消费项目不计入估算。银行对渠道和计积分的判定以人工确认金额为准。 */
-function estimatedCents(transaction: SpendTransaction): number {
+export function estimatedCents(transaction: Pick<SpendTransaction, 'amount' | 'description'>): number {
   if (/年费|还款|还本|溢缴款|利息|违约金|罚息|滞纳金|手续费|取现|预借现金|转账|分期|积分兑换|刷卡金|返现|预授权/.test(transaction.description)) return 0;
   if (transaction.amount > 0 || /退款|退货|撤销|冲正/.test(transaction.description)) {
     return Math.round(transaction.amount * 100);
@@ -163,8 +163,10 @@ export function buildSpendProgress(
   return rules.map((rule) => {
     let bankRun = 0;
     let estimatedRun = 0;
+    let billEstimateRun = 0;
     let bankStreak = 0;
     let estimatedStreak = 0;
+    let billEstimateStreak = 0;
     const byCount = rule.metric === 'count';
     const target = byCount ? rule.count : Math.round(rule.amount * 100);
     const periods = spendPeriods(rule, now, statementDay, statementDates).map((period) => {
@@ -179,14 +181,15 @@ export function buildSpendProgress(
           if (!aggregate.latestOn || aggregate.latestOn < date) aggregate.latestOn = date;
         }
       }
-      const units = confirmed === null
-        ? estimate === undefined ? null : byCount ? estimate.count : Math.max(0, estimate.cents)
-        : byCount ? confirmed : Math.round(confirmed * 100);
+      const estimatedUnits = estimate === undefined ? null : byCount ? estimate.count : Math.max(0, estimate.cents);
+      const units = confirmed === null ? estimatedUnits : byCount ? confirmed : Math.round(confirmed * 100);
       const met = units !== null && units >= target;
       bankRun = met && confirmed !== null ? bankRun + 1 : 0;
       estimatedRun = met ? estimatedRun + 1 : 0;
+      billEstimateRun = estimatedUnits !== null && estimatedUnits >= target ? billEstimateRun + 1 : 0;
       bankStreak = Math.max(bankStreak, bankRun);
       estimatedStreak = Math.max(estimatedStreak, estimatedRun);
+      billEstimateStreak = Math.max(billEstimateStreak, billEstimateRun);
       return { ...period,
         bankAmount: byCount ? null : confirmed,
         estimatedAmount: !byCount && estimate ? Math.max(0, estimate.cents) / 100 : null,
@@ -194,7 +197,7 @@ export function buildSpendProgress(
         remaining: units === null ? null : Math.max(0, target - units) / (byCount ? 1 : 100),
         canConfirm: period.startsOn <= todayText };
     });
-    return { rule, periods, bankStreak, estimatedStreak };
+    return { rule, periods, bankStreak, estimatedStreak, billEstimateStreak };
   });
 }
 
@@ -222,9 +225,10 @@ export function buildAnnualFeeSpendEligibility(
   const selected = progress.find(({ rule }) => rule.id === config.annualFeeSpendRuleId);
   const requiredPeriods = selected && selected.rule.basis !== 'date_range' ? selected.rule.consecutive : 1;
   const spend = selected ? {
+    ruleId: selected.rule.id,
     name: selected.rule.name,
     confirmed: selected.bankStreak,
-    estimated: selected.estimatedStreak,
+    estimated: selected.billEstimateStreak,
     required: requiredPeriods,
     met: selected.bankStreak >= requiredPeriods,
   } : null;

@@ -121,4 +121,24 @@ describe('消费达标跟踪', () => {
       met: false, spend: { met: false, confirmed: 0, estimated: 1 }, points: null,
     });
   });
+
+  it('按账单独立计算连续六个自然月，银行记录既不阻断估算也不填补缺失月份', () => {
+    const rule: SpendRule = { ...calendarRule, consecutive: 6 };
+    const policy = { waiver: 'spend', annualFeeSpendRuleId: rule.id };
+    const transactions = Array.from({ length: 6 }, (_, i) =>
+      transaction(5000, `2026-0${i + 1}-27`, `2026-0${i + 2}`));
+    const date = fromYmd('2026-08-01');
+    const march = { ruleId: rule.id, periodKey: 'calendar_month:2026-03:CNY' };
+
+    const progress = buildSpendProgress([rule], transactions, [{ ...march, amount: 4500 }], date, 26, new Map());
+    expect(buildAnnualFeeSpendEligibility(policy, progress, date)).toMatchObject({
+      met: false, spend: { confirmed: 0, estimated: 6, required: 6 },
+    });
+
+    const gap = buildSpendProgress([rule], transactions.filter((_, i) => i !== 2),
+      [{ ...march, amount: 5000 }], date, 26, new Map());
+    expect(buildAnnualFeeSpendEligibility(policy, gap, date)).toMatchObject({
+      met: false, spend: { confirmed: 1, estimated: 3, required: 6 },
+    });
+  });
 });

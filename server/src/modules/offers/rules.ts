@@ -52,6 +52,8 @@ export const offerSchema = z.object({
   stacking: words(250).optional(),
   stackWith: z.array(idSchema).max(12).default([]),
   cycle: z.enum(['month', 'year', 'once']).optional(),
+  faceValue: positiveMoney.optional(),
+  estimateByChannel: z.boolean().optional(),
   totalUses: z.number().int().positive().max(10_000).optional(),
   spendRuleId: z.string().regex(/^[a-f0-9]{24}$/).optional(),
   entry: words(300).optional(),

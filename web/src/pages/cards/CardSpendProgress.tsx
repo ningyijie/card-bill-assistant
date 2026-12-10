@@ -9,12 +9,15 @@ type Period = Progress['periods'][number];
 
 function AnnualFeeEligibility({ annualFee }: { annualFee: NonNullable<CardSpendProgressResponse['annualFee']> }) {
   const { met, points, spend } = annualFee;
+  const estimatedMet = spend !== null && spend.estimated >= spend.required;
   const formatPoints = (quantity: number) => quantity.toLocaleString('zh-CN');
   return (
     <Card size="small" title="年费减免条件">
       <Flex vertical gap={8}>
         <Flex wrap gap={8} align="center">
-          <Tag color={met ? 'green' : undefined}>{met ? '已满足年费减免条件' : '等待达标或核对'}</Tag>
+          <Tag color={met ? 'green' : estimatedMet ? 'blue' : undefined}>
+            {met ? '已满足年费减免条件' : estimatedMet ? '估算已达标' : '待达标'}
+          </Tag>
           {points && <Typography.Text type="secondary">满足下面任意一项即可</Typography.Text>}
         </Flex>
         {points && (
@@ -28,15 +31,13 @@ function AnnualFeeEligibility({ annualFee }: { annualFee: NonNullable<CardSpendP
             {points.deadline && <Typography.Text type="secondary"> · 截止 {points.deadline}</Typography.Text>}
           </div>
         )}
-        <div>
-          <Typography.Text strong>消费达标 </Typography.Text>
-          {spend ? (
-            <span>
-              {spend.name} · 银行确认 {spend.confirmed}/{spend.required} 期
-              {spend.met ? ' · 消费条件已达标' : spend.estimated >= spend.required ? ' · 估算已达标，待银行核对' : ''}
-            </span>
-          ) : '待关联消费规则'}
-        </div>
+        <div><Typography.Text strong>消费达标 </Typography.Text>{spend?.name ?? '待关联消费规则'}</div>
+        {spend && <Flex wrap gap={8}>
+          <Tag color="blue">账单估算最长连续 {spend.estimated}/{spend.required} 期{met && estimatedMet && ' · 估算已达标'}</Tag>
+          <Tag color={spend.met ? 'green' : undefined}>
+            银行确认最长连续 {spend.confirmed}/{spend.required} 期{spend.met && ' · 已达标'}
+          </Tag>
+        </Flex>}
         <Typography.Text type="secondary">退款到账情况在「减免记录」中查看。</Typography.Text>
       </Flex>
     </Card>
@@ -53,6 +54,7 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
     ruleId: string; period: Period; byCount: boolean; value: number | null;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showAnnualFeeConfirmation, setShowAnnualFeeConfirmation] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -94,6 +96,7 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
         {data?.annualFee && <AnnualFeeEligibility annualFee={data.annualFee} />}
         {data?.tracks.length === 0 && !data.annualFee && <Empty description="暂无消费跟踪规则" />}
         {data?.tracks.map(({ rule, periods, bankStreak, estimatedStreak }) => {
+          const isAnnualFee = rule.id === data.annualFee?.spend?.ruleId;
           const required = rule.consecutive ?? 1;
           const byCount = rule.metric === 'count';
           const target = byCount ? rule.count : rule.amount;
@@ -103,11 +106,18 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
           return (
             <Card key={rule.id} size="small" title={rule.name} extra={<Tag>{spendBasisLabels[rule.basis]}</Tag>}>
               <Flex vertical gap={10}>
-                <Typography.Text strong>
-                  {rule.basis === 'date_range' ? '累计目标' : '每期目标'} {display(target)}
-                </Typography.Text>
+                <Flex wrap gap={6} justify="space-between" align="center">
+                  <Typography.Text strong>
+                    {rule.basis === 'date_range' ? '累计目标' : '每期目标'} {display(target)}
+                  </Typography.Text>
+                  {isAnnualFee && <Button type="link" size="small" disabled={saving} aria-expanded={showAnnualFeeConfirmation}
+                    onClick={() => {
+                      if (showAnnualFeeConfirmation && editing?.ruleId === rule.id) setEditing(null);
+                      setShowAnnualFeeConfirmation(!showAnnualFeeConfirmation);
+                    }}>{showAnnualFeeConfirmation ? '收起银行确认编辑' : '编辑银行确认记录'}</Button>}
+                </Flex>
                 {rule.cashback && <Typography.Text>达标后次月返现 {rule.cashback.rate}%，最高 {money(rule.cashback.cap)}</Typography.Text>}
-                {required > 1 && (
+                {!isAnnualFee && required > 1 && (
                   <Flex wrap gap={8}>
                     <Tag color={bankStreak >= required ? 'green' : undefined}>银行确认最长连续 {bankStreak}/{required} 期</Tag>
                     {estimatedStreak > bankStreak && <Tag color="blue">含估算最长连续 {estimatedStreak}/{required} 期</Tag>}
@@ -117,12 +127,14 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
                   const isEditing = editing?.ruleId === rule.id && editing.period.key === period.key;
                   const confirmed = byCount ? period.bankCount ?? null : period.bankAmount;
                   const estimate = byCount ? period.estimatedCount ?? null : period.estimatedAmount;
+                  const remaining = isAnnualFee ? estimate === null ? null : Math.max(0, target - estimate) : period.remaining;
+                  const canEdit = period.canConfirm && (!isAnnualFee || showAnnualFeeConfirmation);
                   return (
                     <Card key={period.key} size="small">
                       <Flex vertical gap={6}>
                         <Flex wrap gap={8} justify="space-between" align="center">
                           <Typography.Text strong>{period.label}</Typography.Text>
-                          {period.canConfirm && !isEditing && <Button type="link" size="small" disabled={saving}
+                          {canEdit && !isEditing && <Button type="link" size="small" disabled={saving}
                             onClick={() => {
                               setSaveError('');
                               setEditing({ ruleId: rule.id, period, byCount, value: confirmed });
@@ -132,14 +144,18 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
                           <Typography.Text type="secondary">{period.startsOn} 至 {period.endsOn}</Typography.Text>
                         )}
                         <Flex wrap gap={8}>
-                          {confirmed !== null && <Tag color="green">银行确认 {display(confirmed)}</Tag>}
                           {estimate !== null && <Tag color="blue">账单估算 {display(estimate)}</Tag>}
-                          {period.remaining === null
-                            ? <Typography.Text type="secondary">{period.canConfirm ? '暂无账单明细或银行确认' : '尚未开始'}</Typography.Text>
+                          {remaining === null
+                            ? <Typography.Text type="secondary">
+                              {period.canConfirm ? isAnnualFee ? '暂无账单明细' : '暂无账单明细或银行确认' : '尚未开始'}
+                            </Typography.Text>
                             : <Typography.Text>
-                              {period.remaining > 0 ? `还差 ${display(period.remaining)}`
-                                : confirmed !== null ? '银行确认已达标' : '估算已达标，待银行核对'}
+                              {remaining > 0 ? `还差 ${display(remaining)}`
+                                : isAnnualFee ? '估算达标' : confirmed !== null ? '银行确认已达标' : '估算已达标，待银行核对'}
                             </Typography.Text>}
+                          {confirmed !== null && <Tag color={!isAnnualFee || confirmed >= target ? 'green' : undefined}>
+                            银行确认 {display(confirmed)}
+                          </Tag>}
                         </Flex>
                         {byCount && period.lastTransactionOn && (
                           <Typography.Text type="secondary">最近一笔已导入交易 {period.lastTransactionOn}</Typography.Text>

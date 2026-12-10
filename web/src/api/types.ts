@@ -165,6 +165,7 @@ export interface CardSpendProgress {
   rule: CardSpendRule;
   bankStreak: number;
   estimatedStreak: number;
+  billEstimateStreak: number;
   periods: {
     key: string;
     label: string;
@@ -184,7 +185,7 @@ export interface CardSpendProgressResponse {
   tracks: CardSpendProgress[];
   annualFee: {
     met: boolean;
-    spend: { name: string; confirmed: number; estimated: number; required: number; met: boolean } | null;
+    spend: { ruleId: string; name: string; confirmed: number; estimated: number; required: number; met: boolean } | null;
     points: {
       target: number | null;
       available: number | null;
@@ -198,7 +199,7 @@ export interface CardSpendProgressResponse {
 
 export interface AnnualFeeOverviewResponse {
   asOf: string;
-  spending: (Pick<CardSpendProgress, 'rule' | 'bankStreak' | 'estimatedStreak'> & {
+  spending: (Pick<CardSpendProgress, 'rule' | 'bankStreak' | 'billEstimateStreak'> & {
     cardId: number;
     latest: CardSpendProgress['periods'][number] | null;
   })[];

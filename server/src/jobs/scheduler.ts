@@ -9,6 +9,7 @@ import { resolveNotificationChannels, sendNotificationChannelBatch } from '../no
 import { getUpgradeRuntimeState, isUpgradeBusinessBlocked } from '../modules/upgrades/upgrade.runtime';
 import { runUpgradeReminderCheck } from '../modules/upgrades/upgrade-reminder';
 import { collectOfferReminderEvents } from '../modules/offers/reminders';
+import { collectMonthlyBenefitReminder } from '../modules/offers/monthly-benefits';
 import { refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshCommunityDaily } from '../modules/offers/community-daily';
@@ -47,7 +48,7 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
 
   await runOccurrenceJob(new Date(), { force: true });
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
-  const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents] = await Promise.all([
+  const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents, monthlyBenefitEvents] = await Promise.all([
     collectTodayEvents(),
     collectAnnualFeeReminderEvents(),
     collectAnnualFeeSpendReminderEvents().catch(() => {
@@ -56,6 +57,10 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
     }),
     collectOfferReminderEvents().catch(() => {
       console.error('[job] 本次活动提醒读取失败');
+      return [];
+    }),
+    collectMonthlyBenefitReminder().catch(() => {
+      console.error('[job] 本次月度权益提醒读取失败');
       return [];
     }),
   ]);
@@ -71,6 +76,7 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
     ...annualFeeEvents,
     ...spendEvents,
     ...offerEvents,
+    ...monthlyBenefitEvents,
   ]);
 }
 

@@ -110,6 +110,7 @@ model Card {
   annualFeeReviews   AnnualFeeReview[]
   spendConfirmations CardSpendConfirmation[]
   offerRecords       CardOfferRecord[]
+  offerSavings       CardOfferSaving[]
 
   @@unique([bankName, cardLast4])
   @@index([businessPrimaryId])
@@ -126,6 +127,7 @@ model RewardOffer {
   verifiedAt    DateTime?
   updatedAt     DateTime  @updatedAt
   records       CardOfferRecord[]
+  savings       CardOfferSaving[]
   revisions     RewardOfferRevision[]
   merchantKeys  RewardOfferMerchant[]
 
@@ -162,6 +164,19 @@ model CardOfferRecord {
 
   @@unique([offerId, cardId])
   @@index([cardId])
+}
+
+model CardOfferSaving {
+  offerId Int
+  offer   RewardOffer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  cardId  Int
+  card    Card @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  month   String @db.Char(7)
+  amount  Decimal @db.Decimal(12, 2)
+
+  @@id([offerId, cardId, month])
+  @@index([cardId])
+  @@index([month])
 }
 
 model RewardSource {

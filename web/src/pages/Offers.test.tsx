@@ -285,6 +285,69 @@ it('我的卡优惠显示已关联卡片的整理结果和领取路径', async (
   expect(screen.queryByText('未关联到持有卡')).toBeNull();
 });
 
+it('月度权益显示未达门槛和预计优惠，保存实省后按月更新累计', async () => {
+  const card = { id: 12, bankName: '浙商银行', nickname: '文旅卡', displayLast4: '1234', profile: {} };
+  const title = '微信和支付宝立减金';
+  const rule: OfferRule = { title, kind: 'activity', channels: ['wechat', 'alipay'], cycle: 'month', needsEligibility: true,
+    cardIds: [12], merchants: ['消费返现'], cities: [], stores: [], weekdays: [], stackWith: [], limited: false,
+    requiresClaim: false, requiresRegistration: false, discount: { type: 'cashback', rate: 1, cap: 100 } };
+  const offer: CatalogOffer = { id: 1, rule, review: 'ready', applicableCardIds: [12], records: [], sourceKey: null, verifiedAt: null };
+  let amount = 0;
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (!url.includes('/monthly-benefits?')) return { cards: [card], offers: [offer], ollamaEnabled: false };
+    return { month: new URLSearchParams(url.split('?')[1]).get('month'), total: amount, rows: [{ offerId: 1, card, title, rule,
+      progress: { goal: 10, bank: null, estimate: 8, byCount: true },
+      cashback: { spend: 5000, earned: 50, cap: 100, rate: 1, headroom: 50 }, recommend: false,
+    }], savings: amount ? [{ offerId: 1, cardId: 12, card, offer: { title }, amount }] : [] };
+  });
+  const save = vi.spyOn(api, 'put').mockImplementation(async () => { amount = 23.5; return { ok: true }; });
+  renderOffers();
+  fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
+  expect(await screen.findByText('还差 2 笔')).toBeTruthy();
+  expect(screen.getByText(/按 1% 估算 .*50\.00.*标准月上限 .*100\.00/)).toBeTruthy();
+  const month = (screen.getByLabelText('权益统计月份') as HTMLInputElement).value;
+  fireEvent.click(screen.getByRole('button', { name: '记录此项实省' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByRole('spinbutton', { name: '实际累计节省金额' }), { target: { value: '23.50' } });
+  fireEvent.click(dialog.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('/api/offers/monthly-benefits/1/12', { month, amount: 23.5 }));
+  expect(await screen.findByText(/已记录实省 .*23\.50/)).toBeTruthy();
+});
+
+it('我的权益逐卡说明漏收原因，并可批量同步持有卡的官方来源', async () => {
+  const cards = [
+    { id: 1, bankName: '华夏银行', nickname: 'UP卡', displayLast4: '1111', profile: {} },
+    { id: 2, bankName: '建设银行', nickname: '家庭挚爱', displayLast4: '2222', profile: {} },
+    { id: 3, bankName: '兴业银行', nickname: null, displayLast4: '3333', profile: {} },
+  ];
+  const rule: OfferRule = { title: 'UP成长金兑换', kind: 'benefit', cardIds: [1], merchants: [], cities: [], stores: [],
+    channels: [], weekdays: [], stackWith: [], discount: { type: 'service' }, requiresClaim: false,
+    requiresRegistration: false, needsEligibility: false, limited: false };
+  const offers = [{ id: 1, rule, review: 'ready', applicableCardIds: [1], records: [] }];
+  const coverage = [
+    { cardId: 1, product: '华夏UP信用卡', official: { status: 'ready' }, sources: [] },
+    { cardId: 2, product: '龙卡家庭挚爱信用卡', official: { status: 'unavailable' }, sources: [{
+      key: 'ccb', url: 'https://creditcard.ccb.com/', enabled: true, error: '官网 HTTPS 连接失败', lastSuccess: null,
+    }] },
+    { cardId: 3, product: '', official: { status: 'needs_product' }, sources: [] },
+  ];
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => url.endsWith('/benefit-coverage') ? coverage
+    : { cards, offers, ollamaEnabled: false });
+  const sync = vi.spyOn(api, 'post').mockResolvedValue({ checked: 2, failed: ['建行'] });
+  renderOffers();
+  fireEvent.click(screen.getByRole('tab', { name: '我的权益' }));
+  expect(await screen.findByText('1 / 3 张卡已收录权益')).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: '逐卡查看收录状态（2 张暂无权益）' }));
+  expect(await screen.findByText('待补充卡产品名称')).toBeTruthy();
+  expect(screen.getByText('官网 HTTPS 连接失败')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /2222.*家庭挚爱/ }));
+  expect(screen.queryByText('UP成长金兑换')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '同步全部持有卡官网' }));
+  expect(await screen.findByText('检查了 2 个官网来源，1 个读取失败')).toBeTruthy();
+  expect(sync).toHaveBeenCalledExactlyOnceWith('/api/offers/benefits/refresh');
+  expect(get.mock.calls.filter(([url]) => url.endsWith('/benefit-coverage'))).toHaveLength(2);
+});
+
 it('按所选卡片显示官网活动和卡片权益，并标出尚需核对的卡种', async () => {
   const cards = [
     { id: 1, bankName: '中信银行', nickname: '悦卡', displayLast4: '1234', profile: { product: '悦卡' } },

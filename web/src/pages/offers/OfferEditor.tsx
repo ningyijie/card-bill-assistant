@@ -22,6 +22,7 @@ export function OfferEditor({ offer, kind, merchant, lead, cards, library, close
   const [form] = Form.useForm<OfferDraft>();
   const selectedKind = Form.useWatch('kind', form) ?? kind;
   const discount = Form.useWatch(['discount', 'type'], form) ?? offer?.rule.discount.type ?? lead?.draft?.discount.type ?? (lead ? 'service' : 'fixed');
+  const cycle = Form.useWatch('cycle', form) ?? offer?.rule.cycle;
   const cardIds = Form.useWatch('cardIds', form) ?? [];
   const tracks = useResource<CardSpendProgressResponse>(cardIds.length === 1 ? `/api/cards/${cardIds[0]}/spend-progress` : null).data?.tracks ?? [];
   const [saving, setSaving] = useState(false);
@@ -44,6 +45,8 @@ export function OfferEditor({ offer, kind, merchant, lead, cards, library, close
       }
       if (rule.threshold == null) delete rule.threshold;
       if (rule.totalUses == null) delete rule.totalUses;
+      if (rule.faceValue == null) delete rule.faceValue;
+      if (rule.discount?.type !== 'cashback' || rule.cycle !== 'month') delete rule.estimateByChannel;
       rule.discount = Object.fromEntries(Object.entries(rule.discount ?? { type: 'service' }).filter(([, value]) => value != null)) as OfferRule['discount'];
       const { discount } = rule;
       const incompleteDiscount = ((discount.type === 'fixed' || discount.type === 'points') && !discount.amount)
@@ -133,10 +136,14 @@ export function OfferEditor({ offer, kind, merchant, lead, cards, library, close
             <Form.Item name="endsAt" label="可用截止时刻"><Input type="time" /></Form.Item>
             <Form.Item name="claimOn" label="领券日期"><Input type="date" /></Form.Item>
             <Form.Item name="claimAt" label="开抢时刻"><Input type="time" /></Form.Item>
+            <Form.Item name="cycle" label="发放周期"><Select allowClear options={options({ month: '每月', year: '每年', once: '一次' })} /></Form.Item>
             {selectedKind === 'benefit' && <>
-              <Form.Item name="cycle" label="发放周期"><Select allowClear options={options({ month: '每月', year: '每年', once: '一次' })} /></Form.Item>
               <Form.Item name="totalUses" label="每周期次数"><InputNumber {...numbers} precision={0} /></Form.Item>
+              <Form.Item name="faceValue" label="每周期权益面值（元）"><InputNumber {...numbers} min={0.01} /></Form.Item>
             </>}
+            {discount === 'cashback' && cycle === 'month' && <Form.Item name="estimateByChannel" valuePropName="checked">
+              <Checkbox>按账单中可识别的微信或支付宝消费估算</Checkbox>
+            </Form.Item>}
             <Form.Item name="spendRuleId" label="关联消费跟踪" className="offers-field-wide"
               extra={cardIds.length !== 1 ? '选定一张适用卡后可选择该卡的消费跟踪规则' : undefined}>
               <Select allowClear disabled={cardIds.length !== 1}

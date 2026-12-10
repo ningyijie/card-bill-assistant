@@ -5,6 +5,8 @@ import { ymd } from '../../lib/dates';
 import { prisma } from '../../lib/prisma';
 import { withTransactionRetry } from '../../parsers/pipeline';
 import { cardOfficialIdentity, discoverOfficialCard, officialCardKey } from './official-card-discovery';
+import { findCardProductSources } from './card-product-sources';
+import { refreshOfferSource } from './sources';
 import { analyzeOfficialCard, automaticFeeSchema } from './official-card-terms';
 import type { AutomaticFeePolicy } from './official-card-terms';
 import { readCardProfile } from './rules';
@@ -135,7 +137,11 @@ export async function refreshOfficialCards() {
 }
 
 export function startOfficialCardSync(cardId: number, card: CardInput) {
-  if (!identityOf(card).product && !statusFrom(card.officialProfile)?.title) return;
+  const identity = identityOf(card);
+  if (!identity.product && !statusFrom(card.officialProfile)?.title) return;
+  for (const { key } of findCardProductSources(identity.bank, identity.product)) {
+    void refreshOfferSource(key, 'initial').catch(() => console.error(`[job] 卡片 ${cardId} 首次权益同步失败`));
+  }
   const active = running.get(cardId);
   void (active ? active.then(() => syncOfficialCard(cardId), () => syncOfficialCard(cardId)) : syncOfficialCard(cardId))
     .catch(() => console.error(`[job] 卡片 ${cardId} 官网资料同步失败`));

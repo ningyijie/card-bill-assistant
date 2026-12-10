@@ -633,9 +633,12 @@ export async function collectAnnualFeeSpendReminderEvents(now: Date = today()) {
     const progress = known === null || remaining === null
       ? `本月进度待核对，目标 ${target}。`
       : `本月${bank === null ? '账单估算' : '银行确认'} ${format(known)}，目标 ${target}，${remaining === 0 ? '已达标' : `还差 ${format(remaining)}`}。`;
-    const streak = spend && `本期最长连续达标 ${spend.confirmed}/${spend.required} 个月（银行确认）。`;
+    const estimatedMet = spend !== null && spend !== undefined && spend.estimated >= spend.required;
+    const streak = spend && `账单估算最长连续 ${spend.estimated}/${spend.required} 个月${estimatedMet ? '，估算已达标' : ''}。`
+      + `银行确认最长连续 ${spend.confirmed}/${spend.required} 个月。`;
     let advice = '请在银行 App 核对本月有效消费。';
     if (spend?.met) advice = '连续消费条件已满足，可核对年费减免是否需要办理。';
+    else if (estimatedMet) advice = '请在银行 App 核对连续消费及年费减免进度。';
     else if (remaining === 0 && bank !== null) advice = '本月已计入连续达标，请按规则跟踪后续月份。';
     else if (remaining !== null && remaining > 0 && !eligibility?.points?.met) {
       advice = `先核对银行有效消费，如有计划内消费，可在 ${month}月${lastDay}日 前按银行规则完成。`;

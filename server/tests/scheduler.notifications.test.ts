@@ -15,6 +15,7 @@ const collectAnnualFeeSpendReminderEvents = vi.hoisted(() => vi.fn());
 const resolveNotificationChannels = vi.hoisted(() => vi.fn());
 const sendNotificationChannelBatch = vi.hoisted(() => vi.fn());
 const collectOfferReminderEvents = vi.hoisted(() => vi.fn());
+const collectMonthlyBenefitReminder = vi.hoisted(() => vi.fn());
 
 vi.mock('../src/lib/prisma', () => ({ prisma }));
 vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts }));
@@ -22,6 +23,7 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
   collectTodayEvents, collectAnnualFeeReminderEvents, collectAnnualFeeSpendReminderEvents,
 }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents }));
+vi.mock('../src/modules/offers/monthly-benefits', () => ({ collectMonthlyBenefitReminder }));
 vi.mock('../src/notify/notification.service', () => ({
   resolveNotificationChannels,
   sendNotificationChannelBatch,
@@ -36,6 +38,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     collectAnnualFeeReminderEvents.mockResolvedValue([]);
     collectAnnualFeeSpendReminderEvents.mockResolvedValue([]);
     collectOfferReminderEvents.mockResolvedValue([]);
+    collectMonthlyBenefitReminder.mockResolvedValue([]);
     collectTodayEvents.mockResolvedValue({
       now: new Date('2026-08-24T00:00:00.000Z'),
       cardEvents: [{ type: 'card_due', refId: -7, cardId: 7, title: '还款提醒', body: '今天还款' }],
@@ -72,9 +75,13 @@ describe('runDailyReminderJob 通用通知渠道', () => {
       type: 'offer_expiry', refId: 11, title: '活动到期', body: '活动说明',
       fireDate: new Date('2026-08-25T16:00:00.000Z'), channelType: 'bark',
     }]);
-    expect(await runDailyReminderJob()).toEqual({ pushed: 3, skipped: 0, failed: 0 });
+    collectMonthlyBenefitReminder.mockResolvedValue([{
+      type: 'monthly_benefits', refId: 1, title: '月度权益进度', body: '信用卡优惠',
+      fireDate: new Date('2026-08-30T16:00:00.000Z'), channelType: 'bark',
+    }]);
+    expect(await runDailyReminderJob()).toEqual({ pushed: 4, skipped: 0, failed: 0 });
     const rows = prisma.notifyLog.create.mock.calls.map(([input]) => [input.data.type, input.data.channel]);
-    expect(rows).toEqual([['card_due', 'bark'], ['offer_expiry', 'bark'], ['card_due', 'future-channel']]);
+    expect(rows).toEqual([['card_due', 'bark'], ['offer_expiry', 'bark'], ['monthly_benefits', 'bark'], ['card_due', 'future-channel']]);
   });
 
   it('每两小时仍检查待申请年费并按固定账期日期去重', async () => {

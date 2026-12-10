@@ -22,10 +22,10 @@ it('聚合各卡年费进度，区分账单估算和银行达标，并可查看�
   const response: AnnualFeeOverviewResponse = {
     asOf: '2026-12-07',
     spending: [{
-      cardId: spend.id, bankStreak: 4, estimatedStreak: 6,
-      rule: { id: 'abc', name: '消费减免', start: '2026-07', basis: 'statement_month', amount: 5000, currency: 'CNY', consecutive: 6 },
-      latest: { key: 'statement_month:2026-12:CNY', label: '2026-12', startsOn: '2026-11-18', endsOn: '2026-12-17',
-        bankAmount: null, estimatedAmount: 5300, remaining: 0, canConfirm: true },
+      cardId: spend.id, bankStreak: 0, billEstimateStreak: 8,
+      rule: { id: 'abc', name: '消费减免', start: '2026-03', basis: 'calendar_month', amount: 5000, currency: 'CNY', consecutive: 6 },
+      latest: { key: 'calendar_month:2026-12:CNY', label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31',
+        bankAmount: null, estimatedAmount: null, remaining: null, canConfirm: true },
     }],
   };
   const request = vi.spyOn(api, 'get').mockResolvedValue(response);
@@ -36,13 +36,13 @@ it('聚合各卡年费进度，区分账单估算和银行达标，并可查看�
   </ConfigProvider>);
   expect(await screen.findByText('还差 2 笔')).toBeTruthy();
   expect(screen.getByText('还差 3,000 积分')).toBeTruthy();
-  expect(screen.getByText(/估算已达标，待银行核对/)).toBeTruthy();
+  expect(screen.getByText(/8 期 \/ 6 期 · 自然月 · 账单估算最长连续 · 银行确认最长连续 0\/6 期/)).toBeTruthy();
   expect(screen.getByText('已截止')).toBeTruthy();
   expect(screen.getByRole('button', { name: '已达标 1' })).toBeTruthy();
   expect(screen.queryByText(/已注销卡/)).toBeNull();
   expect(request).toHaveBeenCalledExactlyOnceWith('/api/cards/annual-fee-overview');
 
-  fireEvent.click(screen.getByRole('button', { name: '待核对 2' }));
+  fireEvent.click(screen.getByRole('button', { name: '估算已达标 1' }));
   expect(screen.queryByText(/悦卡/)).toBeNull();
   fireEvent.change(screen.getByLabelText('筛选年费卡片'), { target: { value: '优享白' } });
   expect(screen.queryByText(/鸟白/)).toBeNull();

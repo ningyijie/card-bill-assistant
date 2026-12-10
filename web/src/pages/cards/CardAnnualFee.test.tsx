@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
-import type { CardAnnualFeePolicy, CardSpendRule } from '../../api/types';
+import type { CardAnnualFeePolicy, CardSpendProgressResponse, CardSpendRule } from '../../api/types';
 import { CardAnnualFeeFields, CardAnnualFeeSummary, validateAnnualFeePolicy } from './CardAnnualFee';
 import { CardSpendProgress } from './CardSpendProgress';
 
@@ -142,5 +142,31 @@ describe('卡片年费进度', () => {
     fireEvent.change(screen.getByRole('spinbutton', { name: '2026-11 银行确认笔数' }), { target: { value: '9' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(`/api/cards/2/spend-progress/${countRule.id}`, { periodKey: key, count: 9 }));
+  });
+
+  it('年费估算达到连续六个自然月时直接显示达标，银行确认独立显示且按需编辑', async () => {
+    const feeRule = { id: 'a'.repeat(24), name: '年费消费达标', basis: 'calendar_month', start: '2026-03',
+      currency: 'CNY', amount: 5000, consecutive: 6 } as const;
+    const response: CardSpendProgressResponse = {
+      annualFee: { met: false, points: null, spend: { ruleId: feeRule.id, name: feeRule.name,
+        confirmed: 0, estimated: 8, required: 6, met: false } },
+      tracks: [{ rule: feeRule, bankStreak: 0, estimatedStreak: 6, billEstimateStreak: 8, periods: [{
+        key: 'calendar_month:2026-09:CNY', label: '2026-09', startsOn: '2026-09-01', endsOn: '2026-09-30',
+        bankAmount: 4500, estimatedAmount: 5011, remaining: 500, canConfirm: true,
+      }] }],
+    };
+    vi.spyOn(api, 'get').mockResolvedValue(response);
+    const save = vi.spyOn(api, 'put');
+    render(<CardSpendProgress cardId={1} onClose={vi.fn()} />);
+    expect(await screen.findByText('估算已达标')).toBeTruthy();
+    expect(screen.getByText('账单估算最长连续 8/6 期')).toBeTruthy();
+    expect(screen.getByText('银行确认最长连续 0/6 期')).toBeTruthy();
+    expect(screen.getByText('估算达标')).toBeTruthy();
+    expect(screen.getByText(/银行确认 .*4,500\.00/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '确认金额' })).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑银行确认记录' }));
+    expect(screen.getByRole('button', { name: '确认金额' })).toBeTruthy();
   });
 });

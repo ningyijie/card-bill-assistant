@@ -113,7 +113,7 @@ export async function refreshOfferSource(key: string, mode: 'daily' | 'manual' |
       if (!job) {
         if (mode !== 'manual' && (state?.enabled === false
           || state?.lastAttempt && (mode === 'initial' || ymd(state.lastAttempt) === ymd()))) return { updated: 0 };
-        job = syncOfferSource(source, state);
+        job = syncOfferSource(source, state, mode === 'manual');
         refreshing.set(key, job);
       }
     }
@@ -126,15 +126,15 @@ export async function refreshOfferSource(key: string, mode: 'daily' | 'manual' |
   }
 }
 
-async function syncOfferSource(source: Source, state: Awaited<ReturnType<typeof prisma.rewardSource.findUnique>>) {
+async function syncOfferSource(source: Source, state: Awaited<ReturnType<typeof prisma.rewardSource.findUnique>>, reparse: boolean) {
   const { key } = source;
   const productSource = 'productIds' in source;
   const referenceOnly = productSource && source.referenceOnly;
   const lastAttempt = new Date();
   await prisma.rewardSource.upsert({ where: { key }, create: { key, enabled: true, lastAttempt }, update: { lastAttempt } });
   try {
-    // 中信页面较小。重新解析可以让修改后的导入规则在下次刷新生效。
-    const useCache = !key.startsWith('citic-');
+    // 手动同步读取完整页面，让新版本的解析规则也能处理未修改的官网内容。
+    const useCache = !reparse && !key.startsWith('citic-');
     const response = referenceOnly ? null : await fetch(source.url, { redirect: 'error', signal: AbortSignal.timeout(7500), headers: {
       Accept: 'text/html', 'User-Agent': 'Mozilla/5.0',
       ...(useCache && state?.etag ? { 'If-None-Match': state.etag } : {}),
@@ -183,7 +183,9 @@ async function syncOfferSource(source: Source, state: Awaited<ReturnType<typeof 
     } });
     return { updated };
   } catch (error) {
-    const detail = error instanceof Error ? error.message.slice(0, 200) : '公开来源暂时无法读取';
+    const code = error instanceof Error ? (error.cause as { code?: unknown } | undefined)?.code : undefined;
+    const detail = typeof code === 'string' && /SSL|TLS|CERT/.test(code) ? `官网 HTTPS 连接失败（${code}）`
+      : error instanceof Error ? error.message.slice(0, 200) : '公开来源暂时无法读取';
     await prisma.rewardSource.update({ where: { key }, data: { error: detail } });
     throw new ApiError(502, `同步失败，已保留之前的活动。 ${detail}`);
   }

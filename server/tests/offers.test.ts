@@ -203,6 +203,23 @@ describe('银行活动来源', () => {
     expect(() => parseOfficialOfferPage(sources[0], '<h1>银行首页</h1><p>酒店礼遇</p>')).toThrow('未显示指定卡产品');
   });
 
+  it('建行家庭挚爱用已核对的官网资料入库，并保留银联版和期限限制', () => {
+    const source = offerSources.find(({ key }) => key === 'card-ccb-family')!;
+    const entries = parseOfficialOfferPage(source, '');
+    expect(entries.filter(({ rule }) => rule.kind === 'benefit').map(({ rule }) => [rule.totalUses, rule.network, rule.endsOn]))
+      .toEqual([[4, '银联', '2026-12-31'], [2, '银联', '2026-12-31'], [6, '银联', '2026-12-31']]);
+    expect(entries.every(({ rule }) => rule.sourceUrl === source.url && rule.needsEligibility)).toBe(true);
+  });
+
+  it('手动同步卡片官网重新读取全文，让更新后的解析规则生效', async () => {
+    sourceDb.findUnique.mockResolvedValue({ etag: 'old', lastModified: 'old' });
+    const fetchPage = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', fetchPage);
+    await refreshOfferSource('card-hxb-safari', 'manual');
+    expect(fetchPage.mock.calls[0][1].headers).not.toHaveProperty('If-None-Match');
+    expect(fetchPage.mock.calls[0][1].headers).not.toHaveProperty('If-Modified-Since');
+  });
+
   it('首次相关查询共享进行中的同步，后续查询和关闭自动同步的来源不重复下载', async () => {
     let lastAttempt: Date | null = null;
     sourceDb.findUnique.mockImplementation(async ({ where }) => where.key === 'citic-9-points'

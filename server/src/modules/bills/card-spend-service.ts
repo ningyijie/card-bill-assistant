@@ -52,8 +52,8 @@ export async function loadAnnualFeeOverview() {
   });
   async function summarize({ card, rule }: typeof tracked[number]) {
     const tracks = await loadSpendTracks(card, [rule], now);
-    const { periods, bankStreak, estimatedStreak } = tracks[0];
-    return { cardId: card.id, rule, latest: periods.at(-1) ?? null, bankStreak, estimatedStreak };
+    const { periods, bankStreak, estimatedStreak, billEstimateStreak } = tracks[0];
+    return { cardId: card.id, rule, latest: periods.at(-1) ?? null, bankStreak, estimatedStreak, billEstimateStreak };
   }
   const spending: Awaited<ReturnType<typeof summarize>>[] = [];
   // 总览只读用于年费的规则，并控制同一时间的账单查询数量。

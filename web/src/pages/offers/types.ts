@@ -6,7 +6,7 @@ export const paymentChannels = {
 };
 export const discountTypes = {
   fixed: '固定满减', percent: '折扣', random: '随机立减', points: '积分 / UP 金兑换',
-  cashback: '次月返现', service: '兑换或服务权益',
+  cashback: '返现 / 立减金', service: '兑换或服务权益',
 };
 export type PaymentChannel = keyof typeof paymentChannels;
 export type Discount = {
@@ -25,6 +25,7 @@ export interface OfferRule {
   threshold?: number; discount: Discount;
   requiresClaim: boolean; requiresRegistration: boolean; needsEligibility: boolean; limited: boolean;
   stacking?: string; stackWith: number[]; cycle?: 'month' | 'year' | 'once'; totalUses?: number; spendRuleId?: string;
+  faceValue?: number; estimateByChannel?: boolean;
   entry?: string; sourceUrl?: string; sourceText?: string;
 }
 export interface OfferCard {
