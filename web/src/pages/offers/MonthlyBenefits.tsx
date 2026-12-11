@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Alert, Button, Card, DatePicker, Empty, Flex, InputNumber, Modal, Select, Spin, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { api } from '../../api/client';
+import type { TransactionMonthOverview } from '../../api/types';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { formatMoney } from '../../lib/money';
 import { useResource } from '../../lib/useResource';
@@ -16,7 +17,7 @@ type Benefit = {
   cashback: { spend: number; earned: number; cap: number | null; rate: number; headroom: number | null } | null;
   progress: { goal: number; byCount: boolean; bank: number | null; estimate: number | null } | null;
 };
-type Summary = { month: string; through: string; total: number; savings: Saving[]; rows: Benefit[] };
+type Summary = { month: string; through: string; total: number; savings: Saving[]; rows: Benefit[]; billCredits?: TransactionMonthOverview };
 
 const yuan = (amount: number) => formatMoney(amount, 'CNY');
 const keyOf = ({ offerId, cardId }: SavingTarget) => `${offerId}:${cardId}`;
@@ -113,6 +114,17 @@ export function MonthlyBenefits({ today, offers, cards, describe }: {
     {loading && <Spin />}
     {error && <Alert type="error" title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
     {data && <>
+      {!!data.billCredits?.currencies.length && <Card size="small" title="账单识别的优惠入账">
+        <Flex vertical gap={8}>
+          <Flex wrap gap={6}>{data.billCredits.currencies.map(({ currency, cashback, cardCredit }) => <Tag key={currency} color="green">
+            返现 {formatMoney(cashback, currency)} · 刷卡金 {formatMoney(cardCredit, currency)}
+          </Tag>)}</Flex>
+          {data.billCredits.cards.map((row) => <Typography.Text key={row.key}>
+            {cardDisplayLabel(row)} · 返现 {formatMoney(row.cashback, row.currency)} · 刷卡金 {formatMoney(row.cardCredit, row.currency)}
+          </Typography.Text>)}
+          <Typography.Text type="secondary">账单入账和下方手动记录分别汇总，避免同一笔优惠重复累计。</Typography.Text>
+        </Flex>
+      </Card>}
       <Card size="small" title={`已记录实省 ${yuan(data.total)}`}>
         {savings.length === 0 ? <Typography.Text type="secondary">暂无实际入账或使用记录</Typography.Text>
           : <Flex vertical gap={8}>

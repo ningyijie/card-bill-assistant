@@ -1,4 +1,5 @@
 import { fromYmd } from '../../lib/dates';
+import { cardIssuerKey } from './card-product-name';
 import { findCardProduct } from './card-product-sources';
 import type { CardProfile, OfferQuery, OfferRecordState, RewardOfferInput } from './rules';
 
@@ -30,10 +31,6 @@ function listed(value: string, entries: string[]): boolean {
   return entries.some((entry) => normalizedName(entry) === name);
 }
 
-function normalizedBank(value: string): string {
-  return normalizedName(value).replace(/^中国/, '');
-}
-
 const normalizedCity = (city: string) => normalizedName(city).replace(/市$/, '');
 
 export function activeOn(rule: RewardOfferInput, date: string): boolean {
@@ -46,9 +43,21 @@ export function cardProductName(card: RewardCard) {
   return card.profile.product || findCardProduct(card.bankName, card.nickname)?.name;
 }
 
+export function offerLookupKeys(merchant: string, cards: readonly RewardCard[]) {
+  const products = new Set<string>();
+  for (const card of cards) {
+    const requested = findCardProduct(card.bankName, merchant);
+    if (requested && requested.id === findCardProduct(card.bankName, cardProductName(card))?.id) products.add(requested.name);
+  }
+  const keys = new Set([normalizedName(merchant)]);
+  const [product] = products;
+  if (product && products.size === 1) keys.add(normalizedName(product));
+  return keys;
+}
+
 export function appliesToCard(rule: RewardOfferInput, card: RewardCard): boolean {
   if (rule.cardIds.length && !rule.cardIds.includes(card.id)) return false;
-  if (rule.bankName && normalizedBank(rule.bankName) !== normalizedBank(card.bankName)) return false;
+  if (rule.bankName && cardIssuerKey(rule.bankName) !== cardIssuerKey(card.bankName)) return false;
   if (rule.product) {
     const product = cardProductName(card);
     const expected = findCardProduct(rule.bankName ?? card.bankName, rule.product);
@@ -150,7 +159,8 @@ function fixedCombinations(candidates: Candidate[], budget: number, channel?: Of
 }
 
 export function compareOffers(offers: SearchOffer[], cards: RewardCard[], query: OfferQuery & { date: string }) {
-  const merchantOffers = offers.filter(({ rule }) => listed(query.merchant, rule.merchants));
+  const merchantKeys = offerLookupKeys(query.merchant, cards);
+  const merchantOffers = offers.filter(({ rule }) => rule.merchants.some((merchant) => merchantKeys.has(normalizedName(merchant))));
   const dated = merchantOffers.filter(({ rule }) => activeOn(rule, query.date));
   const chosen = dated.filter(({ rule }) => (query.budget === undefined || query.budget >= (rule.threshold ?? 0))
     && (!query.city || !rule.cities.length || rule.cities.some((city) => normalizedCity(city) === normalizedCity(query.city!)))

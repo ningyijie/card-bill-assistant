@@ -4,6 +4,8 @@ import { prisma } from '../lib/prisma';
 import type { Prisma } from '../generated/prisma/client';
 import { addDays, daysBetween, fromYmd, isValidYm, isValidYmd, today } from '../lib/dates';
 import { isOverdue, readOverdueBasis, remainingOf } from '../modules/bills/paid';
+import { transactionReward } from '../modules/bills/transaction-rewards';
+import { loadMonthlyTransactionOverview, transactionMonthRange, visibleTransactionSources } from '../modules/bills/transaction-overview';
 import { ApiError, asyncHandler, MAX_INT32, MAX_PAGE } from '../lib/errors';
 import { requireAuth } from './middleware';
 
@@ -21,10 +23,16 @@ const querySchema = z.object({
   billId: queryPositiveInt.optional(),
   scopeBillId: queryPositiveInt.optional(),
   period: z.string().refine(isValidYm, '非法账单期次').optional(),
+  month: z.string().refine(isValidYm, '非法月份').optional(),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidYmd, '非法日历日期').optional(),
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidYmd, '非法日历日期').optional(),
   q: z.string().trim().max(100).optional(),
 }).refine((input) => !(input.billId && input.scopeBillId), '请选择本账单或历史明细');
+
+router.get('/monthly-overview', asyncHandler(async (req, res) => {
+  const { month } = z.object({ month: z.string().refine(isValidYm, '非法月份') }).parse(req.query);
+  res.json(await loadMonthlyTransactionOverview(month));
+}));
 
 router.get(
   '/',
@@ -52,25 +60,20 @@ router.get(
     ].map((card) => [card.id, { id: card.id, cardLast4: card.displayLast4 || card.cardLast4 }])).values()] : [];
     const dateFrom = input.dateFrom ? fromYmd(input.dateFrom) : undefined;
     const dateToExclusive = input.dateTo ? addDays(fromYmd(input.dateTo), 1) : undefined;
+    const dateRange = dateFrom || dateToExclusive ? { ...(dateFrom ? { gte: dateFrom } : {}), ...(dateToExclusive ? { lt: dateToExclusive } : {}) }
+      : input.month ? transactionMonthRange(input.month) : undefined;
     const and: Prisma.BillTransactionWhereInput[] = [];
     if (input.billId) and.push({ OR: [{ billId: input.billId }, ...(contextBill?.mailLogId ? [{ statementMailLogId: contextBill.mailLogId, currency: contextBill.currency }] : [])] });
     if (input.scopeBillId) and.push({ OR: [{ billId: { not: null }, cardId: { in: relatedCards.map((card) => card.id) } },
       ...(contextBill?.mailLogId ? [{ statementMailLogId: contextBill.mailLogId, currency: contextBill.currency }] : [])] });
     if (input.period) and.push({ OR: [{ bill: { period: input.period } }, { statementMailLog: { bills: { some: { period: input.period } } } }] });
-    and.push({ OR: [{ statementMailLogId: null }, { statementMailLog: { bills: { some: {} } } }] });
+    and.push(visibleTransactionSources);
     const where: Prisma.BillTransactionWhereInput = {
       AND: and,
       ...(input.bank ? { bankName: input.bank } : {}),
       ...(input.cardId ? { cardId: input.scopeBillId && !relatedCards.some((card) => card.id === input.cardId)
         ? { in: [] as number[] } : input.cardId } : {}),
-      ...(dateFrom || dateToExclusive
-        ? {
-            transactionDate: {
-              ...(dateFrom ? { gte: dateFrom } : {}),
-              ...(dateToExclusive ? { lt: dateToExclusive } : {}),
-            },
-          }
-        : {}),
+      ...(dateRange ? { transactionDate: dateRange } : {}),
       ...(input.q ? { description: { contains: input.q } } : {}),
     };
 
@@ -131,6 +134,7 @@ router.get(
         description: row.description,
         amount: Number(row.amount),
         currency: row.currency,
+        rewardKind: transactionReward(row.description, Number(row.amount))?.kind,
         originalAmount: row.originalAmount == null ? null : Number(row.originalAmount),
         originalCurrency: row.originalCurrency,
       })),

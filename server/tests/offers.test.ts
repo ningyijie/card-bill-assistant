@@ -2,21 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const recordRows = vi.hoisted(() => vi.fn());
 const spendProgress = vi.hoisted(() => vi.fn());
+const offerRows = vi.hoisted(() => vi.fn());
 const sourceDb = vi.hoisted(() => ({ findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() }));
 const sourceTransaction = vi.hoisted(() => vi.fn());
 vi.mock('../src/lib/prisma', () => ({ prisma: {
-  cardOfferRecord: { findMany: recordRows }, rewardSource: sourceDb, $transaction: sourceTransaction,
+  cardOfferRecord: { findMany: recordRows }, rewardOffer: { findMany: offerRows }, rewardSource: sourceDb, $transaction: sourceTransaction,
 } }));
 vi.mock('../src/modules/bills/card-spend-service', () => ({ loadCardSpendProgress: spendProgress }));
 
 import { fromYmd } from '../src/lib/dates';
 import { compareOffers } from '../src/modules/offers/compare';
 import type { RewardCard, SearchOffer } from '../src/modules/offers/compare';
+import { findCardProduct } from '../src/modules/offers/card-product-sources';
+import { cardOfficialIdentity } from '../src/modules/offers/official-card-discovery';
 import { extractOfferIntent } from '../src/modules/offers/intent';
 import { collectOfferReminderEvents } from '../src/modules/offers/reminders';
 import { offerRecordSchema, offerSchema } from '../src/modules/offers/rules';
 import type { OfferRecordState, RewardOfferInput } from '../src/modules/offers/rules';
 import { initialOfferSources, offerSources, parseOfficialOfferPage, refreshOfferSource } from '../src/modules/offers/sources';
+import { searchRewardOffers } from '../src/modules/offers/service';
 
 const date = '2026-11-22';
 const cards: RewardCard[] = [
@@ -209,6 +213,49 @@ describe('银行活动来源', () => {
     expect(entries.filter(({ rule }) => rule.kind === 'benefit').map(({ rule }) => [rule.totalUses, rule.network, rule.endsOn]))
       .toEqual([[4, '银联', '2026-12-31'], [2, '银联', '2026-12-31'], [6, '银联', '2026-12-31']]);
     expect(entries.every(({ rule }) => rule.sourceUrl === source.url && rule.needsEligibility)).toBe(true);
+  });
+
+  it.each(['中信银行悦卡白金卡', '中信银行悦卡白金信用卡'])('官网全名 %s 可匹配已有悦卡官网权益', (product) => {
+    const held: RewardCard = { ...cards[1], nickname: '悦卡白金卡', profile: { product, network: '银联' } };
+    expect(cardOfficialIdentity(held).product).toBe('中信银行悦卡信用卡');
+    const sources = initialOfferSources(product, [held]);
+    expect(sources.map(({ key }) => key)).toEqual(['card-citic-yue']);
+    expect(initialOfferSources(product, [{ ...held, bankName: '华夏银行' }])).toEqual([]);
+
+    const [entry] = parseOfficialOfferPage(sources[0], '<h1>中信银行悦卡信用卡</h1><p>每自然月，按月日均资产补入奖励积分，交易所得一倍积分当月入账。</p>');
+    expect(entry.rule).toMatchObject({ kind: 'benefit', merchants: expect.arrayContaining([product]), title: expect.stringContaining('悦卡分档消费积分') });
+    const { results } = compareOffers([{ ...entry, id: 21, verifiedAt: null, records: new Map() }], [held], { merchant: product, date });
+    expect(results.map(({ card }) => card.id)).toEqual([held.id]);
+  });
+
+  it.each([
+    ['中信银行', '中信银行 悦卡（白金）', 'citic-yue'],
+    ['华夏银行', '华夏银行・运通 Ｓａｆａｒｉ 卡', 'hxb-safari'],
+    ['中信', '美国运通 Safari 白金信用卡', 'citic-safari'],
+    ['农行', '中国农业银行 尊然白金信用卡（精粹版）', 'abc-zunran'],
+    ['建设银行', '建行 龙卡家庭挚爱（银联版）', 'ccb-family'],
+  ])('同一银行的常用写法 %s %s 能匹配卡种', (bank, product, expected) => {
+    expect(findCardProduct(bank, product)?.id).toBe(expected);
+  });
+
+  it('近似卡名不合并其他银行、卡种和未识别的版本', () => {
+    expect(findCardProduct('中信银行', '华夏银行 Safari')).toBeUndefined();
+    expect(findCardProduct('中信银行', '中信银行 API 悦享白金卡')).toBeUndefined();
+    expect(findCardProduct('华夏银行', '华夏银行 优享金卡')).toBeUndefined();
+    expect(findCardProduct('建设银行', '建行 龙卡家庭挚爱（臻享版）')).toBeUndefined();
+  });
+
+  it('搜优惠时可用同一张已持有卡的不同写法找到原有官网权益', async () => {
+    const held = { ...cards[1], profile: { product: '中信银行悦卡白金卡' } };
+    const rule = offerSchema.parse({ title: '悦卡分档消费积分', kind: 'benefit', merchants: ['中信银行悦卡信用卡'],
+      bankName: '中信银行', product: '中信银行悦卡信用卡', discount: { type: 'service' } });
+    offerRows.mockResolvedValue([{ id: 42, rule, verifiedAt: null, records: [] }]);
+    const merchant = '中信·悦卡（白金）';
+    const result = await searchRewardOffers({ merchant, date }, [held]);
+    expect(offerRows).toHaveBeenCalledWith(expect.objectContaining({ where: { review: 'ready',
+      merchantKeys: { some: { key: { in: ['中信悦卡白金', '中信银行悦卡信用卡'] } } } } }));
+    expect(result.query.merchant).toBe(merchant);
+    expect(result.results.map(({ offerId }) => offerId)).toEqual([42]);
   });
 
   it('手动同步卡片官网重新读取全文，让更新后的解析规则生效', async () => {

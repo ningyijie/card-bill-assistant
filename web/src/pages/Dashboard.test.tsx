@@ -225,7 +225,7 @@ function DashboardTestShell() {
           {/* 模拟侧边栏/底栏导航锚点以测试跨端去重引导 */}
           <nav aria-label="测试导航锚点">
             <span data-tour-id="tour-bills">账单中心</span>
-            <span data-tour-id="tour-txs">账单明细</span>
+            <span data-tour-id="tour-txs">用卡统计</span>
             <span data-tour-id="tour-more">更多</span>
             <span data-tour-id="tour-cards">卡片管理</span>
           </nav>
@@ -381,7 +381,7 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
 
     fireEvent.click(within(tour).getByRole('button', { name: '下一步' }));
     expect(within(tour).getByTestId('dashboard-tour-step').textContent).toBe('3 / 4');
-    expect(within(tour).getByText('账单明细')).toBeTruthy();
+    expect(within(tour).getByText('用卡统计')).toBeTruthy();
 
     fireEvent.click(within(tour).getByRole('button', { name: '下一步' }));
     expect(within(tour).getByTestId('dashboard-tour-step').textContent).toBe('4 / 4');

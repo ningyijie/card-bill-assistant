@@ -285,7 +285,7 @@ export interface TourStepDef {
 
 /**
  * 按日常高频使用顺序生成未提示过的新手引导步骤（已经告诉过的知识点跨端自动跳过）：
- * 1. 自定义首页（双端配置独立）→ 2. 账单中心 → 3. 账单明细（手机端为底部「更多」）→ 4. 卡片管理
+ * 1. 自定义首页（双端配置独立）→ 2. 账单中心 → 3. 用卡统计（手机端为底部「更多」）→ 4. 卡片管理
  */
 export function computeUnseenTourSteps(
   isMobile: boolean,
@@ -317,8 +317,8 @@ export function computeUnseenTourSteps(
       steps.push({
         key: 'txs',
         targetSelector: '[data-tour-id="tour-txs"]',
-        title: '账单明细',
-        body: '按卡片、周期或关键词检索每一笔消费流水。',
+        title: '用卡统计',
+        body: '按月查看用卡交易、卡片排行，以及到账的返现和刷卡金。',
       });
     }
     if (!seen.has('cards')) {
@@ -354,7 +354,7 @@ export function computeUnseenTourSteps(
         alsoMarks: ['txs'],
         targetSelector: '[data-tour-id="tour-more"]',
         title: '更多功能',
-        body: '账单明细检索、解析器与系统设置都收在这里。',
+        body: '用卡统计、解析器与系统设置都收在这里。',
       });
     }
     if (!seen.has('cards')) {

@@ -1,6 +1,7 @@
 import type { Prisma } from '../../generated/prisma/client';
 import { ymd } from '../../lib/dates';
 import { screenshotTransactionKey } from './screenshot-parser';
+import { rewardOverlapDescription } from './transaction-rewards';
 
 interface TransactionIdentity {
   cardId: number | null;
@@ -12,8 +13,7 @@ interface TransactionIdentity {
 
 export function screenshotOverlapKey(row: TransactionIdentity): string {
   // 同一商户在 App 常显示「财付通-商户」，在邮件显示「财付通（商户）」。
-  const description = row.description.normalize('NFKC').replace(/\s/g, '')
-    .replace(/^(财付通|支付宝)[-–—−](.+)$/, '$1($2)');
+  const description = rewardOverlapDescription(row.description).replace(/^(财付通|支付宝)[-–—−](.+)$/, '$1($2)');
   return `${row.cardId}:${row.currency}:${screenshotTransactionKey({
     date: row.transactionDate ? ymd(row.transactionDate) : '', description, amount: Number(row.amount),
   })}`;

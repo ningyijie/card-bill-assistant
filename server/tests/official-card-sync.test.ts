@@ -17,6 +17,7 @@ import { extractOfficialAnnualFee } from '../src/modules/offers/official-card-te
 const directory = 'https://creditcard.hxb.com.cn/creditcard/cpzx/cpjs/hxbjxl/index.shtml';
 const title = '华夏示例白金信用卡';
 const product = new URL('test-product.shtml', directory).href;
+const altWrittenProduct = new URL('test-normalized-product.shtml', directory).href;
 const sample = `<main><h1>${title}</h1>
   <table>
     <tr><td>产品名称</td><td>年费标准</td><td>优惠政策</td></tr>
@@ -39,8 +40,10 @@ beforeEach(() => {
   db.rewardOffer.findUnique.mockResolvedValue(null);
   vi.stubGlobal('fetch', vi.fn(async (url: URL) => {
     if (url.href === directory) return new Response(`<a href="${product}">${title}</a>
-      <a href="${product}?cardId=1">华夏同名示例信用卡</a><a href="${product}?cardId=2">华夏同名示例信用卡</a>`);
+      <a href="${product}?cardId=1">华夏同名示例信用卡</a><a href="${product}?cardId=2">华夏银行 同名示例卡</a>
+      <a href="${altWrittenProduct}">华夏银行・示例鲸鱼白金信用卡</a>`);
     if (url.href === product) return new Response(sample);
+    if (url.href === altWrittenProduct) return new Response('<h1>华夏银行示例鲸鱼白金信用卡</h1>');
     return new Response('', { status: 404 });
   }));
 });
@@ -83,6 +86,11 @@ describe('卡片官网自动同步', () => {
   it('同一产品路径以不同产品编号列出时，保留歧义直到用户选定官方链接', async () => {
     const identity = { bank: '华夏银行', product: '华夏同名示例信用卡' };
     expect(await discoverOfficialCard(identity)).toMatchObject({ status: 'ambiguous' });
+  });
+
+  it('未预置的卡也能以等价的卡名写法匹配官网目录', async () => {
+    expect(await discoverOfficialCard({ bank: '华夏', product: '华夏 示例鲸鱼（白金卡）' }))
+      .toMatchObject({ status: 'found', profile: { url: new URL(altWrittenProduct) } });
   });
 
   it('保留多条件年费原文以及已确认的首年优惠', () => {

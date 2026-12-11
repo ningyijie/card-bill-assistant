@@ -94,6 +94,10 @@ function suggestedTransactions(pages: CapturePage[], cards: CardRow[], kind: Imp
     for (const row of page.transactions) {
       const tail = row.tail ?? (kind === 'unbilled' ? page.fields.tail : undefined);
       const cardId = matchingCard(cards, tail, page.fields.bankName)?.id;
+      if (!row.date) {
+        transactions.push({ ...row, tail, cardId });
+        continue;
+      }
       const key = JSON.stringify([
         cardId ?? (tail ? [page.fields.bankName, tail] : kind === 'unbilled' ? page.index : null),
         screenshotDateKey(row.date, statementDate),
@@ -215,7 +219,7 @@ function DraftReview({ id, draft, pages, cards }: {
             </>}
           </div>
           {unbilled && <Typography.Paragraph type="secondary">
-            核对每笔交易的日期和卡片。截图底部被遮挡的交易可以补拍，也可以手动添加。
+            核对每笔交易的日期和卡片。没有显示日期的交易请补填。金额以正数表示支出，负数表示入账。
           </Typography.Paragraph>}
           <Form.List name="transactions">
             {(rows, { add, remove }) => (

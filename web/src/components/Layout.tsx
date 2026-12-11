@@ -49,7 +49,7 @@ export const APP_MENU = [
   { key: '/', icon: <DashboardOutlined />, label: '仪表盘', mobileLabel: '首页' },
   { key: '/cards', icon: <CreditCardOutlined />, label: '卡片管理', mobileLabel: '卡片' },
   { key: '/bills', icon: <FileTextOutlined />, label: '账单中心', mobileLabel: '账单' },
-  { key: '/transactions', icon: <ProfileOutlined />, label: '账单明细', mobileLabel: '明细' },
+  { key: '/transactions', icon: <ProfileOutlined />, label: '用卡统计', mobileLabel: '明细' },
   { key: '/offers', icon: <StarOutlined />, label: '权益与活动', mobileLabel: '优惠' },
   { key: '/email', icon: <MailOutlined />, label: '邮箱绑定', mobileLabel: '邮箱' },
   { key: '/parsers', icon: <ExperimentOutlined />, label: '解析器中心', mobileLabel: '解析器' },
@@ -757,7 +757,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                       </svg>
                     </span>
                     <span className="mobile-more-item-body">
-                      <span className="mobile-more-item-title">账单明细</span>
+                      <span className="mobile-more-item-title">用卡统计</span>
                       <span className="mobile-more-item-sub" aria-hidden="true">按卡片、周期检索消费与入账流水</span>
                     </span>
                     <span className="mobile-more-chevron" aria-hidden="true">›</span>

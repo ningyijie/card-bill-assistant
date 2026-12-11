@@ -1,6 +1,7 @@
 import type { parseDocument } from 'htmlparser2';
 import { DomUtils } from 'htmlparser2';
 import type { OfficialEntry } from './citic-official';
+import { cardIssuerKey, cardProductNameKey, normalizedCardText } from './card-product-name';
 import type { RewardOfferInput } from './rules';
 import { offerSchema } from './rules';
 
@@ -142,7 +143,9 @@ export const cardProductCatalog: CardProduct[] = [
     ],
   },
   {
-    id: 'citic-yue', bank: '中信银行', name: '中信银行悦卡信用卡', aliases: ['悦卡', '中信悦卡', '悦卡信用卡', '悦卡白金卡', '悦卡金卡', '中信悦卡白金卡'],
+    id: 'citic-yue', bank: '中信银行', name: '中信银行悦卡信用卡',
+    aliases: ['悦卡', '中信悦卡', '悦卡信用卡', '悦卡白金卡', '悦卡金卡', '中信悦卡白金卡', '悦卡白金信用卡',
+      '中信银行悦卡白金卡', '中信银行悦卡白金信用卡'],
     url: 'https://creditcard.ecitic.com/h5/shenqing/220309/index3.html?sid=ECCJRMH', identity: '中信银行悦卡信用卡', offers: [
       benefit('points', '悦卡分档消费积分', ['月日均资产', '交易所得一倍积分'], ['信用卡积分'], '积分按每月消费分档和月日均资产计算。新户赠送倍数与基础权益分开，查看动卡空间的适用条件。'),
     ],
@@ -210,14 +213,18 @@ export const cardProductSources: CardProductSource[] = [
   },
 ];
 
-const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '');
-const bankKey = (value: string) => normalize(value).replace(/^中国/, '');
-
 export function findCardProduct(bank: string, value?: string | null) {
-  const name = normalize(value ?? '');
+  const name = normalizedCardText(value ?? '');
   if (!name) return undefined;
-  return cardProductCatalog.find((product) => bankKey(product.bank) === bankKey(bank)
-    && [product.name, ...product.aliases].some((alias) => normalize(alias) === name));
+  const issuer = cardIssuerKey(bank);
+  const products = cardProductCatalog.filter((product) => cardIssuerKey(product.bank) === issuer);
+  const exact = products.filter((product) => [product.name, ...product.aliases].some((alias) => normalizedCardText(alias) === name));
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+
+  const key = cardProductNameKey(issuer, name);
+  if (key.length < 2) return undefined;
+  const matches = products.filter((product) => [product.name, ...product.aliases].some((alias) => cardProductNameKey(issuer, alias) === key));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function findCardProductSources(bank: string, productName?: string | null) {

@@ -4,6 +4,7 @@ import { addDays, dayOf, fromYmd, lastDayOfMonth, monthParts, periodOf, today, y
 import { loadCardSpendProgress } from '../bills/card-spend-service';
 import { estimatedCents } from '../bills/card-spend-tracking';
 import { unbilledScreenshotFilter } from '../bills/screenshot-reconcile';
+import { loadMonthlyTransactionOverview } from '../bills/transaction-overview';
 import { appliesToCard } from './compare';
 import { offerCatalog, rewardCards } from './service';
 import { readOfferRule } from './rules';
@@ -39,10 +40,11 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
   const lastDate = fromYmd(`${month}-${lastDayOfMonth(year, number)}`);
   const lastDay = ymd(lastDate);
   const through = ymd(now) < lastDay ? ymd(now) : lastDay;
-  const [catalog, savings] = await Promise.all([
+  const [catalog, savings, transactionsOverview] = await Promise.all([
     offerCatalog(),
     prisma.cardOfferSaving.findMany({ where: { month }, select: { offerId: true, cardId: true, amount: true,
       offer: { select: { title: true } }, card: { select: { id: true, bankName: true, nickname: true, displayLast4: true } } } }),
+    loadMonthlyTransactionOverview(month),
   ]);
   const byId = new Map(catalog.cards.map((card) => [card.id, card]));
   const monthly = catalog.offers.filter(({ rule, review }) => review === 'ready' && rule.cycle === 'month'
@@ -94,7 +96,9 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
       reminder: state?.eligible !== false && (cashback !== null || (state?.favorite && state.reminder === 'month_end')) };
   }).sort((a, b) => Number(b.recommend) - Number(a.recommend) || monthlyUseValue(b.cashback) - monthlyUseValue(a.cashback));
 
-  return { month, through, rows, savings: savings.map(({ amount, ...row }) => ({ ...row, amount: Number(amount) })),
+  const hasCredits = ({ cashback, cardCredit }: { cashback: number; cardCredit: number }) => cashback !== 0 || cardCredit !== 0;
+  const billCredits = { currencies: transactionsOverview.currencies.filter(hasCredits), cards: transactionsOverview.cards.filter(hasCredits) };
+  return { month, through, rows, billCredits, savings: savings.map(({ amount, ...row }) => ({ ...row, amount: Number(amount) })),
     total: savings.reduce((total, row) => total + Math.round(Number(row.amount) * 100), 0) / 100 };
 }
 
@@ -134,7 +138,7 @@ export async function collectMonthlyBenefitReminder(now = today()) {
   if (lastDay - dayOf(now) > 3) return [];
   const summary = await loadMonthlyBenefits(periodOf(now), now);
   const items = summary.rows.filter((row) => row.reminder && (!row.rule.endsOn || row.rule.endsOn >= summary.through));
-  if (!items.length) return [];
+  if (!items.length && !summary.billCredits.currencies.length) return [];
   const recommendations = items.slice(0, 6).map(({ card, title, progress, cashback, recommend }) => {
     const current = progress?.bank ?? progress?.estimate ?? null;
     const qualification = progress && (current === null ? '达标进度暂无明细'
@@ -145,7 +149,9 @@ export async function collectMonthlyBenefitReminder(now = today()) {
       recommend && `如有同渠道计划内消费，可优先核对此卡的 ${cashback?.rate}% 权益`,
     ].filter(Boolean).join(' · ');
   });
+  const billCredits = summary.billCredits.currencies.map(({ currency, cashback, cardCredit }) =>
+    `${currency} 返现 ${cashback.toFixed(2)} · 刷卡金 ${cardCredit.toFixed(2)}`);
   return [{ type: 'monthly_benefits', refId: 1, title: `${month}月信用卡权益进度`,
-    body: [...recommendations, `本月已记录实省 ${yuan(summary.total)}`].join('\n'),
+    body: [...recommendations, ...billCredits, `本月已记录实省 ${yuan(summary.total)}`].join('\n'),
     fireDate: fromYmd(`${summary.month}-${lastDay}`), channelType: 'bark' }];
 }

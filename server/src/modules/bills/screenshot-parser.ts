@@ -42,10 +42,46 @@ function unique<T>(values: (T | undefined)[]): T | undefined {
   return found.length === 1 ? found[0] : undefined;
 }
 
+function parseAccountFlow(lines: string[]): ScreenshotTransaction[] {
+  const heading = lines.slice(0, 9);
+  if (!heading.some((line) => /收支(?:明细)?/.test(line))) return [];
+  const month = heading.map((line) => line.match(/^(20\d{2})\s*[-–—/.年]\s*(1[0-2]|0?[1-9])(?:月|(?=\s|$))/u)).find(Boolean);
+  if (!month) return [];
+
+  const period = `${month[1]}-${month[2].padStart(2, '0')}`;
+  const metadata = /^信用卡\s*(?:尾号\s*)?(\d{4})\s*(?:\d{1,2}[:：]\d{2})?\s*$/;
+  const signedMoney = moneyPattern.replace('[-+−]?', '[-+−]');
+  const withAmount = new RegExp(`^(.+?)\\s*${signedMoney}\\s*(?:[>›〉》❯])?$`);
+  const amountOnly = new RegExp(`^${signedMoney}\\s*(?:[>›〉》❯])?$`);
+  const rows: ScreenshotTransaction[] = [];
+  let date = '';
+  for (const [index, line] of lines.entries()) {
+    if (rows.length >= 200) break;
+    const day = line.match(/^(\d{1,2})\s*日$/u);
+    if (day) {
+      const candidate = `${period}-${day[1].padStart(2, '0')}`;
+      date = isValidYmd(candidate) ? candidate : '';
+      continue;
+    }
+    const card = line.match(metadata);
+    if (!card || !index) continue;
+    const previous = lines[index - 1].replace(/[–—](?=\s*[¥￥$\d])/g, '-');
+    const separateAmount = previous.match(amountOnly);
+    const inline = separateAmount ? null : previous.match(withAmount);
+    const rawAmount = separateAmount?.[1] ?? inline?.[2];
+    const description = separateAmount ? lines[index - 2] : inline?.[1];
+    if (!description?.trim() || metadata.test(description) || /^\d{1,2}\s*日$/u.test(description) || !rawAmount) continue;
+    const amount = -moneyValue(rawAmount);
+    if (Number.isFinite(amount)) rows.push({ date, description: description.trim().slice(0, 512), amount, tail: card[1] });
+  }
+  return rows;
+}
+
 export function parseScreenshotText(raw: string, bankNames: readonly string[] = []): {
   fields: ScreenshotFields; transactions: ScreenshotTransaction[]; unbilled?: true;
 } {
-  const text = raw.normalize('NFKC').replace(/([\p{Script=Han}])[^\S\n]+(?=[\p{Script=Han}])/gu, '$1')
+  const text = raw.replace(/^\s*[\u2460-\u24ff][^\S\n]*/gmu, '').normalize('NFKC')
+    .replace(/([\p{Script=Han}])[^\S\n]+(?=[\p{Script=Han}])/gu, '$1')
     .replace(/[–—−](?=\s*\d)/g, '-');
   const afterLabel = (label: string, expression: string) =>
     new RegExp(`(?:${label})[：:\\s]{0,12}(${expression})`, 'gi');
@@ -91,6 +127,8 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
   const metadataLine = new RegExp(`^(${datePattern})\\s+${tailPattern}\\s*(?:[>›])?$`);
   const summaryLabel = /还款日|账单日|出账日|到期日|应还金额|最低还款/;
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const flow = parseAccountFlow(lines);
+  if (flow.length) return { fields: { bankName, currency }, transactions: flow, unbilled: true };
   for (const [index, line] of lines.entries()) {
     if (transactions.length >= 200) break;
     const metadata = line.match(metadataLine);

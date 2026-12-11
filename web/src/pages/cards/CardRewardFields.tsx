@@ -27,7 +27,7 @@ const numericFields = [
 export function CardRewardFields() {
   return <Row gutter={[24, 0]}>
     <Col xs={24} md={12}>
-      <Form.Item name={['rewardProfile', 'product']} label="卡产品名称" tooltip="用于匹配指定卡种的优惠">
+      <Form.Item name={['rewardProfile', 'product']} label="卡产品名称" tooltip="可填官网名称或常用简称。卡种有多个版本时，建议填写具体版本。">
         <Input maxLength={80} placeholder="如：华夏Visa星耀信用卡" />
       </Form.Item>
     </Col>

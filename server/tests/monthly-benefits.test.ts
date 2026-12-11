@@ -62,7 +62,8 @@ it('使用卡片已有的自然月门槛，实省统计仅累计已经记录的�
   expect(summary.rows).toHaveLength(2);
   expect(summary.rows[0]).toMatchObject({ offerId: 1, recommend: false, cashback: { earned: 50 },
     progress: { goal: 10, estimate: 8, bank: null } });
-  expect(db.billTransaction.findMany.mock.calls[0][0].where.transactionDate).toEqual({
+  const estimate = db.billTransaction.findMany.mock.calls.find(([query]) => query.where.cardId)?.[0];
+  expect(estimate?.where.transactionDate).toEqual({
     gte: fromYmd('2026-12-01'), lt: fromYmd('2026-12-28'),
   });
   expect(await collectMonthlyBenefitReminder(fromYmd(day))).toEqual([]);

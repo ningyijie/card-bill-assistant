@@ -64,6 +64,21 @@ describe('截图识别', () => {
     expect(parseScreenshotText('本期应还金额 人民币 1.20.85').fields.amount).toBeUndefined();
   });
 
+  it('识别按日分组的收支列表和入账符号，首段缺具体日时待人工补全', () => {
+    const result = parseScreenshotText([
+      '12:01', '< 收支', '2026-12 全部账户 筛选',
+      '示例消费 −¥5,001.00〉', '信用卡 1111 10:08',
+      '④ 天天返现，消费...', '+¥0.30〉', '信用卡 2222 09:22',
+      '09日', '④11月-30元刷卡⋯.+¥30.00', '信用卡2222 19:43',
+      '未拍全的消费 -¥5.00',
+    ].join('\n'));
+    expect(result).toMatchObject({ unbilled: true, fields: { currency: 'CNY' }, transactions: [
+      { date: '', description: '示例消费', amount: 5001, tail: '1111' },
+      { date: '', description: '天天返现,消费...', amount: -0.3, tail: '2222' },
+      { date: '2026-12-09', description: '11月-30元刷卡⋯.', amount: -30, tail: '2222' },
+    ] });
+  });
+
   it('重叠截图不重复计数，保留同页中的相同交易和不同商户的同额交易', () => {
     const cafe = { date: '2026-11-14', description: '咖啡 店', amount: 10 };
     const store = { ...cafe, description: '便利店' };

@@ -126,6 +126,41 @@ describe('统一账单明细来源', () => {
     expect(prisma.bill.findUnique).not.toHaveBeenCalled();
     expect(prisma.billTransaction.count).toHaveBeenCalledWith({ where: { AND: [sharedActive], cardId: 3 } });
   });
+
+  it('按自然月和卡片统计已入账返现、刷卡金，兼容截图截断描述和币种分开', async () => {
+    const baseRow = { cardId: 3, bankName: '测试银行', cardLast4: '3333', currency: 'CNY',
+      card: { nickname: '测试卡', displayLast4: '3333' }, transactionDate: fromYmd('2026-12-09'), screenshot: false };
+    prisma.billTransaction.findMany.mockResolvedValue([
+      { ...baseRow, id: 1, description: '示例超市', amount: 300 },
+      { ...baseRow, id: 2, description: '示例超市退款', amount: -10 },
+      { ...baseRow, id: 3, description: '天天返现，消费返现', amount: -0.3 },
+      { ...baseRow, id: 4, description: '11月-30元刷卡金', amount: -30 },
+      { ...baseRow, id: 5, description: '11月-30元刷卡⋯.', amount: -30, screenshot: true },
+      { ...baseRow, id: 6, description: '信用卡还款', amount: -80 },
+      { ...baseRow, id: 7, description: '年费返现', amount: -20 },
+      { ...baseRow, id: 8, description: '天天返现冲正', amount: 0.1 },
+      { ...baseRow, id: 9, description: '另一币种消费', currency: 'USD', amount: 2 },
+    ]);
+    await withServer('/api/transactions', transactionsRouter, async url => {
+      const response = await fetch(url + '/api/transactions/monthly-overview?month=2026-12');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ currencies: [
+        { currency: 'CNY', transactions: 7, purchaseCount: 1, spending: 300, refunds: 10, cashback: 0.2, cardCredit: 30, net: 259.8 },
+        { currency: 'USD', spending: 2, net: 2 },
+      ], cards: [{ cardId: 3, nickname: '测试卡', cardLast4: '3333', cashback: 0.2, cardCredit: 30 }, { cardId: 3, currency: 'USD' }] });
+    });
+    expect(prisma.billTransaction.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ...sharedActive, transactionDate: { gte: fromYmd('2026-12-01'), lt: fromYmd('2027-01-01') } },
+    }));
+  });
+
+  it('交易查询可使用自然月过滤，仍保留账单原有范围', async () => {
+    await withServer('/api/transactions', transactionsRouter, async url => {
+      expect((await fetch(url + '/api/transactions?month=2026-12')).status).toBe(200);
+    });
+    expect(prisma.billTransaction.count).toHaveBeenCalledWith({ where: { AND: [sharedActive],
+      transactionDate: { gte: fromYmd('2026-12-01'), lt: fromYmd('2027-01-01') } } });
+  });
 });
 
 async function withServer(prefix: string, router: Router, run: (url: string) => Promise<void>): Promise<void> {

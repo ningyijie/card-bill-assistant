@@ -3,7 +3,7 @@ import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/errors';
 import { ymd } from '../../lib/dates';
 import { loadCardSpendProgress } from '../bills/card-spend-service';
-import { appliesToCard, cardProductName, compareOffers, normalizedName } from './compare';
+import { appliesToCard, cardProductName, compareOffers, normalizedName, offerLookupKeys } from './compare';
 import type { RewardCard, SearchOffer } from './compare';
 import { readCardProfile, readOfferRecord, readOfferRule } from './rules';
 import type { OfferQuery, RewardOfferInput } from './rules';
@@ -62,12 +62,10 @@ export async function knownOfferMerchants() {
 
 export async function searchRewardOffers(input: OfferQuery, heldCards?: RewardCard[]) {
   const query = { ...input, date: input.date ?? ymd() };
-  const [cards, rows] = await Promise.all([
-    heldCards ?? rewardCards(),
-    prisma.rewardOffer.findMany({
-      where: { review: 'ready', merchantKeys: { some: { key: normalizedName(query.merchant) } } }, select: offerSelect,
-    }),
-  ]);
+  const cards = heldCards ?? await rewardCards();
+  const rows = await prisma.rewardOffer.findMany({
+    where: { review: 'ready', merchantKeys: { some: { key: { in: [...offerLookupKeys(query.merchant, cards)] } } } }, select: offerSelect,
+  });
   const valid = rows.flatMap((row): SearchOffer[] => {
     const rule = readOfferRule(row.rule);
     return rule ? [{ id: row.id, rule, verifiedAt: row.verifiedAt?.toISOString() ?? null,
