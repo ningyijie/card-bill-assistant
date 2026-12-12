@@ -53,7 +53,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { AnnualFeeTracking } from './cards/AnnualFeeTracking';
 import { AnnualFeeOverview } from './cards/AnnualFeeOverview';
 import { CardSpendProgress } from './cards/CardSpendProgress';
-import { formatMoney } from '../lib/money';
+import AnimatedMoney, { AnimatedCount } from '../components/AnimatedNumber';
 import {
   businessCoverOf,
   businessPrimaryFirst,
@@ -1281,21 +1281,21 @@ function BankCardItem({
                 暂无待还账单
               </div>
             ) : card.currentCycle.unpaidBillCount > 1 ? (
-              <div className="bank-card-value">{card.currentCycle.unpaidBillCount} 笔待还账单</div>
+              <div className="bank-card-value"><AnimatedCount value={card.currentCycle.unpaidBillCount} suffix=" 笔待还账单" /></div>
             ) : card.currentCycle.amount === 0 && card.currentCycle.paidStatus === 'paid' ? (
               <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
                 无需还款
               </div>
             ) : card.currentCycle.amount != null ? (
               <div className="bank-card-value">
-                {formatMoney(card.currentCycle.amount, card.currentCycle.currency ?? card.currency)}
+                <AnimatedMoney amount={card.currentCycle.amount} currency={card.currentCycle.currency ?? card.currency} />
                 {card.currentCycle.paidStatus === 'paid' && (
                   <span style={{ fontSize: 'var(--ant-font-size-sm)', marginLeft: 4, opacity: 0.85 }}>已还清</span>
                 )}
               </div>
             ) : card.currentCycle.billCount > 1 && card.currentCycle.unpaidBillCount === 0 ? (
               <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
-                {card.currentCycle.billCount} 笔账单已还清
+                <AnimatedCount value={card.currentCycle.billCount} suffix=" 笔账单已还清" />
               </div>
             ) : card.currentCycle.hasBill || card.currentCycle.missing ? (
               <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
@@ -2528,7 +2528,7 @@ export default function Cards() {
             pageSize={desktopPageSize}
             total={viewItems.length}
             showSizeChanger={false}
-            showTotal={(total) => `共 ${total} 组卡片`}
+            showTotal={(total) => <>共 <AnimatedCount value={total} /> 组卡片</>}
             onChange={setPage}
           />
         </div>

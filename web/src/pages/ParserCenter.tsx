@@ -20,10 +20,10 @@ import {
   Typography,
 } from 'antd';
 import { BankOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '../skins/icons';
-import { formatMoney } from '../lib/money';
 import { nicknameForTail, withCardNickname } from '../lib/cardDisplay';
 import { folderName, groupEmailAccounts, mailboxPath } from '../lib/emailAccounts';
 import { useResource } from '../lib/useResource';
+import AnimatedMoney from '../components/AnimatedNumber';
 import { Virtuoso } from 'react-virtuoso';
 import { api, ApiError } from '../api/client';
 import type { CardDisplayIdentity, CardRow, DryRunResult, EmailAccount, MailBody, ParserInfo } from '../api/types';
@@ -43,7 +43,7 @@ function ParsedBillSummary({ bill, cards }: { bill: NonNullable<DryRunResult['bi
   return <article className="parser-bill-summary">
     <header><strong>{withCardNickname(`${bill.bankName} · ${bill.cardLast4}`, nickname)}</strong><span>{displayPeriod(bill.period)}</span></header>
     <InfoFields plain items={[
-      { label: '账单金额', value: <span className="agenda-amount">{formatMoney(bill.amount, bill.currency)}</span> },
+      { label: '账单金额', value: <span className="agenda-amount"><AnimatedMoney amount={bill.amount} currency={bill.currency} /></span> },
       { label: '还款日', value: displayDate(bill.dueDate) },
       ...(bill.holderName ? [{ label: '持卡人', value: bill.holderName }] : []),
     ]} />
