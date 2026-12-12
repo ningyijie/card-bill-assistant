@@ -12,25 +12,45 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 target_commit=$(git rev-parse --verify --end-of-options "${target}^{commit}")
 upstream='kukushouhou/card-bill-assistant'
 upstream_url="https://github.com/${upstream}.git"
-if ! tag=$(curl -fsSL --connect-timeout 8 --max-time 20 "https://api.github.com/repos/${upstream}/releases/latest" | python3 -c '
+release_from_api() {
+  tag=$(curl -fsSL --connect-timeout 8 --max-time 20 "https://api.github.com/repos/${upstream}/releases/latest" | python3 -c '
 import json, re, sys
-
-release = json.load(sys.stdin)
+raw = sys.stdin.read()
+if not raw: sys.exit(1)
+release = json.loads(raw)
 tag = release.get("tag_name", "")
 if release.get("draft") or release.get("prerelease") or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
     sys.exit("无法确认上游正式版本")
 print(tag)
-'); then
+') || return 1
+  upstream_commit=$(curl -fsSL --connect-timeout 8 --max-time 20 "https://api.github.com/repos/${upstream}/commits/$tag" |
+    python3 -c 'import json, sys; print(json.loads(sys.stdin.read() or "{}").get("sha", ""))') || return 1
+  [[ "$upstream_commit" =~ ^[0-9a-f]{40}$ ]]
+}
+
+# API 限流时仍用 GitHub 的 latest 判定正式版，不按标签大小猜测版本。
+release_from_git() {
+  local redirect refs
+  redirect=$(curl -fsS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{redirect_url}' \
+    "https://github.com/$upstream/releases/latest") || return 1
+  tag=${redirect#"https://github.com/$upstream/releases/tag/"}
+  [[ "$tag" != "$redirect" && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  refs=$(git -c http.version=HTTP/1.1 ls-remote --exit-code --tags "$upstream_url" \
+    "refs/tags/$tag" "refs/tags/$tag^{}") || return 1
+  # 附注标签应取解引用后的提交，轻量标签直接使用目标提交。
+  upstream_commit=$(awk -v ref="refs/tags/$tag" '
+    $2 == ref { tag = $1 }
+    $2 == ref "^{}" { commit = $1 }
+    END { if (tag) print (commit ? commit : tag) }
+  ' <<< "$refs")
+  [[ "$upstream_commit" =~ ^[0-9a-f]{40}$ ]]
+}
+
+if ! release_from_api && ! release_from_git; then
   printf '读取上游正式版本失败，请稍后重试。\n' >&2
   exit 1
 fi
-
 printf '上游最新正式版本 %s\n' "$tag"
-if ! upstream_commit=$(curl -fsSL --connect-timeout 8 --max-time 20 "https://api.github.com/repos/${upstream}/commits/$tag" |
-    python3 -c 'import json, sys; print(json.load(sys.stdin)["sha"])') || [[ ! "$upstream_commit" =~ ^[0-9a-f]{40}$ ]]; then
-  printf '读取上游 %s 的提交失败，请稍后重试。\n' "$tag" >&2
-  exit 1
-fi
 
 if git cat-file -e "${upstream_commit}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$upstream_commit" "$target_commit"; then
   printf '当前提交已包含 %s。\n' "$tag"
