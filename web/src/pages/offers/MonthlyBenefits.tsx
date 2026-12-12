@@ -1,52 +1,44 @@
 import { useRef, useState } from 'react';
-import { Alert, Button, Card, DatePicker, Empty, Flex, InputNumber, Modal, Select, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, DatePicker, Flex, InputNumber, Modal, Segmented, Select, Space, Spin, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { api } from '../../api/client';
-import type { TransactionMonthOverview } from '../../api/types';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { formatMoney } from '../../lib/money';
 import { useResource } from '../../lib/useResource';
-import { paymentChannels } from './types';
+import { LeftOutlined, PlusOutlined, RightOutlined } from '../../skins/icons';
+import { MonthlyProgress, type Benefit } from './MonthlyProgress';
+import { MonthlySavings, SavingsOverview, type BillReward, type CardSaving, type Saving, type SavingTarget } from './MonthlySavings';
 import type { CatalogOffer, OfferCard, OfferRule } from './types';
+import './monthly-benefits.css';
 
-type DisplayCard = Pick<OfferCard, 'id' | 'bankName' | 'nickname' | 'displayLast4'>;
-type Saving = { offerId: number; cardId: number; offer: { title: string }; card: DisplayCard; amount: number };
-type SavingTarget = Omit<Saving, 'amount'>;
-type Benefit = {
-  offerId: number; title: string; card: DisplayCard; rule: OfferRule; recommend: boolean;
-  cashback: { spend: number; earned: number; cap: number | null; rate: number; headroom: number | null } | null;
-  progress: { goal: number; byCount: boolean; bank: number | null; estimate: number | null } | null;
-};
-type Summary = { month: string; through: string; total: number; savings: Saving[]; rows: Benefit[]; billCredits?: TransactionMonthOverview };
-
+type SavingMode = 'auto' | 'additional' | 'linked';
+type Summary = { month: string; savings: Saving[]; rows: Benefit[]; billRewardEntries: BillReward[]; cardSavings: CardSaving[] };
 const yuan = (amount: number) => formatMoney(amount, 'CNY');
 const keyOf = ({ offerId, cardId }: SavingTarget) => `${offerId}:${cardId}`;
 
-function BenefitProgress({ benefit }: { benefit: Benefit }) {
-  const { progress } = benefit;
-  if (!progress) return null;
-  const format = (value: number) => progress.byCount ? `${value} 笔` : yuan(value);
-  const effective = progress.bank ?? progress.estimate;
-  return <Flex wrap gap={6}>
-    <Tag>门槛 {format(progress.goal)}</Tag>
-    {progress.estimate !== null && <Tag color="blue">账单估算 {format(progress.estimate)}</Tag>}
-    {progress.bank !== null && <Tag color={progress.bank >= progress.goal ? 'green' : undefined}>银行确认 {format(progress.bank)}</Tag>}
-    <Typography.Text>{effective === null ? '暂无门槛进度'
-      : effective < progress.goal ? `还差 ${format(progress.goal - effective)}`
-        : progress.bank === null ? '估算已达标' : '银行确认已达标'}</Typography.Text>
-  </Flex>;
-}
-
-function SavingEditor({ month, targets, savings, initialKey, close, onSaved }: {
-  month: string; targets: SavingTarget[]; savings: Saving[]; initialKey: string; close: () => void; onSaved: () => void;
+function SavingEditor({ month, targets, savings, billRewards, initialKey, close, onSaved }: {
+  month: string; targets: SavingTarget[]; savings: Saving[]; billRewards: BillReward[];
+  initialKey: string; close: () => void; onSaved: () => void;
 }) {
   const [key, setKey] = useState(initialKey);
-  const savedAmount = (value: string) => savings.find((row) => keyOf(row) === value)?.amount ?? null;
-  const [amount, setAmount] = useState<number | null>(() => savedAmount(initialKey));
+  const savedFor = (value: string) => savings.find((row) => keyOf(row) === value);
+  const savedMode = (value: string): SavingMode => {
+    const keys = savedFor(value)?.billRewardKeys;
+    return keys == null ? 'auto' : keys.length ? 'linked' : 'additional';
+  };
+  const [amount, setAmount] = useState<number | null>(() => savedFor(initialKey)?.amount ?? null);
+  const [mode, setMode] = useState<SavingMode>(() => savedMode(initialKey));
+  const [rewardKeys, setRewardKeys] = useState(() => savedFor(initialKey)?.billRewardKeys ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
   const target = targets.find((item) => keyOf(item) === key);
+  const available = billRewards.filter((reward) => reward.cardId === target?.cardId
+    && reward.currency === 'CNY' && reward.amount > 0);
+  const selected = rewardKeys.filter((rewardKey) => available.some((reward) => reward.key === rewardKey));
+
+  const linkedCents = available.reduce((sum, entry) =>
+    selected.includes(entry.key) ? sum + Math.round(entry.amount * 100) : sum, 0);
 
   async function save(value: number | null) {
     if (!target || lock.current) return;
@@ -54,7 +46,8 @@ function SavingEditor({ month, targets, savings, initialKey, close, onSaved }: {
     setBusy(true);
     setError('');
     try {
-      await api.put(`/api/offers/monthly-benefits/${target.offerId}/${target.cardId}`, { month, amount: value });
+      const billRewardKeys = mode === 'linked' ? selected : mode === 'additional' ? [] : null;
+      await api.put(`/api/offers/monthly-benefits/${target.offerId}/${target.cardId}`, { month, amount: value, billRewardKeys });
       onSaved();
       close();
     } catch (reason) {
@@ -66,104 +59,107 @@ function SavingEditor({ month, targets, savings, initialKey, close, onSaved }: {
   }
 
   return <Modal open title={`${month} 实省金额`} onCancel={busy ? undefined : close} footer={null}>
-    <Flex vertical gap={8}>
+    <Flex vertical gap={10}>
+      <Typography.Text strong>信用卡与优惠</Typography.Text>
       <Select aria-label="选择要记录的信用卡优惠" optionFilterProp="label" showSearch value={key || undefined}
         placeholder="选择信用卡和优惠" disabled={busy} options={targets.map((item) => ({
           value: keyOf(item), label: `${cardDisplayLabel(item.card)} · ${item.offer.title}`,
-        }))} onChange={(value) => { setKey(value); setAmount(savedAmount(value)); }} />
-      <InputNumber aria-label="实际累计节省金额" prefix="¥" placeholder="该优惠当月实际累计节省"
+        }))} onChange={(value) => {
+          setKey(value);
+          setAmount(savedFor(value)?.amount ?? null);
+          setMode(savedMode(value));
+          setRewardKeys(savedFor(value)?.billRewardKeys ?? []);
+        }} />
+      <Typography.Text strong>当月累计实省</Typography.Text>
+      <InputNumber style={{ width: '100%' }} aria-label="实际累计节省金额" prefix="¥" placeholder="该优惠当月实际累计节省"
         min={0} max={999_999_999.99} precision={2} value={amount} disabled={busy} onChange={setAmount} />
-      <Typography.Text type="secondary">同一卡同一优惠每月记一笔累计实省，修改金额会更新该月记录。</Typography.Text>
+      <Typography.Text type="secondary">填写这项优惠当月累计节省的金额，包括已在账单中显示的部分。</Typography.Text>
+      <Select aria-label="账单入账核对方式" value={mode} onChange={setMode} disabled={busy || !target}
+        options={[
+          { value: 'auto', label: '自动核对账单' },
+          { value: 'additional', label: '这笔优惠单独计入' },
+          { value: 'linked', label: '关联账单中相同的优惠', disabled: !available.length },
+        ]} />
+      {mode === 'linked' && <Select mode="multiple" aria-label="选择重复的账单入账" placeholder="选择已包含在金额里的账单入账"
+        value={selected} onChange={setRewardKeys} disabled={busy} maxCount={200} optionFilterProp="label"
+        options={available.map((entry) => ({ value: entry.key, label: `${entry.date} · ${entry.description} · ${yuan(entry.amount)}` }))} />}
+      {mode === 'linked' && selected.length > 0 && amount !== null && <Alert type="info"
+        title={`已关联 ${yuan(linkedCents / 100)}，本月手动补计 ${yuan(Math.max(0, Math.round(amount * 100) - linkedCents) / 100)}`} />}
+      {mode === 'additional' && <Typography.Text type="secondary">仅用于账单中没有重复入账的独立优惠。</Typography.Text>}
+      {mode === 'auto' && <Typography.Text type="secondary">发现可能重复的入账时，核对后再将手动记录计入合计。</Typography.Text>}
       {error && <Alert type="error" title={error} />}
-      <Flex gap={8}>
-        <Button type="primary" disabled={!target || amount === null} loading={busy} onClick={() => void save(amount)}>保存</Button>
-        {savedAmount(key) !== null && <Button disabled={busy} onClick={() => void save(null)}>清除记录</Button>}
+      <Flex gap={8} justify="end">
+        <Button type="primary" disabled={!target || amount === null || (mode === 'linked' && !selected.length)}
+          loading={busy} onClick={() => void save(amount)}>保存</Button>
+        {savedFor(key) && <Button disabled={busy} onClick={() => void save(null)}>清除记录</Button>}
       </Flex>
     </Flex>
   </Modal>;
 }
 
-export function MonthlyBenefits({ today, offers, cards, describe }: {
+export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers }: {
   today: string; offers: CatalogOffer[]; cards: OfferCard[]; describe: (rule: OfferRule) => string;
+  showCardOffers: (cardId?: number) => void;
 }) {
   const thisMonth = today.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
+  const [cardId, setCardId] = useState<number>();
+  const [pane, setPane] = useState('savings');
   const [editing, setEditing] = useState<string | null>(null);
-  const { data, loading, error, refresh } = useResource<Summary>(`/api/offers/monthly-benefits?month=${encodeURIComponent(month)}`);
-  const savings = data?.savings ?? [];
+  const { data, loading, error, refresh } = useResource<Summary>(`/api/offers/monthly-benefits?month=${month}`);
+  const matchesCard = (id: number | null) => cardId === undefined || cardId === id;
+  const savings = data?.savings.filter((row) => matchesCard(row.cardId)) ?? [];
+  const cardSavings = data?.cardSavings.filter((row) => matchesCard(row.cardId)) ?? [];
+  const benefits = data?.rows.filter((row) => matchesCard(row.card.id)) ?? [];
+  const pending = savings.filter((row) => row.pendingAmount > 0).length;
   const targets = new Map<string, SavingTarget>(savings.map((row) => [keyOf(row), row]));
   for (const offer of offers) {
     if (offer.review !== 'ready') continue;
-    for (const card of cards.filter(({ id }) => offer.applicableCardIds.includes(id))) {
+    for (const card of cards) {
+      if (!matchesCard(card.id) || !offer.applicableCardIds.includes(card.id)) continue;
       const item = { offerId: offer.id, cardId: card.id, offer: { title: offer.rule.title }, card };
       targets.set(keyOf(item), item);
     }
   }
-  const totals = new Map<number, { card: DisplayCard; cents: number }>();
-  for (const saving of savings) {
-    totals.set(saving.cardId, { card: saving.card, cents: (totals.get(saving.cardId)?.cents ?? 0) + Math.round(saving.amount * 100) });
-  }
+  const monthStart = dayjs(month + '-01');
+  const scope = `${month}:${cardId ?? 'all'}`;
+  const changeMonth = (offset: number) => setMonth(monthStart.add(offset, 'month').format('YYYY-MM'));
 
-  return <Flex vertical gap={12}>
-    <Flex gap={8} wrap align="center" justify="space-between">
-      <DatePicker picker="month" aria-label="权益统计月份" allowClear={false} format="YYYY-MM" value={dayjs(month)}
-        disabledDate={(date) => date.format('YYYY-MM') > thisMonth}
-        onChange={(date) => { if (date) setMonth(date.format('YYYY-MM')); }} />
-      <Button type="primary" disabled={!data || targets.size === 0} onClick={() => setEditing('')}>记录实省</Button>
-    </Flex>
-    {loading && <Spin />}
+  return <div className="monthly-benefits">
+    <div className="monthly-toolbar">
+      <Flex gap={8} align="center">
+        <Space.Compact>
+          <Button aria-label="上个月" icon={<LeftOutlined />} disabled={month <= '1970-01'} onClick={() => changeMonth(-1)} />
+          <DatePicker picker="month" aria-label="权益统计月份" allowClear={false} format="YYYY-MM" value={monthStart}
+            disabledDate={(date) => date.format('YYYY-MM') > thisMonth || date.year() < 1970}
+            onChange={(date) => { if (date) setMonth(date.format('YYYY-MM')); }} />
+          <Button aria-label="下个月" icon={<RightOutlined />} disabled={month >= thisMonth} onClick={() => changeMonth(1)} />
+        </Space.Compact>
+        {month !== thisMonth && <Button type="link" size="small" onClick={() => setMonth(thisMonth)}>回到本月</Button>}
+      </Flex>
+      <Select className="monthly-card-select" aria-label="按卡片筛选月度权益" showSearch optionFilterProp="label"
+        allowClear placeholder="全部卡片" value={cardId} onChange={setCardId}
+        options={cards.map((card) => ({ value: card.id, label: cardDisplayLabel(card) }))} />
+      <Button type="primary" icon={<PlusOutlined />} disabled={!data || targets.size === 0} onClick={() => setEditing('')}>记录实省</Button>
+    </div>
+    {loading && !data && <Spin />}
     {error && <Alert type="error" title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
     {data && <>
-      {!!data.billCredits?.currencies.length && <Card size="small" title="账单识别的优惠入账">
-        <Flex vertical gap={8}>
-          <Flex wrap gap={6}>{data.billCredits.currencies.map(({ currency, cashback, cardCredit }) => <Tag key={currency} color="green">
-            返现 {formatMoney(cashback, currency)} · 刷卡金 {formatMoney(cardCredit, currency)}
-          </Tag>)}</Flex>
-          {data.billCredits.cards.map((row) => <Typography.Text key={row.key}>
-            {cardDisplayLabel(row)} · 返现 {formatMoney(row.cashback, row.currency)} · 刷卡金 {formatMoney(row.cardCredit, row.currency)}
-          </Typography.Text>)}
-          <Typography.Text type="secondary">账单入账和下方手动记录分别汇总，避免同一笔优惠重复累计。</Typography.Text>
-        </Flex>
-      </Card>}
-      <Card size="small" title={`已记录实省 ${yuan(data.total)}`}>
-        {savings.length === 0 ? <Typography.Text type="secondary">暂无实际入账或使用记录</Typography.Text>
-          : <Flex vertical gap={8}>
-            <Flex wrap gap={6}>{[...totals.values()].map(({ card, cents }) =>
-              <Tag key={card.id}>{cardDisplayLabel(card)} · {yuan(cents / 100)}</Tag>)}</Flex>
-            {savings.map((row) => <Flex key={keyOf(row)} wrap gap={6} align="center" justify="space-between">
-              <Typography.Text>{cardDisplayLabel(row.card)} · {row.offer.title} · {yuan(row.amount)}</Typography.Text>
-              <Button size="small" onClick={() => setEditing(keyOf(row))}>编辑实省</Button>
-            </Flex>)}
-          </Flex>}
-      </Card>
-      <Typography.Title level={5}>用卡建议与月度进度</Typography.Title>
-      {data.rows.length === 0 && <Empty description="暂无匹配的月度权益，可在我的卡优惠同步对应卡片官网" />}
-      {data.rows.map((row) => <Card key={`${row.offerId}:${row.card.id}`} size="small" title={row.title}>
-        <Flex vertical gap={6}>
-          <Flex wrap gap={6} align="center" justify="space-between">
-            <Typography.Text strong>{cardDisplayLabel(row.card)}</Typography.Text>
-            {row.recommend && <Tag color="blue">同渠道计划内消费可优先核对</Tag>}
-          </Flex>
-          <BenefitProgress benefit={row} />
-          {row.cashback && <Typography.Text>
-            可识别渠道消费 {yuan(row.cashback.spend)} · 按 {row.cashback.rate}% 估算 {yuan(row.cashback.earned)}
-            {row.cashback.cap !== null && ` · 标准月上限 ${yuan(row.cashback.cap)}`}
-            {row.cashback.headroom !== null && ` · 距上限 ${yuan(row.cashback.headroom)}`}
-          </Typography.Text>}
-          {row.rule.estimateByChannel && !row.cashback && <Typography.Text type="secondary">暂无可识别的渠道明细</Typography.Text>}
-          {!row.progress && row.rule.needsEligibility && <Typography.Text type="secondary">领取或兑换资格以银行显示为准</Typography.Text>}
-          {!row.cashback && (row.rule.discount.type !== 'service' || row.rule.faceValue != null) &&
-            <Typography.Text>{describe(row.rule)}</Typography.Text>}
-          {row.rule.channels.length > 0 && <Typography.Text type="secondary">{row.rule.channels.map((channel) => paymentChannels[channel]).join(' / ')}</Typography.Text>}
-          {row.rule.entry && <Typography.Text type="secondary">{row.rule.entry}</Typography.Text>}
-          <Flex wrap gap={8} align="center">
-            {row.rule.sourceUrl && <a href={row.rule.sourceUrl} target="_blank" rel="noreferrer">查看官方原文</a>}
-            <Button size="small" onClick={() => setEditing(`${row.offerId}:${row.card.id}`)}>记录此项实省</Button>
-          </Flex>
-        </Flex>
-      </Card>)}
+      <SavingsOverview rows={cardSavings} month={month} />
+      <div className="monthly-switch">
+        <Segmented block value={pane} onChange={setPane} options={[
+          { label: pending ? `实省明细 · ${pending} 待核对` : '实省明细', value: 'savings' },
+          { label: `权益进度 · ${benefits.length}`, value: 'progress' },
+        ]} />
+      </div>
+      <div className="monthly-columns" data-pane={pane} key={scope}>
+        <MonthlySavings month={month} rows={cardSavings} savings={savings} entries={data.billRewardEntries}
+          edit={(row) => setEditing(keyOf(row))} />
+        <MonthlyProgress rows={benefits} savings={savings} month={month} today={today}
+          describe={describe} edit={setEditing} showCardOffers={() => showCardOffers(cardId)} />
+      </div>
     </>}
-    {editing !== null && <SavingEditor key={`${month}:${editing}`} month={month} initialKey={editing} savings={savings}
-      targets={[...targets.values()]} close={() => setEditing(null)} onSaved={() => { void refresh(); }} />}
-  </Flex>;
+    {editing !== null && data && <SavingEditor key={`${month}:${editing}`} month={month} initialKey={editing} savings={savings}
+      billRewards={data.billRewardEntries} targets={[...targets.values()]} close={() => setEditing(null)} onSaved={() => { void refresh(); }} />}
+  </div>;
 }

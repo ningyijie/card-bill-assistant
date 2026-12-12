@@ -5,7 +5,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { addDays, daysBetween, fromYmd, isValidYm, isValidYmd, today } from '../lib/dates';
 import { isOverdue, readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { transactionReward } from '../modules/bills/transaction-rewards';
-import { loadMonthlyTransactionOverview, transactionMonthRange, visibleTransactionSources } from '../modules/bills/transaction-overview';
+import { transactionMonthRange, visibleTransactionSources } from '../modules/bills/transaction-reward-summary';
 import { ApiError, asyncHandler, MAX_INT32, MAX_PAGE } from '../lib/errors';
 import { requireAuth } from './middleware';
 
@@ -28,11 +28,6 @@ const querySchema = z.object({
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidYmd, '非法日历日期').optional(),
   q: z.string().trim().max(100).optional(),
 }).refine((input) => !(input.billId && input.scopeBillId), '请选择本账单或历史明细');
-
-router.get('/monthly-overview', asyncHandler(async (req, res) => {
-  const { month } = z.object({ month: z.string().refine(isValidYm, '非法月份') }).parse(req.query);
-  res.json(await loadMonthlyTransactionOverview(month));
-}));
 
 router.get(
   '/',

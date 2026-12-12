@@ -328,7 +328,8 @@ export default function Offers() {
         && (benefitCard == null || item.applicableCardIds.includes(benefitCard))))}
     </Flex> },
     { key: 'monthly', label: '月度权益', children: tab === 'monthly' &&
-      <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail} /> },
+      <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail}
+        showCardOffers={(id) => { setOfferCard(id); setTab('card-offers'); }} /> },
     { key: 'card-offers', label: '我的卡优惠', children: <Flex vertical gap={12}>
       <Flex justify="space-between" align="center" wrap gap={8}>
         <Space wrap>

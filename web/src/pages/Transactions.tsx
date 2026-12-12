@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
-import { Alert, Button, Card, DatePicker, Empty, Flex, Input, Segmented, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, DatePicker, Empty, Input, Segmented, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { FilterOutlined } from '../skins/icons';
 import { Popup } from 'antd-mobile';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -16,7 +16,6 @@ import TransactionBillSummary from '../components/TransactionBillSummary';
 import MarkPaidModal, { type MarkPaidTarget } from '../components/MarkPaidModal';
 import PaymentAction from '../components/PaymentAction';
 import { usePaymentOperation, type PaymentRefresh } from '../lib/paymentOperations';
-import { CardUsageSummary } from './CardUsageSummary';
 import './transactions.css';
 
 const { RangePicker } = DatePicker;
@@ -71,52 +70,32 @@ function transactionAmount(row: TransactionRow) {
 export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const onParamsChange = (next: URLSearchParams) => setParams(next, { replace: true, state: location.state });
-  const sourceCardId = location.state?.billSource?.cardId;
-  if (params.has('billId') || params.has('scopeBillId') || (sourceCardId != null && params.get('cardId') === String(sourceCardId))) {
-    return <Page title="账单明细"><TransactionsContent params={params} onParamsChange={onParamsChange} sourceCardId={sourceCardId} /></Page>;
+  const filters = new URLSearchParams(params);
+  const month = filters.get('month');
+  filters.delete('section');
+  filters.delete('month');
+  // 旧的月度页面链接直接打开对应日期范围的账单明细。
+  if (month && /^(?:19[7-9]\d|20\d{2}|21\d{2}|2200)-(?:0[1-9]|1[0-2])$/.test(month)
+    && !filters.has('dateFrom') && !filters.has('dateTo')) {
+    const start = dayjs(`${month}-01`);
+    filters.set('dateFrom', start.format('YYYY-MM-DD'));
+    filters.set('dateTo', start.endOf('month').format('YYYY-MM-DD'));
   }
-
-  const currentMonth = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()).slice(0, 7);
-  const selection = params.get('month');
-  const month = selection && /^(?:19[7-9]\d|20\d{2}|21\d{2}|2200)-(?:0[1-9]|1[0-2])$/.test(selection) ? selection : currentMonth;
-  const section = params.get('section') === 'ranking' ? 'ranking' : 'transactions';
-  const update = (changes: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === null) next.delete(key);
-      else next.set(key, value);
-    }
-    next.delete('page');
-    onParamsChange(next);
-  };
-  return <Page title="用卡统计">
-    <Flex vertical gap={12}>
-      <Flex justify="space-between" align="center" wrap gap={8}>
-        <Segmented value={section} onChange={(value) => update({ section: value === 'transactions' ? null : value })}
-          options={[{ value: 'transactions', label: '用卡交易' }, { value: 'ranking', label: '月付排序' }]} />
-        <DatePicker picker="month" aria-label="用卡统计月份" allowClear={false} format="YYYY-MM" value={dayjs(month)}
-          disabledDate={(date) => date.format('YYYY-MM') > currentMonth || date.year() < 1970}
-          onChange={(date) => { if (date) update({ month: date.format('YYYY-MM'), dateFrom: null, dateTo: null }); }} />
-      </Flex>
-      <CardUsageSummary month={month} ranking={section === 'ranking'}
-        onSelect={(id) => update({ section: null, bank: null, cardId: String(id), dateFrom: null, dateTo: null, q: null })} />
-      {section === 'transactions' && <TransactionsContent params={params} onParamsChange={onParamsChange} month={month} />}
-    </Flex>
-  </Page>;
+  return <Page title="账单明细"><TransactionsContent params={filters}
+    onParamsChange={next => setParams(next, { replace: true, state: location.state })}
+    sourceCardId={location.state?.billSource?.cardId} /></Page>;
 }
 
 interface TransactionsContentProps {
   params: URLSearchParams;
   onParamsChange: (params: URLSearchParams) => void;
   sourceCardId?: number;
-  month?: string;
   onPaid?: PaymentRefresh;
   onPaymentActiveChange?: (active: boolean) => void;
 }
 
 /** 独立页面与桌面弹窗共用查询、概况、筛选、分页及还款状态。 */
-export function TransactionsContent({ params, onParamsChange, sourceCardId, month, onPaid, onPaymentActiveChange }: TransactionsContentProps) {
+export function TransactionsContent({ params, onParamsChange, sourceCardId, onPaid, onPaymentActiveChange }: TransactionsContentProps) {
   const { isMobile } = useResponsive();
   const [markTarget, setMarkTarget] = useState<MarkPaidTarget | null>(null);
   const [paymentSaved, setPaymentSaved] = useState(false);
@@ -151,9 +130,7 @@ export function TransactionsContent({ params, onParamsChange, sourceCardId, mont
   const [draftBank, setDraftBank] = useState<string>();
   const [draftCardId, setDraftCardId] = useState<number>();
   const [draftDates, setDraftDates] = useState<[Dayjs | null, Dayjs | null] | null>(null);
-  const query = new URLSearchParams(params);
-  if (month) query.set('month', month);
-  const resource = useResource<PagedTransactions>('/api/transactions?' + query.toString());
+  const resource = useResource<PagedTransactions>('/api/transactions?' + params.toString());
   const data = resource.data ?? { total: 0, page: 1, pageSize: 20, items: [] };
   const { loading, error } = resource;
   const cardsResource = useResource<CardRow[]>('/api/cards');

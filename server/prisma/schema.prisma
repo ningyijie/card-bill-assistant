@@ -173,6 +173,7 @@ model CardOfferSaving {
   card    Card @relation(fields: [cardId], references: [id], onDelete: Cascade)
   month   String @db.Char(7)
   amount  Decimal @db.Decimal(12, 2)
+  billRewardKeys Json?
 
   @@id([offerId, cardId, month])
   @@index([cardId])

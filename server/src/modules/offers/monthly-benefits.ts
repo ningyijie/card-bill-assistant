@@ -4,8 +4,9 @@ import { addDays, dayOf, fromYmd, lastDayOfMonth, monthParts, periodOf, today, y
 import { loadCardSpendProgress } from '../bills/card-spend-service';
 import { estimatedCents } from '../bills/card-spend-tracking';
 import { unbilledScreenshotFilter } from '../bills/screenshot-reconcile';
-import { loadMonthlyTransactionOverview } from '../bills/transaction-overview';
+import { canLinkSaving, loadMonthlyBillRewards, loadNeighboringBillRewards } from '../bills/transaction-reward-summary';
 import { appliesToCard } from './compare';
+import { summarizeMonthlyBenefitSavings } from './monthly-benefit-savings';
 import { offerCatalog, rewardCards } from './service';
 import { readOfferRule } from './rules';
 import type { RewardOfferInput } from './rules';
@@ -40,11 +41,11 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
   const lastDate = fromYmd(`${month}-${lastDayOfMonth(year, number)}`);
   const lastDay = ymd(lastDate);
   const through = ymd(now) < lastDay ? ymd(now) : lastDay;
-  const [catalog, savings, transactionsOverview] = await Promise.all([
+  const [catalog, savings, monthlyBillRewards] = await Promise.all([
     offerCatalog(),
-    prisma.cardOfferSaving.findMany({ where: { month }, select: { offerId: true, cardId: true, amount: true,
+    prisma.cardOfferSaving.findMany({ where: { month }, select: { offerId: true, cardId: true, amount: true, billRewardKeys: true,
       offer: { select: { title: true } }, card: { select: { id: true, bankName: true, nickname: true, displayLast4: true } } } }),
-    loadMonthlyTransactionOverview(month),
+    loadMonthlyBillRewards(month),
   ]);
   const byId = new Map(catalog.cards.map((card) => [card.id, card]));
   const monthly = catalog.offers.filter(({ rule, review }) => review === 'ready' && rule.cycle === 'month'
@@ -60,13 +61,14 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
   });
   const estimateIds = [...new Set(pairs.filter(({ offer }) => offer.rule.estimateByChannel).map(({ card }) => card.id))];
   const trackIds = [...new Set(pairs.filter(({ offer }) => offer.rule.spendRuleId || isTourismCashback(offer)).map(({ card }) => card.id))];
-  const [transactions, progress] = await Promise.all([
+  const [transactions, progress, neighboringBillRewards] = await Promise.all([
     estimateIds.length ? prisma.billTransaction.findMany({
       where: { cardId: { in: estimateIds }, currency: 'CNY', transactionDate: { gte: fromYmd(firstDay), lt: addDays(fromYmd(through), 1) },
         OR: [{ billId: { not: null } }, { statementMailLog: { bills: { some: {} } } }, unbilledScreenshotFilter] },
       select: { cardId: true, description: true, amount: true, transactionDate: true },
     }) : [],
     Promise.all(trackIds.map(async (cardId) => [cardId, await loadCardSpendProgress(cardId)] as const)),
+    loadNeighboringBillRewards(month, [...new Set([...byId.keys(), ...savings.map(({ cardId }) => cardId)])]),
   ]);
   const transactionsByCard = new Map<number, { amount: number; description: string; day: string }[]>();
   for (const row of transactions) {
@@ -83,23 +85,29 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
       && track.metric === 'count' && track.cashback?.rate === 1 && track.cashback.cap === 100) : [];
     const linked = rule.spendRuleId ? tracks.find((track) => track.rule.id === rule.spendRuleId)
       : compatible.length === 1 ? compatible[0] : undefined;
-    const period = linked?.periods.find((item) => item.label === month);
+    const period = linked?.periods.find((item) => item.label === month ||
+      (linked.rule.basis === 'date_range' && item.startsOn <= through && item.endsOn >= firstDay));
     const goal = linked?.rule.metric === 'count' ? linked.rule.count : linked?.rule.amount;
     const progress = goal === undefined ? null : { goal, byCount: linked?.rule.metric === 'count',
+      basis: linked?.rule.basis, currency: linked?.rule.currency, startsOn: period?.startsOn, endsOn: period?.endsOn,
       bank: period?.bankCount ?? period?.bankAmount ?? null, estimate: period?.estimatedCount ?? period?.estimatedAmount ?? null };
     const cashback = monthlyCashbackEstimate(rule, transactionsByCard.get(card.id) ?? []);
-    const achieved = progress != null && (progress.bank ?? progress.estimate ?? -1) >= progress.goal;
-    const ready = state?.eligible !== false && (!progress || achieved || (state?.eligible === true && progress.bank === null));
+    const current = progress?.bank ?? progress?.estimate;
+    const ready = !progress || (current != null ? current >= progress.goal : state?.eligible === true);
+    const available = state?.eligible !== false && state?.status !== 'used' && state?.remaining !== 0
+      && (!state?.voucherEndsOn || state.voucherEndsOn >= through) && (!rule.endsOn || rule.endsOn >= through)
+      && (!progress?.endsOn || progress.endsOn >= through);
     return { offerId: offer.id, title: offer.rule.title, card, rule, cashback, progress,
-      recommend: month === periodOf(now) && (!rule.endsOn || rule.endsOn >= through) && ready
-        && cashback !== null && cashback.headroom !== 0,
-      reminder: state?.eligible !== false && (cashback !== null || (state?.favorite && state.reminder === 'month_end')) };
+      recommend: month === periodOf(now) && available && ready && cashback !== null && cashback.headroom !== 0,
+      reminder: available && (cashback !== null || (state?.favorite && state.reminder === 'month_end')) };
   }).sort((a, b) => Number(b.recommend) - Number(a.recommend) || monthlyUseValue(b.cashback) - monthlyUseValue(a.cashback));
 
   const hasCredits = ({ cashback, cardCredit }: { cashback: number; cardCredit: number }) => cashback !== 0 || cardCredit !== 0;
-  const billCredits = { currencies: transactionsOverview.currencies.filter(hasCredits), cards: transactionsOverview.cards.filter(hasCredits) };
-  return { month, through, rows, billCredits, savings: savings.map(({ amount, ...row }) => ({ ...row, amount: Number(amount) })),
-    total: savings.reduce((total, row) => total + Math.round(Number(row.amount) * 100), 0) / 100 };
+  const billCredits = { currencies: monthlyBillRewards.currencies.filter(hasCredits), cards: monthlyBillRewards.cards.filter(hasCredits) };
+  const billRewardEntries = [...monthlyBillRewards.rewardEntries, ...neighboringBillRewards]
+    .sort((first, second) => second.date.localeCompare(first.date));
+  const savingsSummary = summarizeMonthlyBenefitSavings(month, catalog.cards, monthlyBillRewards.cards, savings, billRewardEntries);
+  return { month, through, rows, billCredits, billRewardEntries, ...savingsSummary };
 }
 
 function isTourismCashback(offer: { sourceKey: string | null }) {
@@ -110,7 +118,8 @@ function monthlyUseValue(cashback: ReturnType<typeof monthlyCashbackEstimate>) {
   return cashback ? Math.min(cashback.rate, cashback.headroom ?? cashback.rate) : 0;
 }
 
-export async function saveMonthlyBenefitSaving(offerId: number, cardId: number, month: string, amount: number | null) {
+export async function saveMonthlyBenefitSaving(offerId: number, cardId: number, month: string, amount: number | null,
+  billRewardKeys?: string[] | null) {
   const key = { offerId, cardId, month };
   const where = { offerId_cardId_month: key };
   if (amount === null) {
@@ -124,9 +133,21 @@ export async function saveMonthlyBenefitSaving(offerId: number, cardId: number, 
     const rule = readOfferRule(offer?.rule);
     if (offer?.review !== 'ready' || !rule || !card || !appliesToCard(rule, card)) throw new ApiError(400, '请选择这项优惠的适用卡片');
   }
+  if (billRewardKeys?.length) {
+    const [monthly, neighboring] = await Promise.all([
+      loadMonthlyBillRewards(month),
+      loadNeighboringBillRewards(month, [cardId]),
+    ]);
+    const available = new Set([...monthly.rewardEntries, ...neighboring]
+      .filter((entry) => canLinkSaving(entry) && entry.cardId === cardId).map(({ key: rewardKey }) => rewardKey));
+    if (billRewardKeys.some((rewardKey) => !available.has(rewardKey))) throw new ApiError(400, '账单入账记录已变化，请刷新后重新选择');
+  }
+  const storedKeys = billRewardKeys == null ? null : JSON.stringify([...new Set(billRewardKeys)]);
   await prisma.$executeRaw`
-    INSERT INTO \`CardOfferSaving\` (\`offerId\`, \`cardId\`, \`month\`, \`amount\`)
-    VALUES (${offerId}, ${cardId}, ${month}, ${amount}) ON DUPLICATE KEY UPDATE \`amount\` = ${amount}
+    INSERT INTO \`CardOfferSaving\` (\`offerId\`, \`cardId\`, \`month\`, \`amount\`, \`billRewardKeys\`)
+    VALUES (${offerId}, ${cardId}, ${month}, ${amount}, ${storedKeys})
+    ON DUPLICATE KEY UPDATE \`amount\` = ${amount},
+      \`billRewardKeys\` = IF(${billRewardKeys !== undefined}, ${storedKeys}, \`billRewardKeys\`)
   `;
 }
 
@@ -137,7 +158,7 @@ export async function collectMonthlyBenefitReminder(now = today()) {
   const lastDay = lastDayOfMonth(year, month);
   if (lastDay - dayOf(now) > 3) return [];
   const summary = await loadMonthlyBenefits(periodOf(now), now);
-  const items = summary.rows.filter((row) => row.reminder && (!row.rule.endsOn || row.rule.endsOn >= summary.through));
+  const items = summary.rows.filter((row) => row.reminder);
   if (!items.length && !summary.billCredits.currencies.length) return [];
   const recommendations = items.slice(0, 6).map(({ card, title, progress, cashback, recommend }) => {
     const current = progress?.bank ?? progress?.estimate ?? null;

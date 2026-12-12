@@ -62,7 +62,7 @@ it('使用卡片已有的自然月门槛，实省统计仅累计已经记录的�
   expect(summary.rows).toHaveLength(2);
   expect(summary.rows[0]).toMatchObject({ offerId: 1, recommend: false, cashback: { earned: 50 },
     progress: { goal: 10, estimate: 8, bank: null } });
-  const estimate = db.billTransaction.findMany.mock.calls.find(([query]) => query.where.cardId)?.[0];
+  const estimate = db.billTransaction.findMany.mock.calls.find(([query]) => query.where.transactionDate?.lt?.getTime() === fromYmd('2026-12-28').getTime())?.[0];
   expect(estimate?.where.transactionDate).toEqual({
     gte: fromYmd('2026-12-01'), lt: fromYmd('2026-12-28'),
   });
@@ -73,10 +73,94 @@ it('使用卡片已有的自然月门槛，实省统计仅累计已经记录的�
   expect(reminder.body).toContain('本月已记录实省 ¥20.00');
 });
 
+it('优先用和月末提醒排除已用、次数耗尽、过期和资格不足的权益', async () => {
+  const states = [{ status: 'tracked' }, { status: 'used' }, { remaining: 0 },
+    { voucherEndsOn: '2026-12-26' }, { eligible: false }];
+  service.offerCatalog.mockResolvedValue({ cards: [card], offers: states.map((state, id) => ({
+    ...offers[0], id: id + 1, sourceKey: offers[0].key, applicableCardIds: [12], records: [{ cardId: 12, state }],
+  })) });
+  loadCardSpendProgress.mockResolvedValue({ tracks: [{ rule: { basis: 'calendar_month', metric: 'count', count: 10,
+    cashback: { rate: 1, cap: 100 } }, periods: [{ label: '2026-12', estimatedCount: 10 }] }] });
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.rows).toHaveLength(5);
+  expect(summary.rows.filter((row) => row.recommend).map((row) => row.offerId)).toEqual([1]);
+  expect(summary.rows.filter((row) => row.reminder).map((row) => row.offerId)).toEqual([1]);
+});
+
 it('同月同卡同优惠更新累计金额，其他卡不可写入', async () => {
   db.rewardOffer.findUnique.mockResolvedValue({ review: 'ready', rule: cashback });
   await expect(saveMonthlyBenefitSaving(1, 99, '2026-12', 50)).rejects.toThrow('请选择这项优惠的适用卡片');
   expect(db.$executeRaw).not.toHaveBeenCalled();
   await saveMonthlyBenefitSaving(1, 12, '2026-12', 50);
-  expect(db.$executeRaw).toHaveBeenCalledWith(expect.anything(), 1, 12, '2026-12', 50, 50);
+  expect(db.$executeRaw).toHaveBeenCalledWith(expect.anything(), 1, 12, '2026-12', 50, null, 50, false, null);
+});
+
+it('逐卡合计返现、刷卡金和独立优惠，保留待核对记录且不合并不同币种', async () => {
+  const bill = { cardId: 12, bankName: card.bankName, cardLast4: card.displayLast4, card,
+    currency: 'CNY', transactionDate: fromYmd(day), screenshot: false };
+  db.billTransaction.findMany.mockImplementation(async ({ where }) => where.cardId ? [] : [
+    { ...bill, description: '天天返现', amount: -0.3 },
+    { ...bill, description: '11月-30元刷卡金', amount: -30 },
+    { ...bill, description: '11月-30元刷卡...', amount: -30, screenshot: true },
+    { ...bill, description: '天天返现冲正', amount: 0.1 },
+    { ...bill, description: '年费返现', amount: -20 },
+    { ...bill, description: '超市退款', amount: -10 },
+    { ...bill, description: '现金返还', amount: -3, currency: 'USD' },
+  ]);
+  const record = { cardId: 12, card };
+  db.cardOfferSaving.findMany.mockResolvedValue([
+    { ...record, offerId: 1, amount: 30, offer: { title: '11月-30元刷卡金' }, billRewardKeys: null },
+    { ...record, offerId: 2, amount: 8, offer: { title: '商户券' }, billRewardKeys: [] },
+    { ...record, offerId: 3, amount: 10, offer: { title: '旧优惠' }, billRewardKeys: null },
+  ]);
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.cardSavings).toMatchObject([
+    { cardId: 12, currency: 'CNY', total: 38.2, cashback: 0.2, cardCredit: 30, manual: 8, pending: 10 },
+    { cardId: 12, currency: 'USD', total: 3, cashback: 3, cardCredit: 0, manual: 0, pending: 0 },
+  ]);
+  expect(summary.total).toBe(38.2);
+  const [reminder] = await collectMonthlyBenefitReminder(fromYmd('2026-12-28'));
+  expect(reminder.body).toContain('本月已记录实省 ¥38.20');
+  expect(reminder.body).toContain('USD 返现 3.00');
+  const [cny, usd] = summary.cardSavings;
+  expect(summary.billRewardEntries).toMatchObject([
+    { cardKey: cny.key, kind: 'cashback', amount: 0.3 },
+    { cardKey: cny.key, kind: 'card_credit', amount: 30 },
+    { cardKey: cny.key, kind: 'cashback', amount: -0.1 },
+    { cardKey: usd.key, kind: 'cashback', amount: 3, currency: 'USD' },
+  ]);
+  db.cardOfferSaving.findUnique.mockResolvedValue({ offerId: 1 });
+  for (const row of summary.billRewardEntries.slice(2)) {
+    await expect(saveMonthlyBenefitSaving(1, 12, '2026-12', 30, [row.key])).rejects.toThrow('账单入账记录已变化');
+  }
+  expect(summary.savings).toMatchObject([
+    { countedAmount: 0, matchedAmount: 30, pendingAmount: 0 },
+    { countedAmount: 8, matchedAmount: 0, pendingAmount: 0 },
+    { countedAmount: 0, matchedAmount: 0, pendingAmount: 10 },
+  ]);
+});
+
+it('可核对下月入账的部分金额，换成邮件账单后沿用关联并拒绝其他卡的入账', async () => {
+  const bill = { cardId: 12, bankName: card.bankName, cardLast4: card.displayLast4, card, currency: 'CNY',
+    transactionDate: fromYmd('2027-01-02'), screenshot: true, description: '11月-30元刷卡...', amount: -30 };
+  db.billTransaction.findMany.mockImplementation(async ({ where }) => where.AND ? [bill] : []);
+  const entry = (await loadMonthlyBenefits('2026-12', fromYmd(day))).billRewardEntries[0];
+  expect(entry).toMatchObject({ amount: 30, date: '2027-01-02' });
+  db.rewardOffer.findUnique.mockResolvedValue({ review: 'ready', rule: cashback });
+  await saveMonthlyBenefitSaving(1, 12, '2026-12', 35, [entry.key]);
+  expect(db.$executeRaw).toHaveBeenLastCalledWith(expect.anything(), 1, 12, '2026-12', 35,
+    JSON.stringify([entry.key]), 35, true, JSON.stringify([entry.key]));
+
+  db.cardOfferSaving.findMany.mockResolvedValue([{ offerId: 1, cardId: 12, card, amount: 35,
+    offer: { title: '旧优惠' }, billRewardKeys: [entry.key] }]);
+  bill.screenshot = false;
+  bill.description = '11月-30元刷卡金';
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.cardSavings).toMatchObject([{ cardId: 12, total: 5, manual: 5, pending: 0 }]);
+  expect(summary.savings).toMatchObject([{ countedAmount: 5, matchedAmount: 30 }]);
+
+  bill.cardId = 13;
+  await expect(saveMonthlyBenefitSaving(1, 12, '2026-12', 35, [entry.key])).rejects.toThrow('账单入账记录已变化');
+  const missing = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(missing.savings).toMatchObject([{ countedAmount: 0, pendingAmount: 35 }]);
 });

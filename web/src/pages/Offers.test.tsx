@@ -285,33 +285,143 @@ it('我的卡优惠显示已关联卡片的整理结果和领取路径', async (
   expect(screen.queryByText('未关联到持有卡')).toBeNull();
 });
 
-it('月度权益显示未达门槛和预计优惠，保存实省后按月更新累计', async () => {
+it('月度权益显示消费进度并可核对账单入账，重复部分只计一次', async () => {
   const card = { id: 12, bankName: '浙商银行', nickname: '文旅卡', displayLast4: '1234', profile: {} };
   const title = '微信和支付宝立减金';
   const rule: OfferRule = { title, kind: 'activity', channels: ['wechat', 'alipay'], cycle: 'month', needsEligibility: true,
     cardIds: [12], merchants: ['消费返现'], cities: [], stores: [], weekdays: [], stackWith: [], limited: false,
     requiresClaim: false, requiresRegistration: false, discount: { type: 'cashback', rate: 1, cap: 100 } };
   const offer: CatalogOffer = { id: 1, rule, review: 'ready', applicableCardIds: [12], records: [], sourceKey: null, verifiedAt: null };
+  const rewardKey = 'a'.repeat(64);
+  const description = '活动刷卡金';
   let amount = 0;
+  let linked = false;
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (!url.includes('/monthly-benefits?')) return { cards: [card], offers: [offer], ollamaEnabled: false };
-    return { month: new URLSearchParams(url.split('?')[1]).get('month'), total: amount, rows: [{ offerId: 1, card, title, rule,
+    const month = new URLSearchParams(url.split('?')[1]).get('month');
+    const countedAmount = linked ? amount - 30 : 0;
+    const pendingAmount = linked ? 0 : amount;
+    return { month, billRewardEntries: [{ key: rewardKey, cardId: 12, cardKey: '12', currency: 'CNY', kind: 'card_credit',
+      date: `${month}-01`, description, amount: 30 }],
+      cardSavings: [{ ...card, key: '12', cardId: 12, cardLast4: '1234', currency: 'CNY', total: 30.3 + countedAmount, cashback: 0.3,
+        cardCredit: 30, manual: countedAmount, pending: pendingAmount }], rows: [{ offerId: 1, card, title, rule,
       progress: { goal: 10, bank: null, estimate: 8, byCount: true },
       cashback: { spend: 5000, earned: 50, cap: 100, rate: 1, headroom: 50 }, recommend: false,
-    }], savings: amount ? [{ offerId: 1, cardId: 12, card, offer: { title }, amount }] : [] };
+    }], savings: amount ? [{ offerId: 1, cardId: 12, card, offer: { title }, amount, billRewardKeys: linked ? [rewardKey] : null,
+      matchedAmount: linked ? 30 : 0, pendingAmount, countedAmount }] : [] };
   });
-  const save = vi.spyOn(api, 'put').mockImplementation(async () => { amount = 23.5; return { ok: true }; });
+  const save = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => {
+    const input = data as { amount: number; billRewardKeys: string[] | null };
+    amount = input.amount;
+    linked = !!input.billRewardKeys?.length;
+    return { ok: true };
+  });
   renderOffers();
   fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
   expect(await screen.findByText('还差 2 笔')).toBeTruthy();
+  expect(within(screen.getByRole('table')).getByText(/30\.30/)).toBeTruthy();
   expect(screen.getByText(/按 1% 估算 .*50\.00.*标准月上限 .*100\.00/)).toBeTruthy();
   const month = (screen.getByLabelText('权益统计月份') as HTMLInputElement).value;
   fireEvent.click(screen.getByRole('button', { name: '记录此项实省' }));
   const dialog = within(await screen.findByRole('dialog'));
-  fireEvent.change(dialog.getByRole('spinbutton', { name: '实际累计节省金额' }), { target: { value: '23.50' } });
+  fireEvent.change(dialog.getByRole('spinbutton', { name: '实际累计节省金额' }), { target: { value: '53.50' } });
   fireEvent.click(dialog.getByRole('button', { name: /保\s*存/ }));
-  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('/api/offers/monthly-benefits/1/12', { month, amount: 23.5 }));
-  expect(await screen.findByText(/已记录实省 .*23\.50/)).toBeTruthy();
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('/api/offers/monthly-benefits/1/12',
+    { month, amount: 53.5, billRewardKeys: null }));
+  const progress = within(screen.getByRole('region', { name: '权益进度' }));
+  expect(await progress.findByText('待核对 ¥53.50')).toBeTruthy();
+  expect(progress.getByRole('button', { name: '核对此项实省' })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: '核对入账' }));
+  const reconcile = within(await screen.findByRole('dialog'));
+  fireEvent.mouseDown(reconcile.getByRole('combobox', { name: '账单入账核对方式' }));
+  fireEvent.click(await screen.findByText('关联账单中相同的优惠'));
+  fireEvent.mouseDown(reconcile.getByRole('combobox', { name: '选择重复的账单入账' }));
+  fireEvent.click(await screen.findByText(new RegExp(description)));
+  expect(await reconcile.findByText('已关联 ¥30.00，本月手动补计 ¥23.50')).toBeTruthy();
+  fireEvent.click(reconcile.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith('/api/offers/monthly-benefits/1/12',
+    { month, amount: 53.5, billRewardKeys: [rewardKey] }));
+  expect(await within(screen.getByRole('table')).findByText(/53\.80/)).toBeTruthy();
+  expect(progress.getByText('账单已含 ¥30.00')).toBeTruthy();
+  expect(progress.getByText('手动补计 ¥23.50')).toBeTruthy();
+  expect(progress.getByRole('button', { name: '编辑此项实省' })).toBeTruthy();
+});
+
+it('月度权益按卡片和币种汇总，逐笔显示当月冲正，筛选后可切换月份', async () => {
+  const cards = [
+    { id: 1, bankName: '中信银行', displayLast4: '1111', nickname: '悦卡', profile: {} },
+    { id: 2, bankName: '浙商银行', displayLast4: '2222', nickname: '文旅卡', profile: {} },
+  ];
+  const base = { ...cards[0], key: '1', cardId: 1, currency: 'CNY', cardLast4: '1111', total: 9.9,
+    cashback: 9.9, cardCredit: 0, manual: 0, pending: 0 };
+  const cardSavings = [base, { ...base, key: '1-usd', currency: 'USD', total: 5, cashback: 5 },
+    { ...base, ...cards[1], key: '2', cardId: 2, cardLast4: '2222', total: 20, cashback: 0, cardCredit: 20 }];
+  const entry = { cardId: 1, cardKey: '1', currency: 'CNY', kind: 'cashback' };
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (!url.includes('/monthly-benefits?')) return { cards, offers: [], ollamaEnabled: false };
+    const month = url.split('month=')[1];
+    return { month, cardSavings, savings: [], rows: [], billRewardEntries: [
+      { ...entry, key: 'a', date: month + '-02', amount: 10, description: '日常返现' },
+      { ...entry, key: 'b', date: month + '-03', amount: -0.1, description: '返现冲正' },
+      { ...entry, key: 'c', date: '2001-01-01', amount: 20, description: '跨月返现' },
+      { ...entry, key: 'd', cardKey: '1-usd', currency: 'USD', date: month + '-02', amount: 5, description: '外币返现' },
+    ] };
+  });
+  renderOffers();
+  fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
+  const overview = within(await screen.findByRole('region', { name: '月度实省汇总' }));
+  expect(overview.getByText('¥29.90')).toBeTruthy();
+  expect(overview.getAllByText('USD $5.00')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: /查看中信银行.*CNY实省明细/ }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('返现冲正')).toBeTruthy();
+  expect(dialog.getByText('日常返现')).toBeTruthy();
+  expect(dialog.queryByText(/跨月返现|外币返现/)).toBeNull();
+  fireEvent.click(dialog.getByRole('button', { name: /close|关闭/i }));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '按卡片筛选月度权益' }));
+  fireEvent.click(await screen.findByTitle('浙商银行（2222） · 文旅卡'));
+  expect(overview.queryByText('¥29.90')).toBeNull();
+  expect(overview.queryByText('USD $5.00')).toBeNull();
+  expect(overview.getAllByText('¥20.00')).toHaveLength(2);
+  const picker = () => (screen.getByLabelText('权益统计月份') as HTMLInputElement).value;
+  const month = picker();
+  fireEvent.click(screen.getByRole('button', { name: '上个月' }));
+  expect(picker()).not.toBe(month);
+  expect(within(await screen.findByRole('table')).queryByText('悦卡')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '回到本月' }));
+  expect(picker()).toBe(month);
+  fireEvent.click(await screen.findByRole('button', { name: '查看我的卡优惠' }));
+  expect(screen.getByRole('tab', { name: '我的卡优惠' }).getAttribute('aria-selected')).toBe('true');
+});
+
+it('月度权益分开显示估算和银行确认，已过统计期或缺明细的权益不算待达标', async () => {
+  const card = { id: 1, bankName: '中信银行', displayLast4: '1111', nickname: '悦卡', profile: {} };
+  const rule = { channels: [], discount: { type: 'service' } };
+  const spend = { goal: 10, byCount: true, bank: null, estimate: 8 };
+  const row = { card, rule, recommend: false, cashback: null };
+  const rows = [
+    { ...row, title: '待完成', offerId: 1, progress: { ...spend, bank: 9, estimate: 11 } },
+    { ...row, title: '过往账单月', offerId: 2, progress: { ...spend, basis: 'statement_month',
+      startsOn: '2020-01-10', endsOn: '2020-02-09' } },
+    { ...row, title: '无明细', offerId: 3, progress: { ...spend, estimate: null } },
+    { ...row, title: '达标可返', offerId: 4, progress: { ...spend, estimate: 10 }, recommend: true,
+      cashback: { spend: 200, rate: 1, earned: 2, cap: 100, headroom: 98 } },
+  ];
+  vi.spyOn(api, 'get').mockImplementation(async (url) => url.includes('/monthly-benefits?') ?
+    { cardSavings: [], savings: [], rows, billRewardEntries: [] } : { cards: [card], offers: [], ollamaEnabled: false });
+  renderOffers();
+  fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
+  const progress = within(await screen.findByRole('region', { name: '权益进度' }));
+  expect(progress.getByText('账单估算 11 笔')).toBeTruthy();
+  expect(progress.getByText('还差 1 笔')).toBeTruthy();
+  expect(progress.getByText('本期差 2 笔')).toBeTruthy();
+  expect(progress.getByText('暂无消费明细')).toBeTruthy();
+  fireEvent.click(progress.getByText('待达标 1'));
+  expect(progress.getByText('待完成')).toBeTruthy();
+  expect(progress.queryByText('过往账单月')).toBeNull();
+  fireEvent.click(progress.getByText('优先用 1'));
+  expect(progress.getByText('估算已达标')).toBeTruthy();
+  expect(progress.queryByText('待完成')).toBeNull();
 });
 
 it('我的权益逐卡说明漏收原因，并可批量同步持有卡的官方来源', async () => {

@@ -34,8 +34,9 @@ router.get('/monthly-benefits', asyncHandler(async (req, res) => {
 
 router.put('/monthly-benefits/:offerId/:cardId', asyncHandler(async (req, res) => {
   const { offerId, cardId } = z.object({ offerId: idSchema, cardId: idSchema }).parse(req.params);
-  const { month, amount } = z.object({ month: benefitMonth, amount: spendAmountSchema.nullable() }).parse(req.body);
-  await saveMonthlyBenefitSaving(offerId, cardId, month, amount);
+  const { month, amount, billRewardKeys } = z.object({ month: benefitMonth, amount: spendAmountSchema.nullable(),
+    billRewardKeys: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(200).nullable().optional() }).parse(req.body);
+  await saveMonthlyBenefitSaving(offerId, cardId, month, amount, billRewardKeys);
   res.json({ ok: true });
 }));
 const sourceKeySchema = z.enum(offerSources.map((source) => source.key));

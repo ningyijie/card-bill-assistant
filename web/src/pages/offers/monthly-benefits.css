@@ -1,0 +1,142 @@
+.monthly-benefits {
+  container: benefits / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.monthly-toolbar {
+  display: grid;
+  grid-template-columns: max-content minmax(160px, 285px) 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.monthly-toolbar > .ant-btn { justify-self: end; }
+.monthly-toolbar .ant-picker { width: 9em; }
+.monthly-card-select { min-width: 0; width: 100%; }
+
+.monthly-totals, .monthly-savings { display: grid; gap: 12px; min-width: 0; }
+.monthly-totals:empty { display: none; }
+.monthly-panel, .monthly-balance {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+.monthly-balance {
+  display: grid;
+  grid-template-columns: minmax(230px, 30%) minmax(0, 1fr);
+  overflow: hidden;
+}
+.monthly-total {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  padding: 20px 24px;
+  color: var(--surface);
+  background: linear-gradient(110deg, var(--text), color-mix(in srgb, var(--text) 72%, var(--primary)));
+}
+.monthly-total > span { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.monthly-total strong { font-size: var(--ant-font-size-heading-2); line-height: var(--ant-line-height-heading-2); }
+.monthly-breakdown { display: grid; align-content: center; gap: 14px; padding: 20px 28px; }
+.monthly-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.monthly-sources > div > span { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.monthly-sources strong { display: block; margin-top: 4px; font-size: var(--ant-font-size-heading-4); }
+.monthly-sources i { width: 8px; height: 8px; border-radius: 50%; }
+.monthly-shares { display: flex; gap: 2px; height: 7px; border-radius: var(--radius); overflow: hidden; }
+.monthly-cashback { background: var(--success); }
+.monthly-cardCredit { background: var(--primary); }
+.monthly-manual { background: color-mix(in srgb, var(--warning) 60%, #ffc761); }
+
+.monthly-columns { display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr); align-items: start; gap: 16px; }
+.monthly-panel { padding: 16px 18px; }
+.monthly-panel h3, .monthly-panel summary { font-size: var(--ant-font-size-lg); font-weight: 600; margin: 0; }
+.monthly-records summary { cursor: pointer; }
+.monthly-secondary, .monthly-line .ant-typography { font-size: var(--ant-font-size-sm); }
+.monthly-secondary { color: var(--text-secondary); }
+.monthly-review { border-inline-start: 4px solid var(--warning); }
+.monthly-review h3, .monthly-pending { color: var(--warning); }
+.monthly-met { color: var(--success); }
+.monthly-line { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; gap: 12px; }
+.monthly-line + .monthly-line { border-top: 1px solid var(--border); }
+.monthly-line:last-child { padding-bottom: 0; }
+.monthly-line > :last-child { flex-shrink: 0; }
+.monthly-details .monthly-sources { background: var(--background); border-radius: var(--radius); padding: 12px; }
+.monthly-details .monthly-sources strong { font-size: var(--ant-font-size); }
+.monthly-details h4 { margin: 18px 0 0; }
+.monthly-cards { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.monthly-cards :is(td, th) { text-align: right; padding: 11px 6px; }
+.monthly-cards :is(td, th):first-child { text-align: left; }
+.monthly-cards th { font-size: var(--ant-font-size-sm); color: var(--text-secondary); font-weight: 500; background: var(--background); }
+.monthly-cards th:last-child { padding-right: 24px; }
+.monthly-cards tbody tr { position: relative; }
+.monthly-cards tbody tr + tr { border-top: 1px solid var(--border); }
+.monthly-cards tbody tr:is(:hover, :focus-within) { background: var(--surface-hover); }
+.monthly-card-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.monthly-card-name::after { content: ''; position: absolute; inset: 0; }
+.monthly-card-name > :first-child { color: var(--primary); font-size: var(--ant-font-size-lg); }
+.monthly-card-name small { display: block; font-weight: 400; font-size: var(--ant-font-size-sm); color: var(--text-secondary); }
+.monthly-card-amount { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: var(--ant-font-size-sm); }
+.monthly-card-amount strong { font-size: var(--ant-font-size); color: var(--text); }
+.monthly-cards .monthly-pending { margin-right: 18px; font-size: var(--ant-font-size-sm); }
+.monthly-part { color: var(--text-secondary); }
+
+.monthly-progress > .monthly-secondary { margin-top: 6px; }
+.monthly-benefit { display: grid; gap: 6px; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+.monthly-bank { color: var(--primary); font-size: var(--ant-font-size-sm); font-weight: 600; }
+.monthly-benefit h4 { margin: 0; font-size: var(--ant-font-size-lg); font-weight: 600; }
+.monthly-spend { padding: 10px 12px; margin-block: 4px; background: var(--background); border-radius: var(--radius); }
+.monthly-spend progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-block: 8px 3px;
+  border: 0;
+  border-radius: var(--radius);
+  overflow: hidden;
+  appearance: none;
+  background: var(--border);
+  --meter: var(--primary);
+}
+.monthly-spend:has(.monthly-met) progress { --meter: var(--success); }
+.monthly-spend progress::-webkit-progress-bar { background: var(--border); }
+.monthly-spend progress::-webkit-progress-value { background: var(--meter); border-radius: var(--radius); }
+.monthly-spend progress::-moz-progress-bar { background: var(--meter); border-radius: var(--radius); }
+
+.monthly-switch { display: none; }
+@container benefits (max-width: 1000px) {
+  .monthly-columns { grid-template-columns: minmax(0, 1fr); }
+  .monthly-switch { display: block; }
+  .monthly-columns[data-pane="savings"] .monthly-progress,
+  .monthly-columns[data-pane="progress"] .monthly-savings { display: none; }
+}
+@container benefits (max-width: 680px) {
+  .monthly-toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .monthly-toolbar > .ant-flex { grid-column: 1 / -1; flex-wrap: wrap; }
+  .monthly-balance { grid-template-columns: minmax(0, 1fr); }
+  .monthly-total { padding: 14px 16px; }
+  .monthly-total strong { font-size: var(--ant-font-size-heading-3); }
+  .monthly-breakdown, .monthly-panel { padding: 14px; }
+  .monthly-breakdown .monthly-sources strong { font-size: var(--ant-font-size); }
+  .monthly-part { display: none; }
+  .monthly-cards :is(td, th) { padding-block: 8px; }
+  .monthly-columns { gap: 12px; }
+}
+@container benefits (max-width: 320px) {
+  .monthly-breakdown .monthly-sources { grid-template-columns: 1fr; gap: 4px; }
+  .monthly-breakdown .monthly-sources > div { display: flex; align-items: baseline; justify-content: space-between; }
+  .monthly-line { flex-wrap: wrap; }
+}

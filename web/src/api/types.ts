@@ -821,28 +821,6 @@ export interface PagedTransactions {
   items: TransactionRow[];
 }
 
-export interface TransactionMonthAmounts {
-  currency: string;
-  transactions: number;
-  purchaseCount: number;
-  spending: number;
-  refunds: number;
-  cashback: number;
-  cardCredit: number;
-  net: number;
-}
-
-export interface TransactionMonthOverview {
-  currencies: TransactionMonthAmounts[];
-  cards: (TransactionMonthAmounts & {
-    key: string;
-    cardId: number | null;
-    bankName: string;
-    cardLast4: string | null;
-    nickname: string | null;
-  })[];
-}
-
 export interface TransactionContext {
   billId: number;
   cardId: number;
