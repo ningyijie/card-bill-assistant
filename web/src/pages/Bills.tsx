@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Alert, App, Button, Input, Segmented, Select, Space } from 'antd';
 import { FilterOutlined, ProfileOutlined, SettingOutlined, ThunderboltOutlined } from '../skins/icons';
 import { Popup } from 'antd-mobile';
@@ -22,6 +22,7 @@ export default function Bills() {
   const { isMobile } = useResponsive();
   const { message } = App.useApp();
   const { mayRunRestrictedAction, blockedReason } = useHistoryGate();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState(params.get('q') ?? '');
   const queryText = params.get('q') ?? '';
@@ -30,7 +31,7 @@ export default function Bills() {
   const [settings, setSettings] = useState(false);
   const [stats, setStats] = useState(false);
   const [filters, setFilters] = useState(false);
-  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(params.get('import') === 'screenshot');
   const captureId = params.get('capture') ?? undefined;
   const [revision, setRevision] = useState(0);
   const [cardsRevision, setCardsRevision] = useState(0);
@@ -50,7 +51,7 @@ export default function Bills() {
     Object.entries(values).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
     next.delete('page'); setParams(next, { replace: true });
   };
-  const query = new URLSearchParams(params); query.set('view', view); query.delete('capture');
+  const query = new URLSearchParams(params); query.set('view', view); query.delete('capture'); query.delete('import');
   const scope = new URLSearchParams();
   ['cardId', 'cardIds', 'bank'].forEach(key => { const value = params.get(key); if (value) scope.set(key, value); });
   const searchField = <Input.Search aria-label="搜索账单和提醒" placeholder="搜索银行、卡尾或提醒" allowClear value={search} onChange={event => setSearch(event.target.value)} onSearch={q => update({ q: q.trim() })} />;
@@ -76,6 +77,8 @@ export default function Bills() {
   };
   const captureButton = <Button type="primary" className="agenda-capture-launch" onClick={() => setCaptureOpen(true)}>导入账单截图</Button>;
   const settingsActions = <Space wrap className="agenda-settings-launch">{!isMobile && captureButton}
+    <Button type={isMobile ? 'default' : 'text'} onClick={() => navigate('/transactions' + (scope.size ? '?' + scope.toString() : ''),
+      { state: { billSource: { path: '/bills' + window.location.search } } })}>账单明细</Button>
     <Button type={isMobile ? 'default' : 'text'} icon={<ProfileOutlined />} onClick={() => setStats(true)}>账单统计</Button><Button type={isMobile ? 'default' : 'text'} icon={<SettingOutlined />} onClick={() => setSettings(true)}>自定义账单/提醒</Button></Space>;
   const controls = <>
     <div className="agenda-toolbar agenda-navigation">
@@ -96,6 +99,6 @@ export default function Bills() {
     {stats && <BillStatistics scope={scope.toString()} onClose={() => setStats(false)} />}
     {(captureOpen || captureId) && <BillImageCapture id={captureId} cards={cards.data}
       onCapture={(id) => { setCaptureOpen(true); update({ capture: id }); }}
-      onClose={() => { setCaptureOpen(false); if (captureId) update({ capture: undefined }); }} />}
+      onClose={() => { setCaptureOpen(false); if (captureId || params.has('import')) update({ capture: undefined, import: undefined }); }} />}
   </Page>;
 }

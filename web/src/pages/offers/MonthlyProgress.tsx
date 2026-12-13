@@ -9,7 +9,7 @@ import { SavingBreakdown, type Saving, type SavingTarget } from './MonthlySaving
 export type Spend = { goal: number; byCount: boolean; bank: number | null; estimate: number | null;
   basis?: 'calendar_month' | 'statement_month' | 'date_range'; currency?: string; startsOn?: string; endsOn?: string };
 export type Benefit = {
-  offerId: number; title: string; card: SavingTarget['card']; rule: OfferRule; recommend: boolean;
+  linkedGoalId?: string; offerId: number; title: string; card: SavingTarget['card']; rule: OfferRule; recommend: boolean;
   progress: Spend | null; spendPriority?: boolean;
   cashback: { spend: number; earned: number; cap: number | null; rate: number; headroom: number | null } | null;
 };
@@ -47,11 +47,11 @@ function BenefitItem({ row, saving, priority, expired, closed, edit, describe }:
   return <article className="monthly-benefit">
     <Flex align="center" gap={6} wrap>
       <span className="monthly-bank">{cardDisplayLabel(row.card)}</span>
-      {priority && <Tag color="blue">{row.spendPriority ? '达标前优先用' : '同渠道消费可优先用'}</Tag>}
+      {priority && <Tag color="blue">{row.spendPriority ? '未达门槛' : '还有返现空间'}</Tag>}
       {expired && <Tag>已结束</Tag>}
     </Flex>
     <h4>{row.title}</h4>
-    {progress && <SpendProgress spend={progress} closed={closed} />}
+    {progress && !row.linkedGoalId && <SpendProgress spend={progress} closed={closed} />}
     {cashback ? <>
       <div>按 {cashback.rate}% 估算 {formatMoney(cashback.earned)}
         {cashback.cap !== null && ` · 标准月上限 ${formatMoney(cashback.cap)}`}</div>
@@ -90,8 +90,8 @@ export function MonthlyProgress({ rows, savings, month, today, edit, describe, s
     const actual = progress?.bank ?? progress?.estimate;
     const expired = !!row.rule.endsOn && row.rule.endsOn < today;
     const closed = expired || !current || (!!progress?.endsOn && progress.endsOn < today);
-    const below = !!progress && actual != null && actual < progress.goal;
-    const priority = !closed && (below ? !!row.spendPriority : row.recommend);
+    const below = !row.linkedGoalId && !!progress && actual != null && actual < progress.goal;
+    const priority = !closed && (row.spendPriority || (!below && row.recommend));
     return { row, priority, expired, closed, below };
   });
   const below = items.filter((item) => item.below && (!current || !item.closed));
@@ -103,7 +103,7 @@ export function MonthlyProgress({ rows, savings, month, today, edit, describe, s
       {items.length > 0 && <Segmented size="small" value={filter} onChange={setFilter} options={[
         { label: `全部 ${items.length}`, value: 'all' },
         { label: `${current ? '待达标' : '未达标'} ${below.length}`, value: 'below' },
-        ...(current ? [{ label: `优先用 ${priority.length}`, value: 'priority' }] : []),
+        ...(current ? [{ label: `可关注 ${priority.length}`, value: 'priority' }] : []),
       ]} />}
     </Flex>
     {items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当月暂无匹配的月度权益">

@@ -10,8 +10,8 @@ import { ResponsiveProvider } from '../responsive';
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderOffers() {
-  render(<MemoryRouter><ResponsiveProvider><ConfigProvider theme={{ token: { motion: false } }}>
+function renderOffers(path = '/offers') {
+  render(<MemoryRouter initialEntries={[path]}><ResponsiveProvider><ConfigProvider theme={{ token: { motion: false } }}>
     <App><Offers /></App>
   </ConfigProvider></ResponsiveProvider></MemoryRouter>);
 }
@@ -107,8 +107,7 @@ it('公开社区来源可立即同步并展示同步数量和小红书可用性'
   const sync = vi.spyOn(api, 'post').mockResolvedValue({
     updated: 2, duplicates: 1, warning: '小红书免登录搜索暂未返回可读取的笔记。',
   });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '活动来源' }));
+  renderOffers('/sources');
   fireEvent.click(screen.getByRole('button', { name: '小红书和什么值得买' }));
   expect(await screen.findByText(/社区草稿 4 条/)).toBeTruthy();
   expect(screen.getByRole('switch', { name: '每日自动同步社区优惠' }).getAttribute('aria-checked')).toBe('true');
@@ -177,8 +176,7 @@ it('保存公众号 RSS，遇到微信验证页后保留文章链接并允许粘
   });
   const importArticle = vi.spyOn(api, 'post').mockResolvedValueOnce({ updated: 0, needsContent: true })
     .mockResolvedValueOnce({ updated: 1, needsContent: false });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '活动来源' }));
+  renderOffers('/sources');
   fireEvent.click(screen.getByRole('button', { name: '外部 WeRSS（可选）' }));
   const rssInput = await screen.findByRole('textbox', { name: '公众号 RSS 地址' }) as HTMLInputElement;
   await waitFor(() => expect(rssInput.disabled).toBe(false));
@@ -215,8 +213,7 @@ it('微信读书可从文章长链接添加第二个号，并单独同步和查�
     return { ok: true };
   });
   const sync = vi.spyOn(api, 'post').mockResolvedValue({ discovered: 1, updated: 1, missing: 0 });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '活动来源' }));
+  renderOffers('/sources');
   await screen.findByText('卡羊腿');
   fireEvent.click(screen.getByRole('button', { name: '添加公众号' }));
   const dialog = within(await screen.findByRole('dialog'));
@@ -242,8 +239,7 @@ it('微信读书限频时保留手动导入入口', async () => {
     retryAfter: new Date(Date.now() + 60_000).toISOString() };
   vi.spyOn(api, 'get').mockImplementation(async (url) => url.endsWith('/weread-collection') ? collection
     : url.endsWith('/sources') ? [] : { cards: [], offers: [], ollamaEnabled: false });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '活动来源' }));
+  renderOffers('/sources');
   expect(await screen.findByText(/后可重试/)).toBeTruthy();
   expect((screen.getByRole('button', { name: '立即同步' }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: '导入公众号文章' }) as HTMLButtonElement).disabled).toBe(false);
@@ -256,7 +252,7 @@ it('同步记录显示文章状态，并用原有链接和标题打开补录', a
       report: { status: 'partial', discovered: 1, updated: 0, skipped: 0, missing: 1, message: '1 篇文章缺少可读正文。',
         articles: [{ url, title: '本周活动', state: 'missing', drafts: 0 }] } }], nextBefore: null,
   } : { cards: [], offers: [], ollamaEnabled: false });
-  renderOffers();
+  renderOffers('/sources');
   fireEvent.click(screen.getByRole('tab', { name: '同步记录' }));
   expect(await screen.findByText('本周活动')).toBeTruthy();
   expect(screen.getByRole('link', { name: '查看原文' }).getAttribute('href')).toBe(url);
@@ -276,7 +272,7 @@ it('我的卡优惠显示已关联卡片的整理结果和领取路径', async (
       { id: 2, rule: { ...rule, title: '未关联到持有卡', cardIds: [] }, review: 'draft', applicableCardIds: [1], records: [] }],
   });
   renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '我的卡优惠' }));
+  fireEvent.click(screen.getByRole('tab', { name: '全部' }));
   expect(await screen.findByText('奈雪满40减8')).toBeTruthy();
   expect(screen.getByText('华夏银行（1234） · UP卡')).toBeTruthy();
   expect(screen.getByText('华彩生活 → 奈雪优惠')).toBeTruthy();
@@ -316,10 +312,11 @@ it('月度权益显示消费进度并可核对账单入账，重复部分只计�
     linked = !!input.billRewardKeys?.length;
     return { ok: true };
   });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
+  renderOffers('/use');
   expect(await screen.findByText('还差 2 笔')).toBeTruthy();
+  fireEvent.click(screen.getByText('本月实省'));
   expect(within(screen.getByRole('table')).getByText(/30\.30/)).toBeTruthy();
+  fireEvent.click(screen.getByText('本期进度'));
   expect(screen.getByText(/按 1% 估算 .*50\.00.*标准月上限 .*100\.00/)).toBeTruthy();
   const month = (screen.getByLabelText('权益统计月份') as HTMLInputElement).value;
   fireEvent.click(screen.getByRole('button', { name: '记录此项实省' }));
@@ -331,6 +328,7 @@ it('月度权益显示消费进度并可核对账单入账，重复部分只计�
   const progress = within(screen.getByRole('region', { name: '权益进度' }));
   expect(await progress.findByText('待核对 ¥53.50')).toBeTruthy();
   expect(progress.getByRole('button', { name: '核对此项实省' })).toBeTruthy();
+  fireEvent.click(screen.getByText(/^本月实省/));
   fireEvent.click(await screen.findByRole('button', { name: '核对入账' }));
   const reconcile = within(await screen.findByRole('dialog'));
   fireEvent.mouseDown(reconcile.getByRole('combobox', { name: '账单入账核对方式' }));
@@ -342,9 +340,11 @@ it('月度权益显示消费进度并可核对账单入账，重复部分只计�
   await waitFor(() => expect(save).toHaveBeenLastCalledWith('/api/offers/monthly-benefits/1/12',
     { month, amount: 53.5, billRewardKeys: [rewardKey] }));
   expect(await within(screen.getByRole('table')).findByText(/53\.80/)).toBeTruthy();
-  expect(progress.getByText('账单已含 ¥30.00')).toBeTruthy();
-  expect(progress.getByText('手动补计 ¥23.50')).toBeTruthy();
-  expect(progress.getByRole('button', { name: '编辑此项实省' })).toBeTruthy();
+  fireEvent.click(screen.getByText('本期进度'));
+  const updated = within(screen.getByRole('region', { name: '权益进度' }));
+  expect(updated.getByText('账单已含 ¥30.00')).toBeTruthy();
+  expect(updated.getByText('手动补计 ¥23.50')).toBeTruthy();
+  expect(updated.getByRole('button', { name: '编辑此项实省' })).toBeTruthy();
 });
 
 it('月度权益按卡片和币种汇总，逐笔显示当月冲正，筛选后可切换月份', async () => {
@@ -367,8 +367,7 @@ it('月度权益按卡片和币种汇总，逐笔显示当月冲正，筛选后�
       { ...entry, key: 'd', cardKey: '1-usd', currency: 'USD', date: month + '-02', amount: 5, description: '外币返现' },
     ] };
   });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
+  renderOffers('/use?pane=savings');
   const overview = within(await screen.findByRole('region', { name: '月度实省汇总' }));
   expect(overview.getByText('¥29.90')).toBeTruthy();
   expect(overview.getAllByText('USD $5.00')).toHaveLength(2);
@@ -390,8 +389,9 @@ it('月度权益按卡片和币种汇总，逐笔显示当月冲正，筛选后�
   expect(within(await screen.findByRole('table')).queryByText('悦卡')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '回到本月' }));
   expect(picker()).toBe(month);
+  fireEvent.click(screen.getByText('本期进度'));
   fireEvent.click(await screen.findByRole('button', { name: '查看我的卡优惠' }));
-  expect(screen.getByRole('tab', { name: '我的卡优惠' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: '全部' }).getAttribute('aria-selected')).toBe('true');
 });
 
 it('月度权益分开显示估算和银行确认，已过统计期或缺明细的权益不算待达标', async () => {
@@ -409,8 +409,7 @@ it('月度权益分开显示估算和银行确认，已过统计期或缺明细�
   ];
   vi.spyOn(api, 'get').mockImplementation(async (url) => url.includes('/monthly-benefits?') ?
     { cardSavings: [], savings: [], rows, billRewardEntries: [] } : { cards: [card], offers: [], ollamaEnabled: false });
-  renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '月度权益' }));
+  renderOffers('/use');
   const progress = within(await screen.findByRole('region', { name: '权益进度' }));
   expect(progress.getByText('账单估算 11 笔')).toBeTruthy();
   expect(progress.getByText('还差 1 笔')).toBeTruthy();
@@ -419,7 +418,7 @@ it('月度权益分开显示估算和银行确认，已过统计期或缺明细�
   fireEvent.click(progress.getByText('待达标 1'));
   expect(progress.getByText('待完成')).toBeTruthy();
   expect(progress.queryByText('过往账单月')).toBeNull();
-  fireEvent.click(progress.getByText('优先用 1'));
+  fireEvent.click(progress.getByText('可关注 1'));
   expect(progress.getByText('估算已达标')).toBeTruthy();
   expect(progress.queryByText('待完成')).toBeNull();
 });
@@ -445,7 +444,7 @@ it('我的权益逐卡说明漏收原因，并可批量同步持有卡的官方�
     : { cards, offers, ollamaEnabled: false });
   const sync = vi.spyOn(api, 'post').mockResolvedValue({ checked: 2, failed: ['建行'] });
   renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '我的权益' }));
+  fireEvent.click(screen.getByRole('tab', { name: '权益' }));
   expect(await screen.findByText('1 / 3 张卡已收录权益')).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: '逐卡查看收录状态（2 张暂无权益）' }));
   expect(await screen.findByText('待补充卡产品名称')).toBeTruthy();
@@ -479,7 +478,7 @@ it('按所选卡片显示官网活动和卡片权益，并标出尚需核对的�
   ] });
   const sync = vi.spyOn(api, 'post').mockResolvedValue({ sources: 1, updated: 2, failed: [] });
   renderOffers();
-  fireEvent.click(screen.getByRole('tab', { name: '我的卡优惠' }));
+  fireEvent.click(screen.getByRole('tab', { name: '全部' }));
   expect(await screen.findByText('中信精彩365')).toBeTruthy();
   expect(screen.getByText('悦卡权益')).toBeTruthy();
   expect(screen.getByText('中信银行（2345） · 待完善资料 · 核对卡种或卡组织')).toBeTruthy();
@@ -495,4 +494,18 @@ it('按所选卡片显示官网活动和卡片权益，并标出尚需核对的�
   fireEvent.click(within(screen.getByText('中信精彩365').closest('.ant-card') as HTMLElement)
     .getByRole('button', { name: '收藏 / 跟踪' }));
   expect(within(await screen.findByRole('dialog')).getByText('中信银行（2345） · 待完善资料')).toBeTruthy();
+});
+
+it('从单卡进入后直接按商户查询沿用卡片筛选，不触发问句解析', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => url.startsWith('/api/offers/search?') ? {
+    query: { merchant: '奈雪', date: '2026-12-13' }, results: [], tiers: [], combinations: [],
+  } : url.startsWith('/api/offers/community?') ? { configured: false, links: [], leads: [], unavailable: [] }
+    : { cards: [{ id: 7, bankName: '测试银行', nickname: '白金', displayLast4: '8888', profile: {} }], offers: [] });
+  const post = vi.spyOn(api, 'post');
+  renderOffers('/offers?cardId=7');
+  fireEvent.change(screen.getByLabelText('你想买什么或去哪儿消费'), { target: { value: '奈雪' } });
+  fireEvent.click(screen.getByRole('button', { name: '查询划算方案' }));
+  expect(await screen.findByText(/仅看 测试银行/)).toBeTruthy();
+  expect(get).toHaveBeenCalledWith('/api/offers/search?merchant=' + encodeURIComponent('奈雪') + '&cardId=7');
+  expect(post).not.toHaveBeenCalled();
 });

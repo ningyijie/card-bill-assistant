@@ -4,11 +4,14 @@ import { fromYmd } from '../src/lib/dates';
 const db = vi.hoisted(() => ({
   card: { findMany: vi.fn() }, bill: { findMany: vi.fn() },
   billTransaction: { findMany: vi.fn() },
+  appSetting: { findMany: vi.fn() },
   cardSpendConfirmation: { findMany: vi.fn() },
 }));
 
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 
+import { loadSpendHighlights, capSnapshotKey } from '../src/modules/bills/card-spend-service';
+import { spendRulesSchema } from '../src/modules/bills/card-spend-tracking';
 import { collectCardSpendReminderEvents } from '../src/modules/reminders/reminder.engine';
 
 const rule = { id: 'a'.repeat(24), name: '年费消费达标', basis: 'calendar_month', currency: 'CNY',
@@ -24,6 +27,7 @@ function transaction(amount: number, description = '商户消费') {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  db.appSetting.findMany.mockResolvedValue([]);
   db.card.findMany.mockResolvedValue([card]);
   db.bill.findMany.mockResolvedValue([]);
   db.billTransaction.findMany.mockResolvedValue([]);
@@ -126,5 +130,65 @@ describe('每卡每期消费提醒', () => {
     expect(events).toHaveLength(1);
     expect(events[0].body).toContain('还差 9 笔');
     expect(events[0].type).toBe(`monthly_spend_${count.id}`);
+  });
+});
+
+describe('奖励上限和首页提示', () => {
+  const cap = { ...rule, name: '积分奖励', amount: 32857, consecutive: 1, ceiling: {} };
+  const now = fromYmd('2026-11-24');
+  function configure(options = {}) {
+    db.card.findMany.mockResolvedValue([{ ...card, annualFeePolicy: { spendRules: [{ ...cap, ...options }] } }]);
+  }
+  it('兼容旧规则，不能把笔数、连续消费和次月返现误设为封顶', () => {
+    expect(spendRulesSchema.parse([rule])[0].ceiling).toBeUndefined();
+    for (const extra of [{ metric: 'count', count: 10, amount: undefined }, { consecutive: 2 },
+      { cashback: { rate: 1, cap: 100 } }, { ceiling: { warnAt: 100 } }]) {
+      expect(spendRulesSchema.safeParse([{ ...cap, ...extra }]).success).toBe(false);
+    }
+  });
+  it('无数据提示核对，未到预警线不催达标，跨线只发最高阶段且默认隐去金额与卡尾', async () => {
+    configure();
+    expect((await loadSpendHighlights(now))[0]).toMatchObject({ balance: null, priority: false });
+    db.billTransaction.findMany.mockResolvedValue([transaction(32857, '还款')]);
+    expect((await loadSpendHighlights(now))[0].balance).toBeNull();
+    db.billTransaction.findMany.mockResolvedValue([transaction(33000), transaction(-500, '退款')]);
+    expect((await loadSpendHighlights(now))[0].balance).toBe(357);
+    db.billTransaction.findMany.mockResolvedValue([transaction(29571.29)]);
+    expect(await collectCardSpendReminderEvents(monthEnd)).toEqual([]);
+    for (const [amount, stage] of [[29571.30, 'near'], [32500, 'near'], [32857, 'full'], [33000, 'full']] as const) {
+      db.billTransaction.findMany.mockResolvedValue([transaction(amount)]);
+      const events = await collectCardSpendReminderEvents(now, true);
+      expect(events).toHaveLength(1);
+      expect(events[0].type).toBe('cap_m_' + cap.id + '_' + stage);
+      expect(events[0].title + events[0].body).not.toMatch(/1234|¥|还差/);
+      const [item] = await loadSpendHighlights(now);
+      expect(item).toMatchObject({ stage, priority: false, lastTransactionOn: '2026-11-23' });
+      expect(item.balance).toBeCloseTo(32857 - amount);
+    }
+    expect(await collectCardSpendReminderEvents(fromYmd('2026-12-01'))).toEqual([]);
+  });
+  it('按账单月归属，并支持逐阶段开关', async () => {
+    configure({ basis: 'statement_month', ceiling: { showAmounts: true, notifyFull: false } });
+    db.billTransaction.findMany.mockResolvedValue([transaction(32500)]);
+    const [event] = await collectCardSpendReminderEvents(now);
+    expect(event.type).toBe('cap_s_' + cap.id + '_near');
+    expect(event.fireDate).toEqual(fromYmd('2026-12-01'));
+    expect(event.body).toContain('357.00');
+    db.billTransaction.findMany.mockResolvedValue([transaction(33000)]);
+    expect(await collectCardSpendReminderEvents(now)).toEqual([]);
+    configure({ ceiling: { warnAt: null } });
+    db.billTransaction.findMany.mockResolvedValue([transaction(32500)]);
+    expect(await collectCardSpendReminderEvents(now)).toEqual([]);
+  });
+  it('核对后出现新流水时停止使用旧确认额，避免重复相加', async () => {
+    configure();
+    const periodKey = 'calendar_month:2026-11:CNY';
+    db.appSetting.findMany.mockResolvedValue([{ key: capSnapshotKey(card.id, cap.id, periodKey), value: '2026-11-23|32000|32500' }]);
+    db.cardSpendConfirmation.findMany.mockResolvedValue([{ ruleId: cap.id, periodKey, amount: 32500 }]);
+    db.billTransaction.findMany.mockResolvedValue([transaction(32000)]);
+    expect((await loadSpendHighlights(now))[0]).toMatchObject({ balance: 357, confirmedOn: '2026-11-23' });
+    db.billTransaction.findMany.mockResolvedValue([transaction(32000), transaction(600)]);
+    expect((await loadSpendHighlights(now))[0]).toMatchObject({ balance: null, needsReview: true });
+    expect(await collectCardSpendReminderEvents(now)).toEqual([]);
   });
 });

@@ -86,7 +86,8 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
       const goal = monthlySpendGoal(track, policy, month, now);
       return goal ? [{ ...goal, card: { id, bankName, nickname, displayLast4 } }] : [];
     });
-  }).sort((a, b) => Number(b.priority) - Number(a.priority)
+  }).sort((a, b) => Number(b.stage === 'near' || b.stage === 'full') - Number(a.stage === 'near' || a.stage === 'full')
+    || Number(b.priority) - Number(a.priority)
     || Number(!!a.annualStatus || a.remaining === 0) - Number(!!b.annualStatus || b.remaining === 0)
     || a.endsOn.localeCompare(b.endsOn) || a.card.id - b.card.id);
   const goalByRule = new Map(spendGoals.map((goal) => [`${goal.card.id}:${goal.ruleId}`, goal]));
@@ -105,14 +106,14 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
       bank: period?.bankCount ?? period?.bankAmount ?? null, estimate: period?.estimatedCount ?? period?.estimatedAmount ?? null };
     const cashback = monthlyCashbackEstimate(rule, transactionsByCard.get(card.id) ?? []);
     const current = progress?.bank ?? progress?.estimate;
-    const ready = !progress || (current != null ? current >= progress.goal : state?.eligible === true);
+    const ready = target?.ceiling ? target.stage === 'open' : !progress || (current != null ? current >= progress.goal : state?.eligible === true);
     const available = (!linked || !!period) && state?.eligible !== false && state?.status !== 'used' && state?.remaining !== 0
       && (!state?.voucherEndsOn || state.voucherEndsOn >= through) && (!rule.endsOn || rule.endsOn >= through)
       && (!progress?.endsOn || progress.endsOn >= through);
-    return { offerId: offer.id, title: offer.rule.title, card, rule, cashback, progress,
+    return { offerId: offer.id, title: offer.rule.title, card, rule, cashback, progress, linkedGoalId: target?.ruleId,
       spendPriority: available && !!target?.priority, hasMonthlyGoal: !!target,
       recommend: month === periodOf(now) && available && ready && cashback !== null && cashback.headroom !== 0,
-      reminder: available && (cashback !== null || (state?.favorite && state.reminder === 'month_end')) };
+      reminder: !target?.ceiling && available && (cashback !== null || (state?.favorite && state.reminder === 'month_end')) };
   }).sort((a, b) => Number(b.recommend) - Number(a.recommend) || monthlyUseValue(b.cashback) - monthlyUseValue(a.cashback));
 
   const hasCredits = ({ cashback, cardCredit }: { cashback: number; cardCredit: number }) => cashback !== 0 || cardCredit !== 0;

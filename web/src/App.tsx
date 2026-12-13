@@ -227,6 +227,8 @@ export default function App() {
             <Route path="cards" element={<DeferredPage loader={loadCards} />} />
             <Route path="bills" element={<DeferredPage loader={loadBills} />} />
             <Route path="transactions" element={<DeferredPage loader={loadTransactions} />} />
+            <Route path="use" element={<DeferredPage loader={loadOffers} />} />
+            <Route path="sources" element={<DeferredPage loader={loadOffers} />} />
             <Route path="offers" element={<DeferredPage loader={loadOffers} />} />
             <Route path="reminders" element={<Navigate to="/bills?view=today" replace />} />
             <Route path="email" element={<DeferredPage loader={loadEmail} />} />

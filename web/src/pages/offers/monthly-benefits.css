@@ -118,7 +118,7 @@
 
 .monthly-goals {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin: 12px 0;
 }
@@ -150,13 +150,12 @@
 }
 .benefit-order-row > :first-child { flex: 1 1 150px; overflow-wrap: anywhere; }
 .benefit-order-row:hover { background: var(--background); }
-.monthly-switch { display: none; }
-@container benefits (max-width: 1000px) {
+@container benefits (max-width: 980px) {
   .monthly-columns { grid-template-columns: minmax(0, 1fr); }
-  .monthly-switch { display: block; }
-  .monthly-columns[data-pane="savings"] .monthly-progress,
-  .monthly-columns[data-pane="progress"] .monthly-savings { display: none; }
 }
+.monthly-goal .cap-progress progress { --meter: var(--warning); }
+.monthly-goal details summary { cursor: pointer; color: var(--primary); font-size: var(--ant-font-size); }
+.monthly-goal details[open] summary { margin-bottom: 8px; }
 @container benefits (max-width: 680px) {
   .monthly-toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .monthly-toolbar > .ant-flex { grid-column: 1 / -1; flex-wrap: wrap; }

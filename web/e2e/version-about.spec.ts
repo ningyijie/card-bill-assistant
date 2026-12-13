@@ -41,7 +41,7 @@ for (const skinId of ['modern', 'warm-ledger']) for (const mode of ['light', 'da
     expect(overflow).toBe(false);
     await page.screenshot({ path: path.join(testInfo.outputDir, 'version-about.png') });
     if (mobile) {
-      await page.getByText('更多', { exact: true }).click();
+      await page.getByRole('button', { name: '设置与更多' }).click();
       await expect(page.locator('.mobile-more-brand .app-version-suffix')).toHaveText(`v${version}`);
     }
   });

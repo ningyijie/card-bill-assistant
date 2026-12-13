@@ -56,6 +56,20 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     sendNotificationChannelBatch.mockResolvedValue({ ok: true });
   });
 
+  it('退款回落时已收到封顶的渠道跳过预警，其他渠道独立计算', async () => {
+    collectTodayEvents.mockResolvedValue({ now: new Date(), cardEvents: [], customEvents: [] });
+    const fireDate = new Date('2026-10-31T16:00:00.000Z');
+    collectCardSpendReminderEvents.mockResolvedValue([{ type: 'cap_m_rule_near', refId: 2, fireDate,
+      title: '接近上限', body: '核对剩余空间' }]);
+    prisma.notifyLog.findUnique.mockResolvedValueOnce({ id: 99 }).mockResolvedValueOnce(null);
+    expect(await runDailyReminderJob()).toEqual({ pushed: 1, skipped: 1, failed: 0 });
+    expect(prisma.notifyLog.findUnique).toHaveBeenCalledWith({ where: { type_refId_fireDate_channel: {
+      type: 'cap_m_rule_full', refId: 2, fireDate, channel: 'bark',
+    } } });
+    expect(prisma.notifyLog.create).toHaveBeenCalledTimes(1);
+    expect(prisma.notifyLog.create.mock.calls[0][0].data.channel).toBe('future-channel');
+  });
+
   it('每个已启用渠道独立去重并发送', async () => {
     const result = await runDailyReminderJob();
 

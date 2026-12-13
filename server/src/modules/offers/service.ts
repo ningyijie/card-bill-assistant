@@ -1,7 +1,7 @@
 import type { Prisma } from '../../generated/prisma/client';
 import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/errors';
-import { ymd } from '../../lib/dates';
+import { today, ymd } from '../../lib/dates';
 import { loadCardSpendProgress } from '../bills/card-spend-service';
 import { appliesToCard, cardProductName, compareOffers, normalizedName, offerLookupKeys } from './compare';
 import type { RewardCard, SearchOffer } from './compare';
@@ -71,15 +71,33 @@ export async function searchRewardOffers(input: OfferQuery, heldCards?: RewardCa
     return rule ? [{ id: row.id, rule, verifiedAt: row.verifiedAt?.toISOString() ?? null,
       records: new Map(row.records.map((record) => [record.cardId, readOfferRecord(record.state)])) }] : [];
   });
-  const result = compareOffers(valid, cards, query);
+  let result = compareOffers(valid, cards, query);
   const linked = result.results.filter((row) => row.rule.spendRuleId);
   if (linked.length) {
-    const cardIds = [...new Set(linked.map((row) => row.card.id))].slice(0, 6);
-    const progress = await Promise.allSettled(cardIds.map(async (cardId) => [cardId, await loadCardSpendProgress(cardId)] as const));
-    const byId = new Map(progress.flatMap((item) => item.status === 'fulfilled' ? [item.value] : []));
-    return { ...result, results: result.results.map((row) => ({
-      ...row, progress: byId.get(row.card.id)?.tracks.find((track) => track.rule.id === row.rule.spendRuleId)?.periods.at(-1) ?? null,
-    })) };
+    const ids = [...new Set(linked.map((row) => row.card.id))];
+    const byId = new Map<number, Awaited<ReturnType<typeof loadCardSpendProgress>>>();
+    for (let i = 0; i < ids.length; i += 4) {
+      await Promise.allSettled(ids.slice(i, i + 4).map(async (id) => byId.set(id, await loadCardSpendProgress(id))));
+    }
+    const day = ymd(today());
+    const findTrack = (cardId: number, ruleId?: string | null) =>
+      byId.get(cardId)?.tracks.find((track) => track.rule.id === ruleId);
+    // 仅排除关联奖励，重新计算门槛排名和组合，其他卡及同卡其他优惠不受影响。
+    for (const row of linked) {
+      const track = findTrack(row.card.id, row.rule.spendRuleId);
+      if (!track?.rule.ceiling) continue;
+      const period = track.periods.find((entry) => entry.startsOn <= day && day <= entry.endsOn);
+      if (!period || query.date < period.startsOn || query.date > period.endsOn) continue;
+      if (period.needsReview || period.remaining == null || period.remaining === 0) {
+        const offer = valid.find((item) => item.id === row.offerId);
+        if (offer) (offer.blockedCardIds ??= new Set()).add(row.card.id);
+      }
+    }
+    if (valid.some((item) => item.blockedCardIds)) result = compareOffers(valid, cards, query);
+    return { ...result, results: result.results.map((row) => {
+      const track = findTrack(row.card.id, row.rule.spendRuleId);
+      return { ...row, progress: track?.rule.ceiling ? null : track?.periods.at(-1) ?? null };
+    }) };
   }
   return result;
 }

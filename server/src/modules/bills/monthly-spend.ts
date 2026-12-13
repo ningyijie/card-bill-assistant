@@ -33,12 +33,23 @@ export function monthlySpendGoal(track: Track, policy: unknown, month: string, n
   const eligibility = annual && current ? buildAnnualFeeSpendEligibility(policy, [track], now) : null;
   const annualStatus = !eligibility ? null : eligibility.spend?.met ? '连续消费已确认达标'
     : eligibility.points?.met ? '积分已足够抵扣' : track.estimatedStreak >= rule.consecutive ? '连续消费估算已达标' : null;
+  const bank = period.bankCount ?? period.bankAmount;
+  const estimate = period.estimatedCount ?? period.estimatedAmount;
+  const value = bank ?? estimate;
+  const ceiling = rule.ceiling;
+  const cap = ceiling && rule.metric !== 'count' ? Math.round(rule.amount * 100) : null;
+  const cents = value == null ? null : Math.round(value * 100);
+  const balance = cap != null && cents !== null && !period.needsReview ? (cap - cents) / 100 : null;
+  const stage = !ceiling || balance == null || cents == null || cap == null ? null : balance <= 0 ? 'full' as const
+    : ceiling.warnAt != null && cents * 100 >= cap * ceiling.warnAt ? 'near' as const : 'open' as const;
   return {
+    ceiling, balance, stage, lastTransactionOn: period.lastTransactionOn,
+    confirmedOn: period.confirmedOn, needsReview: period.needsReview,
     ruleId: rule.id, name: rule.name, annual, annualStatus, reminder,
     label: period.label, basis: rule.basis, currency: rule.currency, startsOn: period.startsOn, endsOn: period.endsOn,
     byCount: rule.metric === 'count', goal: rule.metric === 'count' ? rule.count : rule.amount,
-    bank: period.bankCount ?? period.bankAmount, estimate: period.estimatedCount ?? period.estimatedAmount,
+    bank, estimate,
     remaining: period.remaining,
-    priority: current && !annualStatus && period.remaining !== null && period.remaining > 0,
+    priority: !ceiling && current && !annualStatus && period.remaining !== null && period.remaining > 0,
   };
 }

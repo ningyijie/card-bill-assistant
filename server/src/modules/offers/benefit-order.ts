@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 
 export const benefitOrderSchema = z.object({
-  order: z.array(z.string().regex(/^[1-9]\d{0,9}:[1-9]\d{0,9}$/)).max(2000)
+  order: z.array(z.string().regex(/^(?:[1-9]\d{0,9}|g[a-f0-9]{24}):[1-9]\d{0,9}$/)).max(2000)
     .refine((items) => new Set(items).size === items.length, '排序中有重复权益'),
 }).strict();
 

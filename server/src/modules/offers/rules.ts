@@ -100,6 +100,7 @@ export const offerRecordSchema = z.object({
 export type OfferRecordState = z.infer<typeof offerRecordSchema>;
 
 export const offerQuerySchema = z.object({
+  cardId: idSchema.optional(),
   merchant: words(80),
   city: words(60).optional(),
   store: words(100).optional(),

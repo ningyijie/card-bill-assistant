@@ -146,6 +146,21 @@ describe('整批确认升级选择', () => {
     });
   });
 
+  it.each([
+    ['0.9.3', '0.9.3', '系统升级'],
+    ['0.9.3-0.2', '0.9.3', '系统升级'],
+    ['0.9.3-0.12', '0.9.3', '系统升级'],
+    ['0.9.3-0.2', '0.9.2', '继续上次升级'],
+  ])('程序 %s 对计划 %s 显示「%s」', async (version, toVersion, heading) => {
+    const current = plan([task('card', '核对历史账单')]);
+    current.toVersion = toVersion;
+    apiMocks.get.mockResolvedValue(current);
+    render(<AppVersionContext.Provider value={version}><App><UpgradePrompt /></App></AppVersionContext.Provider>);
+    expect(await screen.findByText(heading)).toBeTruthy();
+    if (heading === '系统升级') expect(screen.queryByText(/当前程序版本为/)).toBeNull();
+    else expect(screen.getByText(/当前程序版本为/).textContent).toContain(version);
+  });
+
   it('处理上次的升级时说明当前程序版本和后续提示', async () => {
     const current = plan([task('abc', '补齐农行历史账单')]);
     current.toVersion = '0.8.4';

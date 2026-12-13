@@ -1,3 +1,4 @@
+import { afterSpendImport } from '../modules/bills/after-spend-import';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -272,6 +273,7 @@ router.post(
     const id = parsePositiveInt(req.params.id, '邮箱 ID');
     const summary = await syncAccount(id);
     res.json(summary);
+    afterSpendImport();
   }),
 );
 

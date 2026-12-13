@@ -99,7 +99,9 @@ export default function UpgradePrompt() {
   const executing = plan.status === 'executing';
   const failed = plan.status === 'failed';
   const pendingTasks = plan.tasks.filter((task) => ['awaiting_decision', 'failed'].includes(task.status));
-  const continuingPrevious = !!appVersion && plan.toVersion !== appVersion;
+  // NAS 后缀仅用于展示，升级计划按官方基础版本生成。
+  const baseVersion = appVersion?.replace(/-0\.[1-9]\d*$/, '');
+  const continuingPrevious = !!baseVersion && plan.toVersion !== baseVersion;
   const roundNote = continuingPrevious
     ? `当前程序版本为 ${appVersion}。完成这轮 ${plan.toVersion} 的更新后，系统会继续检查后续版本，有需要确认的项目时会再次提示。`
     : finishedRound && finishedRound === plan.fromVersion ? `${finishedRound} 的更新已完成。` : '';

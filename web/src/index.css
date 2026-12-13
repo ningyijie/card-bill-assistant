@@ -677,7 +677,7 @@ select {
     font-weight: 650;
   }
 
-  .mobile-app-header .mobile-nav-back-button {
+  .mobile-app-header :is(.mobile-nav-back-button, .mobile-nav-settings-button) {
     width: var(--ant-control-height);
     min-width: var(--ant-control-height);
     padding: 0;
@@ -1262,7 +1262,7 @@ select {
   .ant-btn, .ant-select-single, .ant-input-affix-wrapper, .ant-picker, .ant-segmented-item-label { min-height: var(--ant-control-height); display: inline-flex; align-items: center; justify-content: center; }
   .ant-input { min-height: var(--ant-control-height); }
   .ant-input-affix-wrapper .ant-input { min-height: 0; }
-  .mobile-nav-back-button, .mobile-tab-action { min-width: 44px; min-height: 44px; }
+  .mobile-nav-back-button, .mobile-nav-settings-button, .mobile-tab-action { min-width: 44px; min-height: 44px; }
 }
 
 .email-editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }

@@ -147,7 +147,7 @@ export function OfferEditor({ offer, kind, merchant, lead, cards, library, close
             <Form.Item name="spendRuleId" label="关联消费跟踪" className="offers-field-wide"
               extra={cardIds.length !== 1 ? '选定一张适用卡后可选择该卡的消费跟踪规则' : undefined}>
               <Select allowClear disabled={cardIds.length !== 1}
-                options={tracks.map(({ rule }) => ({ value: rule.id, label: rule.name }))} />
+                options={tracks.map(({ rule }) => ({ value: rule.id, label: rule.name + (rule.ceiling ? ' · 奖励上限' : '') }))} />
             </Form.Item>
             <Form.Item name="requiresClaim" valuePropName="checked"><Checkbox>需要领券</Checkbox></Form.Item>
             <Form.Item name="requiresRegistration" valuePropName="checked"><Checkbox>需要先报名</Checkbox></Form.Item>

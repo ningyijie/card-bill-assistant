@@ -12,6 +12,12 @@ const positiveAmount = spendAmountSchema.refine((value) => value >= 0.01, '目�
 const ruleFields = {
   id: spendRuleIdSchema,
   monthlyReminder: z.boolean().optional(),
+  // 缺省即原有的最低消费规则。上限只影响这一项奖励。
+  ceiling: z.object({
+    warnAt: z.number().int().min(1).max(99).nullable().default(90),
+    notifyFull: z.boolean().default(true),
+    showAmounts: z.boolean().default(false),
+  }).optional(),
   name: z.string().trim().min(1, '请填写跟踪名称').max(48),
   currency: z.string().regex(/^[A-Z]{3}$/, '请输入三位币种代码'),
   cashback: z.object({
@@ -40,6 +46,8 @@ const spendRuleTarget = z.union([
   z.object({ metric: z.literal('count'), count: spendCountSchema.min(1) }),
 ]);
 const spendRuleSchema = z.intersection(spendRulePeriod, spendRuleTarget)
+  .refine((rule) => !rule.ceiling || (rule.metric !== 'count' && rule.basis !== 'date_range'
+    && rule.consecutive === 1 && !rule.cashback), '奖励封顶仅适用于单期金额，不能关联次月返现')
   .refine((rule) => !rule.end || rule.end >= rule.start, '截止时间不能早于开始时间');
 
 export const spendRulesSchema = z.array(spendRuleSchema).max(12)
@@ -195,6 +203,8 @@ export function buildSpendProgress(
           if (!aggregate.latestOn || aggregate.latestOn < date) aggregate.latestOn = date;
         }
       }
+      // 若这一期只有还款、年费等排除项，不能推断奖励额度全部可用。
+      if (rule.ceiling && !estimate?.count) estimate = undefined;
       const estimatedUnits = estimate === undefined ? null : byCount ? estimate.count : Math.max(0, estimate.cents);
       const units = confirmed === null ? estimatedUnits : byCount ? confirmed : Math.round(confirmed * 100);
       const met = units !== null && units >= target;
@@ -207,7 +217,10 @@ export function buildSpendProgress(
       return { ...period,
         bankAmount: byCount ? null : confirmed,
         estimatedAmount: !byCount && estimate ? Math.max(0, estimate.cents) / 100 : null,
-        ...(byCount ? { bankCount: confirmed, estimatedCount: estimate?.count ?? null, lastTransactionOn: estimate?.latestOn ?? null } : {}),
+        ...(byCount ? { bankCount: confirmed, estimatedCount: estimate?.count ?? null } : {}),
+        lastTransactionOn: estimate?.latestOn ?? null,
+        confirmedOn: null as string | null,
+        needsReview: false,
         remaining: units === null ? null : Math.max(0, target - units) / (byCount ? 1 : 100),
         canConfirm: period.startsOn <= todayText };
     });
@@ -236,7 +249,7 @@ export function buildAnnualFeeSpendEligibility(
 ) {
   const config = readAnnualFeeSpendConfig(policy);
   if (!config) return null;
-  const selected = progress.find(({ rule }) => rule.id === config.annualFeeSpendRuleId);
+  const selected = progress.find(({ rule }) => !rule.ceiling && rule.id === config.annualFeeSpendRuleId);
   const requiredPeriods = selected && selected.rule.basis !== 'date_range' ? selected.rule.consecutive : 1;
   const spend = selected ? {
     ruleId: selected.rule.id,

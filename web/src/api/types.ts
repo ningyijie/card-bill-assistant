@@ -146,6 +146,7 @@ export interface AnnualFeeTrackingRow {
 export type CardSpendBasis = 'statement_month' | 'calendar_month' | 'date_range';
 
 export interface CardSpendRuleFields {
+  ceiling?: { warnAt: number | null; notifyFull: boolean; showAmounts: boolean };
   id: string;
   monthlyReminder?: boolean;
   name: string;
@@ -177,6 +178,8 @@ export interface CardSpendProgress {
     bankCount?: number | null;
     estimatedCount?: number | null;
     lastTransactionOn?: string | null;
+    confirmedOn?: string | null;
+    needsReview?: boolean;
     remaining: number | null;
     canConfirm: boolean;
   }[];

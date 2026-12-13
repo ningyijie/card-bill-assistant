@@ -37,7 +37,9 @@ export async function collectOfferReminderEvents(now = today()) {
       if (rule.cycle === 'month' || !rule.spendRuleId || state.eligible === true || date > monthEnd || monthEnd > soon
         || rule.endsOn && rule.endsOn < date || rule.startsOn && rule.startsOn > date) continue;
       if (!spend.has(row.cardId)) spend.set(row.cardId, await loadCardSpendProgress(row.cardId));
-      const period = spend.get(row.cardId)?.tracks.find((track) => track.rule.id === rule.spendRuleId)?.periods.at(-1);
+      const track = spend.get(row.cardId)?.tracks.find((track) => track.rule.id === rule.spendRuleId);
+      if (track?.rule.ceiling) continue;
+      const period = track?.periods.at(-1);
       if (!period || period.startsOn > date || period.endsOn < date || (period.bankCount != null || period.bankAmount != null) && period.remaining === 0) continue;
       anchor = monthEnd;
       text = '月底前请核对本期达标进度';

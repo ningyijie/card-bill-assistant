@@ -45,7 +45,8 @@ export async function validateAnnualFeePolicy(_: unknown, policy?: CardAnnualFee
   }
 }
 
-export function CardAnnualFeeFields({ id, value, onChange, chargeDate }: {
+export function CardAnnualFeeFields({ id, value, onChange, chargeDate, showTracking }: {
+  showTracking?: boolean;
   id?: string;
   value?: CardAnnualFeePolicy | null;
   onChange?: (value: CardAnnualFeePolicy | null) => void;
@@ -204,7 +205,7 @@ export function CardAnnualFeeFields({ id, value, onChange, chargeDate }: {
                 <Form.Item label="用于减免年费的消费规则" htmlFor="annual-fee-spend-rule">
                   <Select id="annual-fee-spend-rule" value={policy.annualFeeSpendRuleId} allowClear
                     placeholder="从本卡的消费跟踪规则中选择"
-                    options={rules.map((rule) => ({
+                    options={rules.filter((rule) => !rule.ceiling).map((rule) => ({
                       value: rule.id, label: `${rule.name.trim() || '未命名规则'} · ${spendBasisLabels[rule.basis]}`,
                     }))}
                     onChange={(annualFeeSpendRuleId) => update({ annualFeeSpendRuleId })} />
@@ -222,7 +223,7 @@ export function CardAnnualFeeFields({ id, value, onChange, chargeDate }: {
             )}
           </Card>
         )}
-        <Collapse size="small" items={[
+        <Collapse size="small" defaultActiveKey={showTracking ? ['tracking'] : []} items={[
           { key: 'more', label: '补充年费信息', children: (
             <>
               {!showCount && (!waiver || policy.requiredCount != null || policy.confirmedCount != null || policy.cycleEnd) && countFields}

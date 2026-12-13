@@ -595,7 +595,7 @@ function annualFeePointsAdvice(points: AnnualFeeEligibility['points']): string |
   return '可在银行 App 核对积分余额和抵扣条件。';
 }
 
-export async function collectCardSpendReminderEvents(now: Date = today()) {
+export async function collectCardSpendReminderEvents(now: Date = today(), ceilingsOnly = false) {
   const { year, month } = monthParts(now);
   const nearMonthEnd = lastDayOfMonth(year, month) - dayOf(now) <= 3;
   const through = ymd(addDays(now, 3));
@@ -610,7 +610,7 @@ export async function collectCardSpendReminderEvents(now: Date = today()) {
   for (const card of cards) {
     const policy = card.annualFeePolicy;
     const rules = readSpendRules(policy).filter((rule) => rule.basis !== 'date_range'
-      && monthlyRuleSettings(rule, policy).reminder && (nearMonthEnd || rule.basis === 'statement_month'));
+      && monthlyRuleSettings(rule, policy).reminder && (rule.ceiling || (!ceilingsOnly && (nearMonthEnd || rule.basis === 'statement_month'))));
     if (!rules.length) continue;
     try {
       // 账单日可能跨月或临时调整。只在进入提醒窗口后读取交易明细。
@@ -620,12 +620,29 @@ export async function collectCardSpendReminderEvents(now: Date = today()) {
       const due = rules.filter((rule) => {
         const billing = rule.basis === 'statement_month';
         const label = billing ? statement.label : monthKey;
-        return (!billing || statement.endsOn <= through) && rule.start <= label && (!rule.end || rule.end >= label);
+        return (rule.ceiling || !billing || statement.endsOn <= through) && rule.start <= label && (!rule.end || rule.end >= label);
       });
       const tracks = await loadSpendTracks(card, due, now, dates);
       for (const track of tracks) {
         const goal = monthlySpendGoal(track, policy, monthKey, now);
-        if (!goal || goal.endsOn > through || (!goal.annual && goal.remaining === 0)) continue;
+        if (!goal) continue;
+        if (goal.ceiling) {
+          const { stage, balance, ceiling, label, ruleId, currency } = goal;
+          if (balance === null || !stage || stage === 'open' || (stage === 'full' && !ceiling.notifyFull)) continue;
+          const full = stage === 'full';
+          const info = !ceiling.showAmounts ? '' : balance < 0 ? '，已超出 ' + money(currency, -balance)
+            : '，剩余 ' + money(currency, balance);
+          events.push({
+            type: 'cap_' + (goal.basis === 'statement_month' ? 's_' : 'm_') + ruleId + '_' + stage,
+            refId: card.id, fireDate: fromYmd(label + '-01'),
+            title: (card.nickname || card.bankName) + (full ? ' · 奖励已到参考上限' : ' · 奖励接近上限'),
+            body: [ceiling.showAmounts ? '尾号 ' + card.cardLast4 + ' · ' : '', goal.name, ' · ',
+              goal.bank == null ? '账单估算' : '银行确认', full ? '已到上限' : '已达 ' + ceiling.warnAt + '%',
+              info, '。仅限本项奖励，', full ? '后续消费可比较其他卡。' : '下笔消费前请核对剩余空间。'].join(''),
+          });
+          continue;
+        }
+        if (goal.endsOn > through || (!goal.annual && goal.remaining === 0)) continue;
         const { bank, estimate, remaining, currency, annual, label, endsOn } = goal;
         const format = (value: number) => goal.byCount ? `${value} 笔` : money(currency, value);
         const target = format(goal.goal);

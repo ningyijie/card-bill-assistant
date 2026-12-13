@@ -3,17 +3,18 @@ import { Alert, Button, Flex, Modal } from 'antd';
 import { api } from '../../api/client';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { DownOutlined, SortAscendingOutlined, UpOutlined } from '../../skins/icons';
-import type { Benefit } from './MonthlyProgress';
+import type { SavingTarget } from './MonthlySavings';
+type OrderItem = { offerId: string | number; card: SavingTarget['card']; title: string };
 
-const keyOf = (row: Benefit) => `${row.offerId}:${row.card.id}`;
+const keyOf = (row: OrderItem) => `${row.offerId}:${row.card.id}`;
 
-export function orderedBenefits(rows: Benefit[], order: string[]) {
+export function orderedBenefits<T extends OrderItem>(rows: T[], order: string[]) {
   const rank = new Map(order.map((key, index) => [key, index]));
   return [...rows].sort((a, b) => (rank.get(keyOf(a)) ?? order.length) - (rank.get(keyOf(b)) ?? order.length));
 }
 
 // 其他月份才有的项目保留原有位置。本月新出现的项目默认追加到末尾。
-export function mergeBenefitOrder(previous: string[], rows: Benefit[]) {
+export function mergeBenefitOrder(previous: string[], rows: OrderItem[]) {
   const next = rows.map(keyOf);
   const visible = new Set(next);
   let index = 0;
@@ -21,10 +22,10 @@ export function mergeBenefitOrder(previous: string[], rows: Benefit[]) {
   return [...merged, ...next.slice(index)];
 }
 
-export function BenefitOrder({ rows, order, onSaved }: {
-  rows: Benefit[]; order: string[]; onSaved: () => void;
+export function BenefitOrder({ rows, order, onSaved, goals = false }: {
+  rows: OrderItem[]; order: string[]; goals?: boolean; onSaved: () => void;
 }) {
-  const [draft, setDraft] = useState<Benefit[] | null>(null);
+  const [draft, setDraft] = useState<OrderItem[] | null>(null);
   const [reset, setReset] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,7 +44,7 @@ export function BenefitOrder({ rows, order, onSaved }: {
     setError('');
     setBusy(true);
     try {
-      await api.put('/api/offers/monthly-benefits/order', { order: reset ? [] : mergeBenefitOrder(order, draft) });
+      await api.put('/api/offers/monthly-benefits/order', { order: reset ? order.filter((key) => key.startsWith('g') !== goals) : mergeBenefitOrder(order, draft) });
       setDraft(null);
       onSaved();
     } catch (reason) {
@@ -54,12 +55,12 @@ export function BenefitOrder({ rows, order, onSaved }: {
   }
   if (rows.length < 2 && !order.length) return null;
   return <>
-    <Button size="small" aria-label="自定义排序" icon={<SortAscendingOutlined />} onClick={() => {
+    <Button size="small" aria-label={goals ? '调整用卡顺序' : '自定义排序'} icon={<SortAscendingOutlined />} onClick={() => {
       setError('');
       setReset(false);
       setDraft(orderedBenefits(rows, order));
-    }}>自定义排序</Button>
-    <Modal open={!!draft} width={640} title="调整权益顺序" onCancel={() => !busy && setDraft(null)}
+    }}>{goals ? '调整顺序' : '自定义排序'}</Button>
+    <Modal open={!!draft} width={640} title={goals ? '调整用卡顺序' : '调整权益顺序'} onCancel={() => !busy && setDraft(null)}
       closable={!busy} footer={<Flex gap={8} wrap>
         <Button disabled={busy} onClick={() => { setDraft(rows); setReset(true); }}>恢复默认</Button>
         <span style={{ flex: 1 }} />
@@ -67,7 +68,7 @@ export function BenefitOrder({ rows, order, onSaved }: {
         <Button type="primary" loading={busy} onClick={() => void save()}>保存排序</Button>
       </Flex>}>
       <p className="monthly-secondary">{reset ? '保存后，所有月份将恢复默认排序。' :
-        '这里列出所选月份的全部卡片权益。可拖动或用按钮调整，保存后每月沿用。'}</p>
+        '这里列出所选月份的全部项目。可拖动或用按钮调整，保存后每月沿用。'}</p>
       <div className="benefit-order-list" ref={list}>
         {draft?.map((row, index) => {
           const name = `${cardDisplayLabel(row.card)} ${row.title}`;

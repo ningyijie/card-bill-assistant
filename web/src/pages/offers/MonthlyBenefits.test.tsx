@@ -39,7 +39,7 @@ it('置顶后跨月保持，保留隐藏月份的顺序，取消与恢复默认�
   fireEvent.click(screen.getByRole('button', { name: '保存排序' }));
   await waitFor(() => expect(first()).toBe('微信支付宝返现'));
   expect(put).toHaveBeenCalledWith('/api/offers/monthly-benefits/order', { order: ['2:11', '5:22', '1:11', '3:11'] });
-  fireEvent.click(progress().getByText('优先用 1'));
+  fireEvent.click(progress().getByText('可关注 1'));
   expect(progress().getAllByRole('article')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '上个月' }));
   await screen.findByText('县域商户立减');
@@ -75,4 +75,19 @@ it('未绑定优惠的消费目标也有进度，银行确认优先，缺少明�
   fireEvent.click(goals.getByText('查看全部 4 项'));
   expect(goals.getByText('估算已达标')).toBeTruthy();
   expect(goals.getByText('已关闭提醒')).toBeTruthy();
+});
+
+it('奖励剩余空间和单笔试算不当作待达标，切换实省不带入预计收益', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ rows: [], savings: [], billRewardEntries: [], cardSavings: [],
+    spendGoals: [{ card, name: '积分奖励', ruleId: 'a'.repeat(24), goal: 32857, balance: 357, remaining: 357,
+      estimate: 32500, stage: 'near', basis: 'calendar_month', currency: 'CNY', label: '2026-12',
+      startsOn: '2026-12-01', endsOn: '2026-12-31', ceiling: { warnAt: 90, notifyFull: true } }] });
+  renderMonth();
+  expect(await screen.findByText('剩余 ¥357.00')).toBeTruthy();
+  expect(screen.queryByText(/还差/)).toBeNull();
+  fireEvent.click(screen.getByText('试算下一笔消费'));
+  fireEvent.change(screen.getByLabelText('下一笔计划消费'), { target: { value: '600' } });
+  expect(await screen.findByText(/¥243.00 超过参考上限/)).toBeTruthy();
+  fireEvent.click(screen.getByText('本月实省'));
+  expect(screen.queryByText(/357.00|243.00|32,857/)).toBeNull();
 });

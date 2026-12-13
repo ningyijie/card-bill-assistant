@@ -1,3 +1,4 @@
+import { mainKeys, navigationGroups, parentKeys } from '../nas/navigation';
 import { NavigationGuard } from '../lib/draftGuard';
 import { ColorModeSwitch, SkinDecorations } from '../skins/SkinProvider';
 import { FontSizeControl } from '../skins/FontSizeSettings';
@@ -27,7 +28,7 @@ import {
   ExperimentOutlined,
   SettingOutlined,
   LogoutOutlined,
-  AppstoreOutlined,
+  WalletOutlined,
   LoadingOutlined,
   LeftOutlined,
   StarOutlined,
@@ -50,6 +51,8 @@ export const APP_MENU = [
   { key: '/cards', icon: <CreditCardOutlined />, label: '卡片管理', mobileLabel: '卡片' },
   { key: '/bills', icon: <FileTextOutlined />, label: '账单中心', mobileLabel: '账单' },
   { key: '/transactions', icon: <ProfileOutlined />, label: '账单明细', mobileLabel: '明细' },
+  { key: '/use', icon: <WalletOutlined />, label: '用卡', mobileLabel: '用卡' },
+  { key: '/sources', icon: <SettingOutlined />, label: '数据来源', mobileLabel: '来源' },
   { key: '/offers', icon: <StarOutlined />, label: '权益与活动', mobileLabel: '优惠' },
   { key: '/email', icon: <MailOutlined />, label: '邮箱绑定', mobileLabel: '邮箱' },
   { key: '/parsers', icon: <ExperimentOutlined />, label: '解析器中心', mobileLabel: '解析器' },
@@ -58,9 +61,15 @@ export const APP_MENU = [
 
 /** AntD Menu 会把未知字段透传到 DOM；桌面菜单只传其支持的字段。 */
 const MENU_TOUR_IDS: Record<string, string> = { '/cards': 'tour-cards', '/bills': 'tour-bills', '/transactions': 'tour-txs' };
-const DESKTOP_MENU_ITEMS = APP_MENU.map(({ key, icon, label }) => ({ key, icon, label: MENU_TOUR_IDS[key] ? <span data-tour-id={MENU_TOUR_IDS[key]}>{label}</span> : label }));
-
-const MOBILE_MAIN_KEYS = new Set(['/', '/cards', '/bills']);
+const { primary, extra, settings } = navigationGroups(APP_MENU);
+const DESKTOP_MENU_ITEMS = [
+  ...primary.map(({ key, icon, mobileLabel }) => ({
+    key, icon, label: <span data-tour-id={MENU_TOUR_IDS[key]}>{mobileLabel}</span>,
+  })),
+  ...(extra.length ? [{ key: 'extra', label: '更多功能', children: extra.map(({ key, icon, label }) => ({ key, icon, label })) }] : []),
+  ...settings.map(({ key, icon, mobileLabel }) => ({ key, icon, label: mobileLabel })),
+];
+const MOBILE_MAIN_KEYS = new Set(mainKeys);
 const MOBILE_FLOW_HISTORY_KEY = '__mobileFlow';
 
 interface FlowReturnOrigin {
@@ -597,7 +606,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
         const srcKey = routeKey(srcPath.split('?')[0] || '/');
         return MOBILE_MAIN_KEYS.has(srcKey) ? srcKey : 'more';
       }
-      return new URLSearchParams(location.search).has('billId') ? '/bills' : 'more';
+      return '/bills';
     }
     return MOBILE_MAIN_KEYS.has(selected) ? selected : 'more';
   })();
@@ -635,21 +644,24 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
         {isMobile ? (
           <header className="mobile-app-header" data-skin-slot="header"><SkinDecorations slot="header" />
             <NavBar
-              left={visiblePageHeader && <span className="mobile-header-date">{visiblePageHeader.leadingText}</span>}
-              right={visiblePageHeader && (
+              left={<>
+                {(flow || moreOpen || selected === '/transactions') && <Button type="text" className="mobile-nav-back-button"
+                  icon={<LeftOutlined />} aria-label="返回"
+                  onClick={flow?.onBack ?? (moreOpen ? () => navigate(-1) : returnToSource)} />}
+                {visiblePageHeader && <span className="mobile-header-date">{visiblePageHeader.leadingText}</span>}
+              </>}
+              right={<>{visiblePageHeader && (
                 <Button type="text" size="small" className="mobile-header-action"
                   data-tour-id={visiblePageHeader.tourId} onClick={visiblePageHeader.onAction}>
                   {visiblePageHeader.actionLabel}
                 </Button>
-              )}
+              )}{!flow && !moreOpen && <Button type="text" className="mobile-nav-settings-button" data-tour-id="tour-more"
+                aria-label="设置与更多" icon={<SettingOutlined />} onClick={openMore} />}</>}
               backIcon={false}
-              back={flow || (!moreOpen && selected === '/transactions')
-                ? <Button type="text" className="mobile-nav-back-button" icon={<LeftOutlined />} aria-label="返回" />
-                : null}
-              onBack={flow?.onBack ?? returnToSource}
+              back={null}
             >
               <Typography.Text strong ellipsis>
-                {flow?.title ?? (moreOpen ? '更多' : routeTitle(location.pathname))}
+                {flow?.title ?? (moreOpen ? '设置与更多' : routeTitle(location.pathname))}
               </Typography.Text>
             </NavBar>
           </header>
@@ -669,7 +681,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
               <Menu
                 mode="inline"
                 items={DESKTOP_MENU_ITEMS}
-                selectedKeys={[selected]}
+                selectedKeys={[parentKeys[selected] ?? selected]}
                 onClick={({ key }) => navigate(key)}
               />
             </aside>
@@ -729,6 +741,13 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                 </div>
 
                 <div className="mobile-more-menu-card">
+                  {[...extra, ...APP_MENU.filter(({ key }) => key === '/sources')].map(({ key, icon, label }) => (
+                    <button className="mobile-more-item" type="button" key={key} onClick={() => navigate(key)}>
+                      <span className="mobile-more-ico">{icon}</span>
+                      <span className="mobile-more-item-body"><span className="mobile-more-item-title">{label}</span></span>
+                      <span className="mobile-more-chevron" aria-hidden="true">›</span>
+                    </button>
+                  ))}
                   <button
                     type="button"
                     className="mobile-more-item"
@@ -759,18 +778,6 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                     <span className="mobile-more-item-body">
                       <span className="mobile-more-item-title">账单明细</span>
                       <span className="mobile-more-item-sub" aria-hidden="true">按卡片、周期检索消费与入账流水</span>
-                    </span>
-                    <span className="mobile-more-chevron" aria-hidden="true">›</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="mobile-more-item"
-                    onClick={() => navigate('/offers')}
-                  >
-                    <span className="mobile-more-ico is-amber" aria-hidden="true"><StarOutlined /></span>
-                    <span className="mobile-more-item-body">
-                      <span className="mobile-more-item-title">权益与活动</span>
                     </span>
                     <span className="mobile-more-chevron" aria-hidden="true">›</span>
                   </button>
@@ -846,7 +853,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
         {isMobile && !flow && (
           <nav className="mobile-bottom-nav" aria-label="主导航" data-skin-slot="footer"><SkinDecorations slot="footer" />
             <TabBar activeKey={mobileActive} onChange={goTopLevel} safeArea>
-              {APP_MENU.filter((item) => MOBILE_MAIN_KEYS.has(item.key)).map((item) => (
+              {primary.map((item) => (
                 <TabBar.Item
                   key={item.key}
                   icon={item.icon}
@@ -866,24 +873,6 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                   )}
                 />
               ))}
-              <TabBar.Item
-                key="more"
-                icon={<AppstoreOutlined />}
-                title={(
-                  <button
-                    type="button"
-                    className="mobile-tab-action"
-                    data-tour-id="tour-more"
-                    aria-current={mobileActive === 'more' ? 'page' : undefined}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      goTopLevel('more');
-                    }}
-                  >
-                    更多
-                  </button>
-                )}
-              />
             </TabBar>
           </nav>
         )}

@@ -108,7 +108,7 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
               <Flex vertical gap={10}>
                 <Flex wrap gap={6} justify="space-between" align="center">
                   <Typography.Text strong>
-                    {rule.basis === 'date_range' ? '累计目标' : '每期目标'} {display(target)}
+                    {rule.ceiling ? '每期参考上限' : rule.basis === 'date_range' ? '累计目标' : '每期目标'} {display(target)}
                   </Typography.Text>
                   {isAnnualFee && <Button type="link" size="small" disabled={saving} aria-expanded={showAnnualFeeConfirmation}
                     onClick={() => {
@@ -150,11 +150,14 @@ export function CardSpendProgress({ cardId, cardLabel, onClose }: { cardId: numb
                               {period.canConfirm ? isAnnualFee ? '暂无账单明细' : '暂无账单明细或银行确认' : '尚未开始'}
                             </Typography.Text>
                             : <Typography.Text>
-                              {remaining > 0 ? `还差 ${display(remaining)}`
+                              {rule.ceiling ? period.needsReview ? '流水已变化，请重新核对'
+                                : remaining > 0 ? '剩余 ' + display(remaining)
+                                  : (confirmed ?? estimate ?? 0) > target ? '已超出 ' + display((confirmed ?? estimate ?? 0) - target) : '已到上限'
+                                : remaining > 0 ? `还差 ${display(remaining)}`
                                 : isAnnualFee ? '估算达标' : confirmed !== null ? '银行确认已达标' : '估算已达标，待银行核对'}
                             </Typography.Text>}
                           {confirmed !== null && <Tag color={!isAnnualFee || confirmed >= target ? 'green' : undefined}>
-                            银行确认 {display(confirmed)}
+                            银行确认 {display(confirmed)}{period.confirmedOn && ` · ${period.confirmedOn}`}
                           </Tag>}
                         </Flex>
                         {byCount && period.lastTransactionOn && (

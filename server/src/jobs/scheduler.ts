@@ -80,6 +80,13 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   ]);
 }
 
+// 手动同步、确认截图及核对后按需执行，不增加定时轮询。升级期间由下一轮日常提醒补查。
+export async function checkRewardCeilings() {
+  if (isUpgradeBusinessBlocked()) return;
+  const events = await collectCardSpendReminderEvents(today(), true);
+  if (events.length && !isUpgradeBusinessBlocked()) await sendReminderEvents(events);
+}
+
 interface ReminderDelivery {
   type: string;
   refId: number;
@@ -112,6 +119,13 @@ async function sendReminderEvents(all: ReminderDelivery[]): Promise<{ pushed: nu
     for (const event of all) {
       if (event.channelType && event.channelType !== channel.type) continue;
       try {
+        // 首次同步直接越过两条线只发到顶，退款回落后也不补发过期的预警。
+        if (event.type.startsWith('cap_') && event.type.endsWith('_near')) {
+          const full = await prisma.notifyLog.findUnique({ where: { type_refId_fireDate_channel: {
+            type: event.type.replace(/_near$/, '_full'), refId: event.refId, fireDate: event.fireDate, channel: deliveryKey,
+          } } });
+          if (full) { result.skipped++; continue; }
+        }
         const log = await prisma.notifyLog.create({
           data: {
             type: event.type,

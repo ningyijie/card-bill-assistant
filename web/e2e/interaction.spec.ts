@@ -45,11 +45,12 @@ test('皮肤预览隔离、应用和明暗切换保留表单', async ({ page }) 
   await page.locator('.desktop-header-actions').getByText('深色', { exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-mode', 'dark');
   await expect(page.getByLabel('原密码', { exact: false })).toHaveValue('example-draft');
-  await page.screenshot({ path: '../.ui-fixture/screenshots/warm-desktop-dark-settings.png', fullPage: true });
-  await page.getByRole('menuitem', { name: '账单中心', exact: false }).click();
+  await page.getByRole('menuitem', { name: '账单', exact: false }).click();
   await expect(page.getByRole('dialog', { name: '有未保存的修改' })).toBeVisible();
   await page.getByRole('button', { name: '继续编辑' }).click();
   await expect(page.getByLabel('原密码', { exact: false })).toHaveValue('example-draft');
+  // Chrome 全页截图时可能将视口暂时置为 1×1。先验证未保存确认，避免截屏触发跨端表单重挂载。
+  await page.screenshot({ path: '../.ui-fixture/screenshots/warm-desktop-dark-settings.png', fullPage: true });
   expect(errors).toEqual([]);
 });
 
@@ -57,7 +58,7 @@ test('账单中心两端加载与卡片身份', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/bills');
   await expect(page.locator('html')).toHaveAttribute('data-skin', /@1.0.0/);
-  await expect(page.locator('[data-row-key="bill:101"]').getByText('卡尾 0988', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-row-key="bill:101"]').getByText('卡尾 0988 · 日常消费', { exact: true })).toBeVisible();
   await expect(page.locator('[data-row-key="bill:102"]').getByText('卡尾 2233', { exact: true })).toBeVisible();
   await fs.mkdir('../.ui-fixture/screenshots', { recursive: true });
   await page.screenshot({ path: '../.ui-fixture/screenshots/desktop-bills.png', fullPage: true });

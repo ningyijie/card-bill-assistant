@@ -353,7 +353,7 @@ function CardForm({
     </div>
   );
 
-  const actionTitle = annualFeeOnly ? '编辑年费' : initial ? '编辑卡片' : '新增卡片';
+  const actionTitle = annualFeeOnly ? '年费与消费跟踪' : initial ? '编辑卡片' : '新增卡片';
   const title = initial ? `${actionTitle} - ${cardDisplayLabel(initial)}` : actionTitle;
   const requestClose = () => {
     if (confirmLoading) return;
@@ -547,7 +547,7 @@ function CardForm({
             </details>}
           </Space>}
           <Form.Item name="annualFeePolicy" rules={[{ validator: validateAnnualFeePolicy }]}>
-            <CardAnnualFeeFields chargeDate={(
+            <CardAnnualFeeFields showTracking={annualFeeOnly} chargeDate={(
               <Form.Item name="annualFeeDate" label="年费收取日"
                 tooltip={billingEditable ? '也可由历史账单识别，并在年费出账前一期的还款日提醒'
                   : '也可由历史账单自动识别'}>
@@ -2061,6 +2061,20 @@ export default function Cards() {
     );
   };
 
+  // 从用卡进度进入与卡片管理相同的表单，消费规则只维护一份。
+  useEffect(() => {
+    const id = location.state?.editSpendCard;
+    if (!id || !rows.length) return;
+    const card = rows.find((item) => item.id === id);
+    if (card) {
+      setAnnualFeeOnly(true);
+      setEditing(card);
+    }
+    const next = { ...location.state };
+    delete next.editSpendCard;
+    navigate(location.pathname + location.search, { replace: true, state: next });
+  }, [location, rows, navigate]);
+
   const openEditing = (card: CardRow | null, feeOnly = false) => {
     if (groupModalKey && card) setGroupDetailCardId(card.id);
     setRevealed(null);
@@ -2144,6 +2158,10 @@ export default function Cards() {
         showBilling={card.businessRole !== 'secondary' && card.businessRole !== 'supplementary'}
         showBusinessRole={shouldShowBusinessRole(group.cards, plain)}
       />
+      <Space wrap size={4}>
+        <Button type="link" size="small" onClick={() => navigate('/use?cardId=' + card.id)}>本期进度</Button>
+        <Button type="link" size="small" onClick={() => navigate('/offers?cardId=' + card.id)}>查看优惠</Button>
+      </Space>
       {card.annualFeePolicy ? (
         <CardAnnualFeeSummary policy={card.annualFeePolicy} onEdit={() => openEditing(card, true)}
           onTrack={() => setAnnualFeeTrackingCardId(card.id)}

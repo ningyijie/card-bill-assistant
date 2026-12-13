@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { useLocation, useNavigate } from 'react-router';
 import { App, Button, Collapse, Radio, Space } from 'antd';
 import { Button as MobileButton } from 'antd-mobile';
+import { SpendHighlights, useHighlightSetting } from '../nas/SpendHighlights';
 import SettingSwitch from '../components/SettingSwitch';
 import {
   ExclamationCircleFilled,
@@ -358,6 +359,8 @@ interface PendingConfigPatch {
 }
 
 export default function Dashboard() {
+  const [showHighlights, setShowHighlights] = useHighlightSetting();
+  const [highlightsRevision, refreshHighlights] = useState(0);
   const navigate = useNavigate();
   const navigateFromFlow = useMobileFlowNavigation();
   const location = useLocation();
@@ -840,6 +843,7 @@ export default function Dashboard() {
   };
 
   const refreshAll = async () => {
+    refreshHighlights((value) => value + 1);
     const configTask =
       inFlightSavesRef.current === 0 && saveTimerRef.current == null
         ? refreshConfig({ freshAfterInFlight: true })
@@ -1356,6 +1360,10 @@ export default function Dashboard() {
         </Button>
       </div>
 
+      <div className="dm-row-between">
+        <span>用卡提醒 · 最多两条（本设备）</span>
+        <SettingSwitch aria-label="显示用卡提醒" checked={showHighlights} onChange={setShowHighlights} />
+      </div>
       <Radio.Group
         className={"dm-preset-grid" + (isMobile ? ' is-mobile' : '')}
         aria-label="首页模板"
@@ -1507,6 +1515,7 @@ export default function Dashboard() {
         />
       )}
 
+      {!customizing && showHighlights && <SpendHighlights key={highlightsRevision} hide={() => setShowHighlights(false)} />}
       {renderLayoutBody()}
     </div>
   );

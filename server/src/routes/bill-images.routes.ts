@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { afterSpendImport } from '../modules/bills/after-spend-import';
 import express, { Router, type Request } from 'express';
 import { z } from 'zod';
 import { ApiError, asyncHandler } from '../lib/errors';
@@ -68,12 +69,14 @@ router.post('/:id/bills', asyncHandler(async (req, res) => {
   const capture = getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id));
   if (capture.status !== 'ready') throw new ApiError(409, '截图仍在识别，请稍等');
   res.json(await saveScreenshotBill(screenshotBillSchema.parse(req.body)));
+  afterSpendImport();
 }));
 
 router.post('/:id/transactions', asyncHandler(async (req, res) => {
   const capture = getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id));
   if (capture.status !== 'ready') throw new ApiError(409, '截图仍在识别，请稍等');
   res.json(await saveUnbilledScreenshot(unbilledScreenshotSchema.parse(req.body)));
+  afterSpendImport();
 }));
 
 export default router;

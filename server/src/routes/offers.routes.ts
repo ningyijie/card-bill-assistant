@@ -9,6 +9,7 @@ import { extractOfferIntent, ollamaEnabled, resolveMerchantWithOllama } from '..
 import { cardProfileSchema, idSchema, offerQuerySchema, offerRecordSchema, offerWriteSchema, readCardProfile, readOfferRule } from '../modules/offers/rules';
 import { appliesToCard } from '../modules/offers/compare';
 import { loadBenefitCoverage, refreshHeldCardBenefits } from '../modules/offers/benefit-coverage';
+import { loadSpendHighlights } from '../modules/bills/card-spend-service';
 import { loadMonthlyBenefits, saveMonthlyBenefitSaving } from '../modules/offers/monthly-benefits';
 import { knownOfferMerchants, offerCatalog, rewardCards, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
 import { initialOfferSources, offerSourceStatus, offerSources, refreshCardProductSources, refreshOfferSource } from '../modules/offers/sources';
@@ -27,6 +28,10 @@ import { benefitOrder, benefitOrderSchema, saveBenefitOrder } from '../modules/o
 const router = Router();
 router.use(requireAuth);
 const benefitMonth = z.string().refine((value) => isValidYm(value) && value <= periodOf(today()), '请选择有效的月份');
+
+router.get('/spend-highlights', asyncHandler(async (_req, res) => {
+  res.json(await loadSpendHighlights());
+}));
 
 router.get('/monthly-benefits', asyncHandler(async (req, res) => {
   const { month } = z.object({ month: benefitMonth }).parse(req.query);
@@ -59,7 +64,7 @@ router.get('/benefit-coverage', asyncHandler(async (_req, res) => { res.json(awa
 router.post('/benefits/refresh', asyncHandler(async (_req, res) => { res.json(await refreshHeldCardBenefits()); }));
 
 async function lookup(query: z.infer<typeof offerQuerySchema>) {
-  const cards = await rewardCards();
+  const cards = (await rewardCards()).filter((card) => !query.cardId || card.id === query.cardId);
   const sources = initialOfferSources(query.merchant, cards);
   const attempts = await Promise.allSettled(sources.map(({ key }) => refreshOfferSource(key, 'initial')));
   const syncIssues = sources.filter((_, index) => attempts[index].status === 'rejected').map(({ name }) => name);

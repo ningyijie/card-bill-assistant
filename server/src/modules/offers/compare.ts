@@ -12,6 +12,7 @@ export interface RewardCard {
 }
 
 export interface SearchOffer {
+  blockedCardIds?: Set<number>;
   id: number;
   rule: RewardOfferInput;
   verifiedAt: string | null;
@@ -170,6 +171,7 @@ export function compareOffers(offers: SearchOffer[], cards: RewardCard[], query:
 
   const candidates = chosen.flatMap((offer) => cards
     .filter((card) => {
+      if (offer.blockedCardIds?.has(card.id)) return false;
       const state = offer.records.get(card.id);
       return appliesToCard(offer.rule, card) && state?.eligible !== false && state?.status !== 'used' && state?.remaining !== 0;
     })

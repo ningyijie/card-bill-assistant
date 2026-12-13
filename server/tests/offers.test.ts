@@ -45,6 +45,15 @@ describe('权益与活动', () => {
     expect(extractOfferIntent('周天喝喜茶', [], now)).toMatchObject({ date });
   });
 
+  it('单卡奖励封顶后只排除对应奖励，重新计算门槛并保留其他卡及同卡的其他活动', () => {
+    const capped = offer(1, { cardIds: [1, 2], threshold: 50, discount: { type: 'fixed', amount: 30 } });
+    capped.blockedCardIds = new Set([1]);
+    const answer = compareOffers([capped, offer(2, { threshold: 100 })], cards, { merchant: '海底捞', date });
+    expect(answer.results.map((item) => [item.offerId, item.card.id])).toEqual(expect.arrayContaining([[1, 2], [2, 1]]));
+    expect(answer.results).toHaveLength(2);
+    expect(answer.tiers).not.toContainEqual(expect.objectContaining({ cardId: 1, offerId: 1 }));
+  });
+
   it('没填预算时按门槛比较同商户已持有卡，跳过尚未生效或不可用券', () => {
     const rows = [offer(1, { threshold: 100, cities: ['北京市'] }), offer(2, { cardIds: [2], threshold: 200, discount: { type: 'fixed', amount: 50 } }),
       offer(3, { cardIds: [4] }), offer(4, { endsOn: '2026-11-21' }), offer(5, { startsOn: '2026-11-23' }),

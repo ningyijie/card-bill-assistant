@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import AboutSystemCard from '../components/AboutSystemCard';
 import { useDraftGuard } from '../lib/draftGuard';
 import SkinManager from '../skins/SkinManager';
@@ -647,6 +648,14 @@ export default function Settings() {
         style={mobileDestroyActive ? { display: 'none' } : undefined}
       >
         <Page title="系统设置">
+          <Card size="small" title="数据来源" style={{ marginBottom: 16 }}>
+            <Space wrap size="middle">
+              <Link to="/email">邮箱绑定</Link>
+              <Link to="/parsers">解析器中心</Link>
+              <Link to="/sources">活动来源</Link>
+              <Link to="/sources?tab=wechat-runs">公众号同步记录</Link>
+            </Space>
+          </Card>
           <MobilePullToRefresh onRefresh={refresh}>
             <div className="settings-grid">
               <div className="settings-grid-skins"><SkinManager /></div>

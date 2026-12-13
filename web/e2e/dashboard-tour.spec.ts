@@ -102,17 +102,17 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('2 / 4');
   await expect(tour).toContainText('账单中心');
-  await expectSpotlightAligned(page.getByRole('menuitem', { name: '账单中心' }));
+  await expectSpotlightAligned(page.getByRole('menuitem', { name: '账单' }));
 
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('3 / 4');
   await expect(tour).toContainText('账单明细');
-  await expectSpotlightAligned(page.getByRole('menuitem', { name: '账单明细' }));
+  await expectSpotlightAligned(page.getByRole('menuitem', { name: '账单' }));
 
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('4 / 4');
   await expect(tour).toContainText('卡片管理');
-  await expectSpotlightAligned(page.getByRole('menuitem', { name: '卡片管理' }));
+  await expectSpotlightAligned(page.getByRole('menuitem', { name: '卡片' }));
 
   await tour.getByRole('button', { name: '完成' }).click();
   await expect(tour).toHaveCount(0);
@@ -140,7 +140,7 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('2 / 2');
   await expect(tour).toContainText('更多功能');
-  await expectSpotlightAligned(page.locator('.adm-tab-bar-item').filter({ has: page.locator('[data-tour-id="tour-more"]') }));
+  await expectSpotlightAligned(page.locator('[data-tour-id="tour-more"]'));
   await tour.getByRole('button', { name: '完成' }).click();
 
   // 4. 手机端「更多」（方案 A 圆角分组列表）：浅色/深色切换、窄屏防溢出与四项子页面往返
@@ -168,11 +168,11 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
 
   await moreSection.getByRole('button', { name: '账单明细' }).click();
   await expect(page).toHaveURL(/\/transactions$/);
-  // 在 /transactions 页直接点底栏「更多」时，顶栏应切回「更多」且底栏激活「更多」
+  // 从明细打开设置与更多时，顶栏应显示返回按钮和标题
   await page.locator('[data-tour-id="tour-more"]').click();
   await expect(moreSection).toBeVisible();
-  await expect(page.locator('.mobile-nav-back-button')).toHaveCount(0);
-  await expect(page.locator('[data-tour-id="tour-more"]')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByLabel('返回', { exact: true })).toBeVisible();
+  await expect(page.getByText('设置与更多', { exact: true })).toBeVisible();
   await moreSection.getByRole('button', { name: '账单明细' }).click();
   await expect(page).toHaveURL(/\/transactions$/);
   await page.locator('.mobile-nav-back-button').click();

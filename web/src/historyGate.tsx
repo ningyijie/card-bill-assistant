@@ -204,6 +204,12 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
   return <HistoryGateContext.Provider value={value}>{children}</HistoryGateContext.Provider>;
 }
 
+// 用卡页复用现有的邮箱状态，不发起新的同步。
+export function useLastMailboxSync() {
+  const gate = useContext(HistoryGateContext);
+  return gate?.accounts.flatMap((account) => account.lastSyncAt ? [account.lastSyncAt] : []).sort().at(-1);
+}
+
 export function useHistoryGate() {
   const value = useContext(HistoryGateContext);
   if (!value) throw new Error('useHistoryGate 必须在 HistoryGateProvider 内使用');

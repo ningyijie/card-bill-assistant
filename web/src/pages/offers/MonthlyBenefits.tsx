@@ -2,8 +2,11 @@ import { useRef, useState } from 'react';
 import { Alert, Button, DatePicker, Flex, InputNumber, Modal, Segmented, Select, Space, Spin, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { api } from '../../api/client';
+import { useLastMailboxSync } from '../../historyGate';
+import { displayDate } from '../../lib/displayDate';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { formatMoney } from '../../lib/money';
+import { useDataChanged } from '../../lib/dataChanged';
 import { useResource } from '../../lib/useResource';
 import { LeftOutlined, PlusOutlined, RightOutlined } from '../../skins/icons';
 import { MonthlyProgress, type Benefit } from './MonthlyProgress';
@@ -99,22 +102,39 @@ function SavingEditor({ month, targets, savings, billRewards, initialKey, close,
   </Modal>;
 }
 
-export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers }: {
+export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers, params, updateParams, open }: {
   today: string; offers: CatalogOffer[]; cards: OfferCard[]; describe: (rule: OfferRule) => string;
   showCardOffers: (cardId?: number) => void;
+  params?: URLSearchParams; updateParams?: (query: URLSearchParams) => void;
+  open?: (to: string, cardId?: number) => void;
 }) {
+  const sync = useLastMailboxSync();
   const thisMonth = today.slice(0, 7);
-  const [month, setMonth] = useState(thisMonth);
-  const [cardId, setCardId] = useState<number>();
-  const [pane, setPane] = useState('savings');
+  const [local, setLocal] = useState(new URLSearchParams());
+  const search = params ?? local;
+  const monthParam = search.get('month') || '';
+  const month = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(monthParam) && monthParam >= '1970-01' && monthParam <= thisMonth
+    ? monthParam : thisMonth;
+  const cardId = Number(search.get('cardId')) || undefined;
+  const pane = search.get('pane') === 'savings' ? 'savings' : 'progress';
+  const update = (key: string, value?: string) => {
+    const next = new URLSearchParams(search);
+    if (value) next.set(key, value); else next.delete(key);
+    (updateParams ?? setLocal)(next);
+  };
+  const setMonth = (month: string) => update('month', month === thisMonth ? undefined : month);
   const [editing, setEditing] = useState<string | null>(null);
   const { data, loading, error, refresh } = useResource<Summary>(`/api/offers/monthly-benefits?month=${month}`);
+  useDataChanged(() => refresh());
   const matchesCard = (id: number | null) => cardId === undefined || cardId === id;
   const savings = data?.savings.filter((row) => matchesCard(row.cardId)) ?? [];
   const cardSavings = data?.cardSavings.filter((row) => matchesCard(row.cardId)) ?? [];
   const order = data?.progressOrder ?? [];
   const benefits = orderedBenefits(data?.rows ?? [], order).filter((row) => matchesCard(row.card.id));
-  const goals = data?.spendGoals?.filter((row) => matchesCard(row.card.id)) ?? [];
+  const allGoals = (data?.spendGoals ?? []).map((goal) => ({
+    ...goal, offerId: 'g' + goal.ruleId, title: goal.name,
+  }));
+  const goals = orderedBenefits(allGoals, order).filter((row) => matchesCard(row.card.id));
   const pending = savings.filter((row) => row.pendingAmount > 0).length;
   const targets = new Map<string, SavingTarget>(savings.map((row) => [keyOf(row), row]));
   for (const offer of offers) {
@@ -130,6 +150,10 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
   const changeMonth = (offset: number) => setMonth(monthStart.add(offset, 'month').format('YYYY-MM'));
 
   return <div className="monthly-benefits">
+    <Segmented block value={pane} onChange={(key) => update('pane', key)} options={[
+      { label: month === thisMonth ? '本期进度' : '当期进度', value: 'progress' },
+      { label: (month === thisMonth ? '本月实省' : '当月实省') + (pending ? ' · ' + pending + ' 待核对' : ''), value: 'savings' },
+    ]} />
     <div className="monthly-toolbar">
       <Flex gap={8} align="center">
         <Space.Compact>
@@ -142,28 +166,27 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
         {month !== thisMonth && <Button type="link" size="small" onClick={() => setMonth(thisMonth)}>回到本月</Button>}
       </Flex>
       <Select className="monthly-card-select" aria-label="按卡片筛选月度权益" showSearch optionFilterProp="label"
-        allowClear placeholder="全部卡片" value={cardId} onChange={setCardId}
+        allowClear placeholder="全部卡片" value={cardId} onChange={(id) => update('cardId', id ? String(id) : undefined)}
         options={cards.map((card) => ({ value: card.id, label: cardDisplayLabel(card) }))} />
       <Button type="primary" icon={<PlusOutlined />} disabled={!data || targets.size === 0} onClick={() => setEditing('')}>记录实省</Button>
     </div>
+    {pane === 'progress' && sync && <div className="monthly-secondary">
+      邮箱最近同步 {displayDate(sync, { time: true })} · 未出账交易可能尚未计入，可补充截图核对。
+    </div>}
     {loading && !data && <Spin />}
     {error && <Alert type="error" title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
     {data && <>
-      <SavingsOverview rows={cardSavings} month={month} />
-      <MonthlyGoals key={scope} goals={goals} current={month === thisMonth} onRefresh={refresh} />
-      <div className="monthly-switch">
-        <Segmented block value={pane} onChange={setPane} options={[
-          { label: pending ? `实省明细 · ${pending} 待核对` : '实省明细', value: 'savings' },
-          { label: `权益进度 · ${benefits.length}`, value: 'progress' },
-        ]} />
-      </div>
-      <div className="monthly-columns" data-pane={pane} key={`details:${scope}`}>
-        <MonthlySavings month={month} rows={cardSavings} savings={savings} entries={data.billRewardEntries}
+      {pane === 'savings' ? <>
+        <SavingsOverview rows={cardSavings} month={month} />
+        <MonthlySavings key={scope} month={month} rows={cardSavings} savings={savings} entries={data.billRewardEntries}
           edit={(row) => setEditing(keyOf(row))} />
+      </> : <div key={scope} className="monthly-columns">
+        <MonthlyGoals goals={goals} current={month === thisMonth} onRefresh={refresh} open={open}
+          benefits={benefits} sortControl={<BenefitOrder goals rows={allGoals} order={order} onSaved={refresh} />} />
         <MonthlyProgress rows={benefits} savings={savings} month={month} today={today}
           sortControl={<BenefitOrder rows={data.rows} order={order} onSaved={refresh} />}
           describe={describe} edit={setEditing} showCardOffers={() => showCardOffers(cardId)} />
-      </div>
+      </div>}
     </>}
     {editing !== null && data && <SavingEditor key={`${month}:${editing}`} month={month} initialKey={editing} savings={savings}
       billRewards={data.billRewardEntries} targets={[...targets.values()]} close={() => setEditing(null)} onSaved={() => { void refresh(); }} />}

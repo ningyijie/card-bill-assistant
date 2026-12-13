@@ -316,9 +316,9 @@ export function computeUnseenTourSteps(
     if (!seen.has('txs')) {
       steps.push({
         key: 'txs',
-        targetSelector: '[data-tour-id="tour-txs"]',
+        targetSelector: '[data-tour-id="tour-bills"]',
         title: '账单明细',
-        body: '按卡片、周期或关键词检索每一笔消费流水。',
+        body: '进入账单，点「账单明细」可按卡片、周期或关键词检索流水。',
       });
     }
     if (!seen.has('cards')) {
@@ -354,7 +354,7 @@ export function computeUnseenTourSteps(
         alsoMarks: ['txs'],
         targetSelector: '[data-tour-id="tour-more"]',
         title: '更多功能',
-        body: '账单明细检索、解析器与系统设置都收在这里。',
+        body: '点右上角齿轮管理数据来源、解析器与系统设置。',
       });
     }
     if (!seen.has('cards')) {

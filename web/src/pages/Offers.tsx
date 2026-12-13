@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useDataChanged } from '../lib/dataChanged';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Alert, App, Button, Card, Collapse, Empty, Flex, Form, Input, InputNumber, Modal, Select, Space, Spin, Switch, Tabs, Tag, Typography } from 'antd';
 import { api } from '../api/client';
 import type { CardSpendProgressResponse } from '../api/types';
@@ -128,7 +129,7 @@ function FavoriteCardProgress({ offer, card, state, follow }: {
     {ruleId && <Typography.Text type="secondary">
       {error ? '暂时无法读取消费进度' : !period ? '暂无可计算进度' : <>
         {period.startsOn} 至 {period.endsOn}
-        {period.remaining != null && ` · 还差 ${period.bankCount != null || period.estimatedCount != null
+        {track?.rule.ceiling ? ' · 请到用卡查看奖励余量' : period.remaining != null && ` · 还差 ${period.bankCount != null || period.estimatedCount != null
           ? `${period.remaining} 笔` : yuan(period.remaining)}`}
         {period.bankCount == null && period.bankAmount == null && ' · 账单估算'}
       </>}
@@ -157,7 +158,24 @@ export default function Offers() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const catalog = useResource<OfferCatalog>('/api/offers/catalog');
-  const [tab, setTab] = useState('ask');
+  const { pathname } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('tab');
+  const tab = pathname === '/use' ? 'monthly' : pathname === '/sources'
+    ? requested === 'wechat-runs' ? 'wechat-runs' : 'sources'
+    : requested && ['monthly', 'sources', 'wechat-runs','benefits','saved','manage','activities'].includes(requested)
+      ? requested : 'card-offers';
+  const sourcePage = tab === 'sources' || tab === 'wechat-runs';
+  const setTab = (key: string) => {
+    if (key === 'sources' || key === 'wechat-runs') navigate(key === 'sources' ? '/sources' : '/sources?tab=wechat-runs');
+    else if (key === 'monthly') navigate('/use');
+    else {
+      const next = new URLSearchParams();
+      if (!['card-offers', 'search', 'ask'].includes(key)) next.set('tab', key);
+      if (offerCard && !sourcePage && key !== 'manage') next.set('cardId', String(offerCard));
+      navigate('/offers' + (next.size ? '?' + next : ''));
+    }
+  };
   const sources = useResource<OfferSource[]>(tab === 'sources' ? '/api/offers/sources' : null);
   const cards = catalog.data?.cards ?? [];
   const library = catalog.data?.offers ?? [];
@@ -171,8 +189,14 @@ export default function Offers() {
   const [history, setHistory] = useState<CatalogOffer>();
   const [articleSource, setArticleSource] = useState<string>();
   const [wechatRunFilter, setWechatRunFilter] = useState<WechatRunFilter>();
-  const [offerCard, setOfferCard] = useState<number>();
-  const [benefitCard, setBenefitCard] = useState<number>();
+  const requestedCard = Number(params.get('cardId'));
+  const offerCard = Number.isSafeInteger(requestedCard) && requestedCard > 0 ? requestedCard : undefined;
+  const setOfferCard = (id?: number) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('cardId', String(id)); else next.delete('cardId');
+    setParams(next, { replace: true });
+  };
+
   const [cardSyncBusy, setCardSyncBusy] = useState(false);
   const [selectedTrackCards, setSelectedTrackCards] = useState<Record<number, number>>({});
   const selectedProduct = cards.find(({ id }) => id === offerCard)?.profile.product;
@@ -189,6 +213,7 @@ export default function Offers() {
   });
   const locking = useRef(false);
   const refresh = () => { void catalog.refresh(); };
+  useDataChanged(() => Promise.all([catalog.refresh(), sources.refresh()]));
   const lastQuery = useRef<OfferSearchResult['query'] | null>(null);
 
   async function lookup(values: OfferFilters & { text: string }, byQuestion: boolean) {
@@ -197,7 +222,8 @@ export default function Offers() {
     setError('');
     setBusy(true);
     setAnswer(undefined);
-    const { text, ...raw } = values;
+    const { text, ...rest } = values;
+    const raw = { ...rest, cardId: offerCard };
     const filters = Object.fromEntries(Object.entries(raw).filter(([, value]) => value != null && value !== ''));
     try {
       const data = byQuestion
@@ -205,6 +231,7 @@ export default function Offers() {
         : await api.get<OfferSearchResult>('/api/offers/search?' + new URLSearchParams({
           merchant: text.trim(), ...Object.fromEntries(Object.entries(filters).map(([key, value]) => [key, String(value)])),
         }));
+      if (!data?.query || !Array.isArray(data.results)) throw new Error('未取得查询结果，请稍后重试');
       lastQuery.current = data.query;
       setAnswer(data);
     } catch (reason) { setError(reason instanceof Error ? reason.message : '查询失败'); }
@@ -298,13 +325,12 @@ export default function Offers() {
     </div>;
   }
 
-  const searchForm = (byQuestion: boolean) => <Card className="offers-search-panel">
-    <Form<OfferFilters & { text: string }> layout="vertical" onFinish={(value) => void lookup(value, byQuestion)}>
-      <Form.Item name="text" label={byQuestion ? '你想买什么或去哪儿消费' : '商户名称或卡种'} rules={[{ required: true, whitespace: true }]}>
-        {byQuestion ? <Input.TextArea maxLength={240} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="比如：今晚吃海底捞，用哪张卡？" />
-          : <Input maxLength={80} placeholder="如 海底捞、华夏Safari" />}
+  const searchForm = () => <Card className="offers-search-panel">
+    <Form<OfferFilters & { text: string }> layout="vertical" onFinish={(value) => void lookup(value, value.text.length > 80 || /[？?，,]|怎么|优惠|划算|哪张|想|今晚|今天|明天|预算|去吃|用什么|能省/.test(value.text))}>
+      <Form.Item name="text" label="你想买什么或去哪儿消费" rules={[{ required: true, whitespace: true }]}>
+        <Input allowClear maxLength={240} placeholder="搜海底捞、华夏 Safari，或问「今晚吃火锅用哪张卡？」" />
       </Form.Item>
-      {byQuestion && catalog.data?.ollamaEnabled && <Typography.Paragraph type="secondary">复杂问法可由本地模型识别商户。</Typography.Paragraph>}
+      {catalog.data?.ollamaEnabled && <Typography.Text type="secondary">直接输入商户查本地优惠，复杂问句可由本地 AI 识别。</Typography.Text>}
       <Collapse size="small" items={[{ key: 'filters', label: '城市、日期、预算（选填）',
         children: <div className="offers-field-grid">
           <Form.Item name="city" label="城市"><Input maxLength={60} placeholder="如 北京" /></Form.Item>
@@ -315,21 +341,18 @@ export default function Offers() {
           <Form.Item name="channel" label="支付方式"><Select allowClear options={paymentOptions} /></Form.Item>
         </div>,
       }]} />
-      <Button className="offers-form-feedback" type="primary" htmlType="submit" loading={busy}>{byQuestion ? '查询划算方案' : '搜索优惠'}</Button>
+      <Button className="offers-form-feedback" type="primary" htmlType="submit" loading={busy}>查询划算方案</Button>
     </Form>
   </Card>;
 
+  const latestSync = sources.data?.flatMap((item) => item.lastSuccess ? [item.lastSuccess] : []).sort().at(-1);
+  const issues = sources.data?.filter((item) => item.error && item.enabled) ?? [];
   const items = [
-    { key: 'ask', label: '问 AI', children: tab === 'ask' ? searchForm(true) : null },
-    { key: 'search', label: '搜优惠', children: tab === 'search' ? searchForm(false) : null },
     { key: 'benefits', label: '我的权益', children: tab === 'benefits' && <Flex vertical gap={12}>
-      <BenefitCoverage cards={cards} offers={library} today={today} selected={benefitCard} onSelect={setBenefitCard} onSynced={refresh} />
+      <BenefitCoverage cards={cards} offers={library} today={today} selected={offerCard} onSelect={setOfferCard} onSynced={refresh} />
       {libraryCards(library.filter((item) => item.rule.kind === 'benefit'
-        && (benefitCard == null || item.applicableCardIds.includes(benefitCard))))}
+        && (offerCard == null || item.applicableCardIds.includes(offerCard))))}
     </Flex> },
-    { key: 'monthly', label: '月度权益', children: tab === 'monthly' &&
-      <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail}
-        showCardOffers={(id) => { setOfferCard(id); setTab('card-offers'); }} /> },
     { key: 'card-offers', label: '我的卡优惠', children: <Flex vertical gap={12}>
       <Flex justify="space-between" align="center" wrap gap={8}>
         <Space wrap>
@@ -341,18 +364,27 @@ export default function Offers() {
           }}>搜索此卡的社区优惠</Button>}
         </Space>
       </Flex>
-      {libraryCards(cardOffers, false, true)}
+      {libraryCards(cardOffers.filter((item) => tab !== 'activities' || item.rule.kind === 'activity'), false, true)}
     </Flex> },
-    { key: 'saved', label: '已收藏', children: libraryCards(library.filter((item) => item.review === 'ready' && item.records.some((row) => row.state.favorite)), true) },
+    { key: 'saved', label: '已收藏', children: libraryCards(library.filter((item) => item.review === 'ready' && item.records.some((row) => row.state.favorite && (!offerCard || offerCard === row.cardId))), true) },
     { key: 'manage', label: '维护活动', children: <Flex vertical gap={12}>
       {articleSource && <Space wrap>
         <Typography.Text>当前仅显示该公众号文章的活动</Typography.Text>
         <Button size="small" onClick={() => setArticleSource(undefined)}>查看全部活动</Button>
       </Space>}
-      {libraryCards(library.filter((item) => item.rule.kind === 'activity' && (!articleSource || item.rule.sourceUrl === articleSource)))}
+      {libraryCards(library.filter((item) => !articleSource || item.rule.sourceUrl === articleSource)
+        .sort((a, b) => Number(b.review === 'draft') - Number(a.review === 'draft')))}
     </Flex> },
     { key: 'sources', label: '活动来源', children: <Flex vertical gap={12}>
       {tab === 'sources' && <>
+        <Space wrap><Button onClick={() => navigate('/email')}>邮箱绑定</Button>
+          <Button onClick={() => navigate('/parsers')}>解析器中心</Button>
+          <Button type="link" onClick={() => navigate('/settings')}>通知与系统设置</Button></Space>
+        {sources.data && <Flex wrap gap={6} align="center">
+          <Typography.Text type="secondary">银行官网 · 已启用 {sources.data.filter((item) => item.enabled).length} 个来源
+            {latestSync ? ' · 最近成功 ' + displayDate(latestSync, { time: true }) : ' · 尚未同步'}</Typography.Text>
+          {issues.length > 0 && <Tag color="gold">{issues.length} 个异常 · {issues.map((item) => item.name).join('、')}</Tag>}
+        </Flex>}
         <WechatSubscriptions onImported={refresh} onHistory={(account, accountId) => {
           setWechatRunFilter({ source: 'weread', account, accountId }); setTab('wechat-runs');
         }} />
@@ -366,7 +398,7 @@ export default function Offers() {
       </Flex>
       {sources.error && <Alert type="error" title={sources.error} />}
       {sources.loading && <Spin />}
-      {sources.data?.map((source) => <Card key={source.key} size="small" title={source.name}>
+      {sources.data?.slice().sort((a, b) => Number(!!b.error) - Number(!!a.error)).map((source) => <Card key={source.key} size="small" title={source.name}>
         <Flex vertical gap={8}>
           <Space wrap>
             <Switch checked={source.enabled} disabled={Boolean(sourceBusy)} aria-label={`${source.name}自动同步`}
@@ -386,15 +418,43 @@ export default function Offers() {
         onReview={(url) => { setArticleSource(url); setTab('manage'); }} /> },
   ];
 
-  return <Page title="权益与活动">
+  const feedback = catalog.error && <Alert type="error" title={catalog.error}
+    action={<Button size="small" onClick={refresh}>重试</Button>} />;
+  if (tab === 'monthly') return <Page title="用卡">
+    {feedback}
+    <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail}
+      params={params} updateParams={(query) => setParams(query, { replace: query.get('pane') === params.get('pane') })}
+      open={(to, cardId) => navigate(to, cardId ? { state: { editSpendCard: cardId } } : undefined)}
+      showCardOffers={(id) => navigate(id ? '/offers?cardId=' + id : '/offers')} />
+  </Page>;
+  const manage = tab === 'manage';
+  const drafts = library.filter((item) => item.review === 'draft').length;
+  const filters = [
+    { key: 'card-offers', label: '全部' }, { key: 'benefits', label: '权益' },
+    { key: 'activities', label: '活动' }, { key: 'saved', label: '已收藏' },
+  ];
+  const content = items.find((item) => item.key === (tab === 'activities' ? 'card-offers' : tab))?.children;
+  return <Page title={sourcePage ? '数据来源' : manage ? '维护优惠' : '优惠'}>
     <Flex className="offers-page" vertical gap={14}>
-      <Space wrap>
-        <Button onClick={() => setEditor({ kind: 'benefit' })}>记录权益</Button>
-        <Button onClick={() => setEditor({ kind: 'activity' })}>新增活动</Button>
-      </Space>
-      {catalog.error && <Alert type="error" title={catalog.error} action={<Button size="small" onClick={refresh}>重试</Button>} />}
-      <Tabs activeKey={tab} onChange={(key) => { setTab(key); setError(''); setWechatRunFilter(undefined); }} items={items} />
-      {(tab === 'ask' || tab === 'search') && <>
+      {sourcePage ? <Tabs activeKey={tab} items={items.filter((item) => ['sources', 'wechat-runs'].includes(item.key))}
+        onChange={(key) => { setWechatRunFilter(undefined); setTab(key); }} /> : <>
+        {feedback}
+        {manage ? <Space wrap>
+          <Button onClick={() => setTab('card-offers')}>返回优惠</Button>
+          <Button onClick={() => setEditor({ kind: 'benefit' })}>记录权益</Button>
+          <Button onClick={() => setEditor({ kind: 'activity' })}>新增活动</Button>
+        </Space> : <>
+          {offerCard && (answer || tab === 'saved') && <Flex align="center" wrap gap={6}>
+            <Tag>仅看 {cards.filter((card) => card.id === offerCard).map(cardDisplayLabel).join('') || '所选卡片'}</Tag>
+            <Button size="small" onClick={() => { setOfferCard(); lastQuery.current = null; setAnswer(undefined); }}>查看全部卡片</Button>
+          </Flex>}
+          {searchForm()}
+          <Flex gap={6} wrap>
+            <Button size="small" onClick={() => { setArticleSource(undefined); setTab('manage'); }}>
+              {drafts ? '维护优惠 · ' + drafts + ' 待核对' : '维护优惠'}</Button>
+            <Button type="link" size="small" onClick={() => setTab('sources')}>数据来源</Button>
+            {answer && <Button size="small" onClick={() => { lastQuery.current = null; setAnswer(undefined); setError(''); }}>返回全部优惠</Button>}
+          </Flex>
         {error && <Alert type="error" title={error} />}
         {answer && <>
           <Typography.Title level={5} className="offers-results-title">{answer.query.merchant} · {answer.query.date}</Typography.Title>
@@ -423,6 +483,7 @@ export default function Offers() {
             ))}</div>
           ) : <Empty description={emptyReasons[answer.emptyReason ?? 'merchant']}>
             <Space wrap>
+              {drafts > 0 && <Button onClick={() => setTab('manage')}>检查 {drafts} 条待核对草稿</Button>}
               <Button onClick={() => setTab('sources')}>查看活动来源</Button>
               <Button onClick={() => setEditor({ kind: 'activity', merchant: answer.query.merchant })}>录入银行 App 中的活动</Button>
             </Space>
@@ -432,9 +493,16 @@ export default function Offers() {
             setEditor({ kind: 'activity', merchant, lead });
           }} />
         </>}
+        {!answer && !busy && <Tabs activeKey={tab} items={filters}
+          onChange={(key) => { setTab(key); setError(''); }} />}
+        </>}
+        {(manage || (!busy && !answer)) && content}
       </>}
       {editor && <OfferEditor offer={editor.offer} kind={editor.kind} merchant={editor.merchant} lead={editor.lead} cards={cards} library={library} close={() => setEditor(undefined)}
-        afterSave={(kind) => { refreshQuery(); setTab(kind === 'benefit' ? 'benefits' : 'manage'); }} />}
+        afterSave={(kind) => {
+          refresh(); lastQuery.current = null; setAnswer(undefined); setError('');
+          setTab(kind === 'benefit' ? 'benefits' : 'manage');
+        }} />}
       {record && <OfferRecordEditor target={record} close={() => setRecord(undefined)} saved={refreshQuery} />}
       {history && <OfferHistory offer={history} close={() => setHistory(undefined)} />}
       {archive && <Modal open title="归档这条活动？" onCancel={() => setArchive(undefined)} onOk={async () => {

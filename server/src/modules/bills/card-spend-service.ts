@@ -1,9 +1,13 @@
 import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/errors';
-import { today, ymd } from '../../lib/dates';
+import { monthlySpendGoal } from './monthly-spend';
+import { today, periodOf, ymd } from '../../lib/dates';
 import { buildAnnualFeeSpendEligibility, buildSpendProgress, readAnnualFeeSpendConfig, readSpendRules } from './card-spend-tracking';
 import type { SpendRule } from './card-spend-tracking';
 import { unbilledScreenshotFilter } from './screenshot-reconcile';
+
+// 记录核对时已导入的金额；流水有变时不再按过期的确认额推荐或推送。
+export const capSnapshotKey = (id: number, rule: string, period: string) => 'cap.' + id + '.' + rule + '.' + period;
 
 export async function spendCard(id: number) {
   const card = await prisma.card.findUnique({
@@ -37,11 +41,11 @@ export async function loadCardSpendProgress(id: number) {
   return { tracks, annualFee: buildAnnualFeeSpendEligibility(card.annualFeePolicy, tracks, now) };
 }
 
-export async function loadMonthlySpendTracks(ids: number[], now: Date) {
-  if (!ids.length) return [];
+export async function loadMonthlySpendTracks(ids: number[] | undefined, now: Date) {
+  if (ids && !ids.length) return [];
   const cards = await prisma.card.findMany({
-    where: { id: { in: ids }, hidden: false, status: 'active' },
-    select: { id: true, annualFeePolicy: true, statementDay: true, businessPrimaryId: true,
+    where: { ...(ids ? { id: { in: ids } } : {}), hidden: false, status: 'active' },
+    select: { id: true, bankName: true, nickname: true, displayLast4: true, annualFeePolicy: true, statementDay: true, businessPrimaryId: true,
       businessPrimary: { select: { statementDay: true } } },
   });
   const tracked = cards.flatMap((card) => {
@@ -49,13 +53,27 @@ export async function loadMonthlySpendTracks(ids: number[], now: Date) {
     return rules.length ? [{ card, rules }] : [];
   });
   async function load({ card, rules }: typeof tracked[number]) {
-    return { cardId: card.id, policy: card.annualFeePolicy, tracks: await loadSpendTracks(card, rules, now) };
+    const { id, bankName, nickname, displayLast4 } = card;
+    return { cardId: id, card: { id, bankName, nickname, displayLast4 }, policy: card.annualFeePolicy, tracks: await loadSpendTracks(card, rules, now) };
   }
   const result: Awaited<ReturnType<typeof load>>[] = [];
   for (let offset = 0; offset < tracked.length; offset += 4) {
     result.push(...await Promise.all(tracked.slice(offset, offset + 4).map(load)));
   }
   return result;
+}
+
+// 首页只读取消费规则，不扫描活动库和历史实省。
+export async function loadSpendHighlights(now = today()) {
+  const month = periodOf(now);
+  const groups = await loadMonthlySpendTracks(undefined, now);
+  return groups.flatMap(({ card, policy, tracks }) => tracks.flatMap((track) => {
+    const goal = monthlySpendGoal(track, policy, month, now);
+    if (!goal || goal.annualStatus) return [];
+    const rank = goal.stage === 'full' ? 0 : goal.stage === 'near' ? 1 : goal.priority ? 2
+      : goal.needsReview || (goal.bank == null && goal.estimate == null) ? 3 : null;
+    return rank == null ? [] : [{ card, ...goal, rank }];
+  })).sort((a, b) => a.rank - b.rank || a.endsOn.localeCompare(b.endsOn) || a.card.id - b.card.id).slice(0, 2);
 }
 
 export async function loadAnnualFeeOverview() {
@@ -106,7 +124,7 @@ export async function loadSpendTracks(
     knownStatementDates ?? (rules.some((rule) => rule.basis === 'statement_month')
       ? spendStatementDates(card.id, card.businessPrimaryId) : new Map<string, Date>()),
   ]);
-  return buildSpendProgress(
+  const tracks = buildSpendProgress(
     rules,
     transactions.map((row) => {
       const sharedPeriods = new Set(row.statementMailLog?.bills.filter((bill) => bill.currency === row.currency).map((bill) => bill.period));
@@ -117,4 +135,17 @@ export async function loadSpendTracks(
     confirmations.map((row) => ({ ...row, amount: Number(row.amount) })),
     now, card.businessPrimary?.statementDay ?? card.statementDay, statementDates,
   );
+  const snapshots = new Map(tracks.flatMap(({ rule, periods }) => rule.ceiling
+    ? periods.filter((p) => p.bankAmount != null).map((p) => [capSnapshotKey(card.id, rule.id, p.key), p] as const) : []));
+  if (snapshots.size) {
+    const stored = await prisma.appSetting.findMany({ where: { key: { in: [...snapshots.keys()] } } });
+    const byKey = new Map(stored.map((s) => [s.key, s.value]));
+    for (const [key, period] of snapshots) {
+      const [date, previous, amount] = byKey.get(key)?.split('|') ?? [];
+      period.confirmedOn = date || null;
+      period.needsReview = date ? previous !== String(period.estimatedAmount) || amount !== String(period.bankAmount)
+        : period.estimatedAmount != null && period.estimatedAmount !== period.bankAmount;
+    }
+  }
+  return tracks;
 }

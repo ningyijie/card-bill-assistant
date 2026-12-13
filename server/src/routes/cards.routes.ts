@@ -1,3 +1,4 @@
+import { afterSpendImport } from '../modules/bills/after-spend-import';
 import { Router } from 'express';
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client';
@@ -8,11 +9,11 @@ import { withValidPin } from '../modules/auth/auth.service';
 import { decrypt, encrypt } from '../lib/crypto';
 import { computeCycle } from '../modules/reminders/reminder.engine';
 import { lastPassedCycle, openMissingCycle } from '../modules/bills/ledger';
-import { fromYmd, isValidYmd, monthParts, today } from '../lib/dates';
+import { fromYmd, isValidYmd, monthParts, today, ymd } from '../lib/dates';
 import { allCardGroups, recomputePrimary } from '../lib/card-groups';
 import { reconcileUnfinishedPlaceholderCards } from '../lib/card-placeholders';
 import { annualFeeReviewStatuses, annualFeeSettlementModes, loadAnnualFeeTracking } from '../modules/bills/annual-fee-tracking';
-import { loadAnnualFeeOverview, loadCardSpendProgress, spendCard, spendStatementDates } from '../modules/bills/card-spend-service';
+import { capSnapshotKey, loadAnnualFeeOverview, loadCardSpendProgress, spendCard, spendStatementDates } from '../modules/bills/card-spend-service';
 import { cardProfileSchema, readCardProfile } from '../modules/offers/rules';
 import { manualOfficialFeeProfile, sameOfficialFee, startOfficialCardSync, visibleOfficialProfile } from '../modules/offers/official-card-sync';
 import {
@@ -46,7 +47,7 @@ const annualFeePolicySchema = z.object({
   annualFeeSpendRuleId: spendRuleIdSchema.optional(),
   monthlySpendReminder: z.boolean().optional(),
   pointsDeadline: spendDateSchema.optional(),
-}).refine((policy) => !policy.annualFeeSpendRuleId || policy.spendRules?.some((rule) => rule.id === policy.annualFeeSpendRuleId), {
+}).refine((policy) => !policy.annualFeeSpendRuleId || policy.spendRules?.some((rule) => !rule.ceiling && rule.id === policy.annualFeeSpendRuleId), {
   path: ['annualFeeSpendRuleId'],
   message: '请选择本卡已配置的消费跟踪规则',
 }).transform((policy) => Object.values(policy).some((value) => value !== undefined && value !== '') ? policy : null);
@@ -342,7 +343,24 @@ router.put('/:id/spend-progress/:ruleId', asyncHandler(async (req, res) => {
     .find((candidate) => candidate.key === periodKey);
   if (!period || fromYmd(period.startsOn) > now) throw new ApiError(400, '该统计期尚不可填写');
   const key = { cardId: id, ruleId, periodKey };
-  if (value === null) {
+  if (rule.ceiling) {
+    const snapshotKey = capSnapshotKey(id, ruleId, periodKey);
+    const current = (await loadCardSpendProgress(id)).tracks.find((t) => t.rule.id === ruleId)
+      ?.periods.find((p) => p.key === periodKey);
+    if (!current) throw new ApiError(409, '统计期已变更，请刷新');
+    const snapshot = [ymd(now), current.estimatedAmount === null ? 'null' : current.estimatedAmount, value].join('|');
+    await prisma.$transaction(async (tx) => {
+      if (value === null) {
+        await tx.cardSpendConfirmation.deleteMany({ where: key });
+        await tx.appSetting.deleteMany({ where: { key: snapshotKey } });
+      } else {
+        await tx.cardSpendConfirmation.upsert({ where: { cardId_ruleId_periodKey: key },
+          create: { ...key, amount: value }, update: { amount: value } });
+        await tx.appSetting.upsert({ where: { key: snapshotKey },
+          create: { key: snapshotKey, value: snapshot }, update: { value: snapshot } });
+      }
+    });
+  } else if (value === null) {
     await prisma.cardSpendConfirmation.deleteMany({ where: key });
   } else {
     await prisma.$executeRaw`
@@ -352,6 +370,7 @@ router.put('/:id/spend-progress/:ruleId', asyncHandler(async (req, res) => {
     `;
   }
   res.json({ ok: true });
+  if (rule.ceiling) afterSpendImport();
 }));
 
 // 详情（含历史账单）

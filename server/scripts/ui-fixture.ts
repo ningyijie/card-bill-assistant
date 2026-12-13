@@ -147,6 +147,8 @@ const delegates: Record<string, any> = {
       return true;
     })
     .map(b => ({ ...withCard(b), transactions: (include?.transactions || select?.transactions) ? transactions.filter(t => t.billId === b.id && t.description.includes('年费')) : undefined })), findUnique: async ({ where }: any) => { const bill = bills.find(bill => bill.id === where.id); return bill ? withCard(bill) : null; } },
+  annualFeeReview: { findMany: async () => [] },
+  cardSpendConfirmation: { findMany: async () => [] },
   billTransaction: {
     count: async ({ where }: any) => transactionMatch(where).length,
     findMany: async ({ where, orderBy, skip = 0, take = 100 }: any) => {
@@ -251,6 +253,7 @@ const delegates: Record<string, any> = {
 };
 // 未声明的数据库调用直接失败，绝不会退回真实数据库。
 (globalThis as any).prisma = new Proxy(delegates, { get(target, key: string) { if (!(key in target)) throw new Error('验收桩未定义数据库调用：' + key); return target[key]; } });
+const { loadSpendHighlights } = await import('../src/modules/bills/card-spend-service');
 const { default: dashboardRouter } = await import('../src/routes/dashboard.routes');
 const { default: settingsRouter } = await import('../src/routes/settings.routes');
 const { default: agendaRouter } = await import('../src/routes/agenda.routes');
@@ -317,7 +320,7 @@ app.post('/__fixture', (req, res) => {
   if ('failNext' in req.body) failNext = req.body.failNext;
   res.json({ ok: true });
 });
-app.get('/api/app', async (_req, res) => res.json({ name: '守候信用卡小管家', version: APP_VERSION, skin: await activeSkin() }));
+app.get('/api/app', async (_req, res) => res.json({ name: '守候信用卡小管家', version: APP_DISPLAY_VERSION, skin: await activeSkin() }));
 app.get('/api/upgrades/latest-result', (_req, res) => res.json(null));
 app.get('/api/setup/status', (_req, res) => res.json({ installed, dbOk: true, installedAt: installed ? '2026-01-01' : null, notificationProviders: listNotificationProviderDefinitions() }));
 app.post('/api/setup/install', async (req, res) => { installed = true; authed = false; delete stored['dashboard.cfg.tour']; if (req.body.skinId) await delegates.appSetting.upsert({ where: { key: 'appearance.skin' }, create: { value: JSON.stringify({ id: req.body.skinId, version: '1.0.0' }) }, update: { value: JSON.stringify({ id: req.body.skinId, version: '1.0.0' }) } }); res.json({ ok: true }); });
@@ -424,6 +427,7 @@ app.get('/api/reminders/upcoming', (_req, res) => res.json({ items: [
 ] }));
 app.post('/api/jobs/reminders/run', (_req, res) => res.json({ pushed: 4, skipped: 1, failed: 0 }));
 app.use('/api/dashboard', dashboardRouter);
+app.get('/api/offers/spend-highlights', async (_req, res) => res.json(await loadSpendHighlights()));
 let accounts = [{ id: 1, email: 'demo@example.test', imapHost: 'imap.example.test', imapPort: 993, tls: true, authUser: 'demo@example.test', enabled: true, lastUid: 1234, lastSyncAt: date(todayText), syncDaysBack: 90, createdAt: date('2025-01-01') }];
 const emptyHistory = () => ({ running: false, startedAt: null as any, finishedAt: null as any, total: 0, processed: 0, matched: 0, unmatched: 0, image: 0, errors: 0, error: null as string | null });
 let historyByAccount: Record<number, ReturnType<typeof emptyHistory>> = { 1: emptyHistory() };
@@ -502,4 +506,4 @@ const server = app.listen(fixturePort, '127.0.0.1', () => console.log('UI fixtur
 process.on('SIGINT', async () => { await vite?.close(); server.close(() => process.exit(0)); });
 // 暴露导出范本准备能力仅供本地验收脚本，不启动任何业务调度器。
 await skins.list();
-import { APP_VERSION } from '../src/version';
+import { APP_DISPLAY_VERSION } from '../src/version';
