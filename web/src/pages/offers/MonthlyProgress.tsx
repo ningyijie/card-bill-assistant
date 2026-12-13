@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, Empty, Flex, Segmented, Tag } from 'antd';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { displayDate } from '../../lib/displayDate';
@@ -6,15 +6,15 @@ import { formatMoney } from '../../lib/money';
 import { paymentChannels, type OfferRule } from './types';
 import { SavingBreakdown, type Saving, type SavingTarget } from './MonthlySavings';
 
-type Spend = { goal: number; byCount: boolean; bank: number | null; estimate: number | null;
+export type Spend = { goal: number; byCount: boolean; bank: number | null; estimate: number | null;
   basis?: 'calendar_month' | 'statement_month' | 'date_range'; currency?: string; startsOn?: string; endsOn?: string };
 export type Benefit = {
   offerId: number; title: string; card: SavingTarget['card']; rule: OfferRule; recommend: boolean;
-  progress: Spend | null;
+  progress: Spend | null; spendPriority?: boolean;
   cashback: { spend: number; earned: number; cap: number | null; rate: number; headroom: number | null } | null;
 };
 
-function SpendProgress({ spend, closed }: { spend: Spend; closed: boolean }) {
+export function SpendProgress({ spend, closed }: { spend: Spend; closed: boolean }) {
   const { bank, estimate, byCount, goal, currency, basis, startsOn, endsOn } = spend;
   const value = bank ?? estimate;
   const format = (n: number) => byCount ? `${n} 笔` : formatMoney(n, currency);
@@ -47,7 +47,7 @@ function BenefitItem({ row, saving, priority, expired, closed, edit, describe }:
   return <article className="monthly-benefit">
     <Flex align="center" gap={6} wrap>
       <span className="monthly-bank">{cardDisplayLabel(row.card)}</span>
-      {priority && <Tag color="blue">同渠道消费可优先用</Tag>}
+      {priority && <Tag color="blue">{row.spendPriority ? '达标前优先用' : '同渠道消费可优先用'}</Tag>}
       {expired && <Tag>已结束</Tag>}
     </Flex>
     <h4>{row.title}</h4>
@@ -77,7 +77,8 @@ function BenefitItem({ row, saving, priority, expired, closed, edit, describe }:
   </article>;
 }
 
-export function MonthlyProgress({ rows, savings, month, today, edit, describe, showCardOffers }: {
+export function MonthlyProgress({ rows, savings, month, today, edit, describe, showCardOffers, sortControl }: {
+  sortControl?: ReactNode;
   rows: Benefit[]; savings: Saving[]; month: string; today: string; edit: (key: string) => void;
   describe: (rule: OfferRule) => string; showCardOffers: () => void;
 }) {
@@ -90,7 +91,7 @@ export function MonthlyProgress({ rows, savings, month, today, edit, describe, s
     const expired = !!row.rule.endsOn && row.rule.endsOn < today;
     const closed = expired || !current || (!!progress?.endsOn && progress.endsOn < today);
     const below = !!progress && actual != null && actual < progress.goal;
-    const priority = !closed && !below && row.recommend;
+    const priority = !closed && (below ? !!row.spendPriority : row.recommend);
     return { row, priority, expired, closed, below };
   });
   const below = items.filter((item) => item.below && (!current || !item.closed));
@@ -98,7 +99,7 @@ export function MonthlyProgress({ rows, savings, month, today, edit, describe, s
   const visible = filter === 'below' ? below : filter === 'priority' ? priority : items;
   return <section className="monthly-panel monthly-progress" aria-label="权益进度">
     <Flex wrap gap={8} justify="space-between" align="center">
-      <h3>权益进度</h3>
+      <Flex gap={10} align="center"><h3>权益进度</h3>{sortControl}</Flex>
       {items.length > 0 && <Segmented size="small" value={filter} onChange={setFilter} options={[
         { label: `全部 ${items.length}`, value: 'all' },
         { label: `${current ? '待达标' : '未达标'} ${below.length}`, value: 'below' },

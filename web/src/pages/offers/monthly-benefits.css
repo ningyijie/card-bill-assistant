@@ -116,6 +116,40 @@
 .monthly-spend progress::-webkit-progress-value { background: var(--meter); border-radius: var(--radius); }
 .monthly-spend progress::-moz-progress-bar { background: var(--meter); border-radius: var(--radius); }
 
+.monthly-goals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.monthly-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.monthly-goal[data-priority="true"] {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  background: color-mix(in srgb, var(--primary) 3%, var(--surface));
+}
+.monthly-goal > :last-child { margin-top: auto; }
+.benefit-order-list { max-height: 55dvh; overflow-y: auto; }
+.benefit-order-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 4px;
+  border-top: 1px solid var(--border);
+  cursor: grab;
+}
+.benefit-order-row > :first-child { flex: 1 1 150px; overflow-wrap: anywhere; }
+.benefit-order-row:hover { background: var(--background); }
 .monthly-switch { display: none; }
 @container benefits (max-width: 1000px) {
   .monthly-columns { grid-template-columns: minmax(0, 1fr); }

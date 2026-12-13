@@ -3,7 +3,7 @@ import type { ScheduledTask } from 'node-cron';
 import { prisma } from '../lib/prisma';
 import { config } from '../config';
 import { today } from '../lib/dates';
-import { collectAnnualFeeReminderEvents, collectAnnualFeeSpendReminderEvents, collectTodayEvents } from '../modules/reminders/reminder.engine';
+import { collectAnnualFeeReminderEvents, collectCardSpendReminderEvents, collectTodayEvents } from '../modules/reminders/reminder.engine';
 import { syncAllEnabledAccounts } from '../modules/email/email.service';
 import { resolveNotificationChannels, sendNotificationChannelBatch } from '../notify/notification.service';
 import { getUpgradeRuntimeState, isUpgradeBusinessBlocked } from '../modules/upgrades/upgrade.runtime';
@@ -51,8 +51,8 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents, monthlyBenefitEvents] = await Promise.all([
     collectTodayEvents(),
     collectAnnualFeeReminderEvents(),
-    collectAnnualFeeSpendReminderEvents().catch(() => {
-      console.error('[job] 本次年费消费提醒读取失败');
+    collectCardSpendReminderEvents().catch(() => {
+      console.error('[job] 本次消费达标提醒读取失败');
       return [];
     }),
     collectOfferReminderEvents().catch(() => {

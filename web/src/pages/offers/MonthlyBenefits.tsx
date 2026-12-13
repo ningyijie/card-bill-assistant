@@ -7,12 +7,14 @@ import { formatMoney } from '../../lib/money';
 import { useResource } from '../../lib/useResource';
 import { LeftOutlined, PlusOutlined, RightOutlined } from '../../skins/icons';
 import { MonthlyProgress, type Benefit } from './MonthlyProgress';
+import { BenefitOrder, orderedBenefits } from './BenefitOrder';
+import { MonthlyGoals, type SpendGoal } from './MonthlyGoals';
 import { MonthlySavings, SavingsOverview, type BillReward, type CardSaving, type Saving, type SavingTarget } from './MonthlySavings';
 import type { CatalogOffer, OfferCard, OfferRule } from './types';
 import './monthly-benefits.css';
 
 type SavingMode = 'auto' | 'additional' | 'linked';
-type Summary = { month: string; savings: Saving[]; rows: Benefit[]; billRewardEntries: BillReward[]; cardSavings: CardSaving[] };
+type Summary = { month: string; progressOrder?: string[]; spendGoals?: SpendGoal[]; savings: Saving[]; rows: Benefit[]; billRewardEntries: BillReward[]; cardSavings: CardSaving[] };
 const yuan = (amount: number) => formatMoney(amount, 'CNY');
 const keyOf = ({ offerId, cardId }: SavingTarget) => `${offerId}:${cardId}`;
 
@@ -110,7 +112,9 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
   const matchesCard = (id: number | null) => cardId === undefined || cardId === id;
   const savings = data?.savings.filter((row) => matchesCard(row.cardId)) ?? [];
   const cardSavings = data?.cardSavings.filter((row) => matchesCard(row.cardId)) ?? [];
-  const benefits = data?.rows.filter((row) => matchesCard(row.card.id)) ?? [];
+  const order = data?.progressOrder ?? [];
+  const benefits = orderedBenefits(data?.rows ?? [], order).filter((row) => matchesCard(row.card.id));
+  const goals = data?.spendGoals?.filter((row) => matchesCard(row.card.id)) ?? [];
   const pending = savings.filter((row) => row.pendingAmount > 0).length;
   const targets = new Map<string, SavingTarget>(savings.map((row) => [keyOf(row), row]));
   for (const offer of offers) {
@@ -146,16 +150,18 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
     {error && <Alert type="error" title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
     {data && <>
       <SavingsOverview rows={cardSavings} month={month} />
+      <MonthlyGoals key={scope} goals={goals} current={month === thisMonth} onRefresh={refresh} />
       <div className="monthly-switch">
         <Segmented block value={pane} onChange={setPane} options={[
           { label: pending ? `实省明细 · ${pending} 待核对` : '实省明细', value: 'savings' },
           { label: `权益进度 · ${benefits.length}`, value: 'progress' },
         ]} />
       </div>
-      <div className="monthly-columns" data-pane={pane} key={scope}>
+      <div className="monthly-columns" data-pane={pane} key={`details:${scope}`}>
         <MonthlySavings month={month} rows={cardSavings} savings={savings} entries={data.billRewardEntries}
           edit={(row) => setEditing(keyOf(row))} />
         <MonthlyProgress rows={benefits} savings={savings} month={month} today={today}
+          sortControl={<BenefitOrder rows={data.rows} order={order} onSaved={refresh} />}
           describe={describe} edit={setEditing} showCardOffers={() => showCardOffers(cardId)} />
       </div>
     </>}

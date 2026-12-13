@@ -142,3 +142,23 @@ describe('消费达标跟踪', () => {
     });
   });
 });
+
+it('仅按当前未出账周期估算已核对的截图，跨年切换，正式账期覆盖预估', () => {
+  const rule = { ...statementRule, start: '2026-12' };
+  const now = fromYmd('2026-12-26');
+  const rows = [
+    transaction(1500, '2026-12-25', '', { statementPeriod: null, unbilledScreenshot: true }),
+    transaction(2600, '2026-12-26', '', { statementPeriod: null, unbilledScreenshot: true }),
+    transaction(1000, '2026-12-26', '', { statementPeriod: null }),
+    transaction(1200, '2026-12-26', '2026-12'),
+    transaction(500, '2026-12-27', '', { statementPeriod: null, unbilledScreenshot: true }),
+  ];
+  const [track] = buildSpendProgress([rule], rows, [], now, 25, new Map());
+  expect(track.periods).toMatchObject([
+    { label: '2026-12', estimatedAmount: 1200 },
+    { label: '2027-01', startsOn: '2026-12-26', endsOn: '2027-01-25', estimatedAmount: 2600 },
+  ]);
+  const [issued] = buildSpendProgress([rule], rows, [], fromYmd('2027-01-25'), 25,
+    new Map([['2027-01', fromYmd('2027-01-25')]]));
+  expect(issued.periods.at(-1)?.estimatedAmount).toBeNull();
+});

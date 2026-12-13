@@ -11,7 +11,7 @@ const prisma = vi.hoisted(() => ({
 const syncAllEnabledAccounts = vi.hoisted(() => vi.fn());
 const collectTodayEvents = vi.hoisted(() => vi.fn());
 const collectAnnualFeeReminderEvents = vi.hoisted(() => vi.fn());
-const collectAnnualFeeSpendReminderEvents = vi.hoisted(() => vi.fn());
+const collectCardSpendReminderEvents = vi.hoisted(() => vi.fn());
 const resolveNotificationChannels = vi.hoisted(() => vi.fn());
 const sendNotificationChannelBatch = vi.hoisted(() => vi.fn());
 const collectOfferReminderEvents = vi.hoisted(() => vi.fn());
@@ -20,7 +20,7 @@ const collectMonthlyBenefitReminder = vi.hoisted(() => vi.fn());
 vi.mock('../src/lib/prisma', () => ({ prisma }));
 vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts }));
 vi.mock('../src/modules/reminders/reminder.engine', () => ({
-  collectTodayEvents, collectAnnualFeeReminderEvents, collectAnnualFeeSpendReminderEvents,
+  collectTodayEvents, collectAnnualFeeReminderEvents, collectCardSpendReminderEvents,
 }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents }));
 vi.mock('../src/modules/offers/monthly-benefits', () => ({ collectMonthlyBenefitReminder }));
@@ -36,7 +36,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     vi.clearAllMocks();
     syncAllEnabledAccounts.mockResolvedValue(undefined);
     collectAnnualFeeReminderEvents.mockResolvedValue([]);
-    collectAnnualFeeSpendReminderEvents.mockResolvedValue([]);
+    collectCardSpendReminderEvents.mockResolvedValue([]);
     collectOfferReminderEvents.mockResolvedValue([]);
     collectMonthlyBenefitReminder.mockResolvedValue([]);
     collectTodayEvents.mockResolvedValue({
@@ -95,7 +95,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     await runSchedulerTick(new Date(2026, 7, 24, 10, 30));
     expect(syncAllEnabledAccounts).not.toHaveBeenCalled();
     expect(collectTodayEvents).not.toHaveBeenCalled();
-    expect(collectAnnualFeeSpendReminderEvents).not.toHaveBeenCalled();
+    expect(collectCardSpendReminderEvents).not.toHaveBeenCalled();
     expect(prisma.notifyLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'annual_fee_apply', refId: 42, fireDate }),
     });
@@ -107,7 +107,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     resolveNotificationChannels.mockResolvedValue([{ type: 'bark', name: 'Bark', enabled: true, config: {} }]);
     const event = { type: 'annual_fee_spend', refId: 42, fireDate: new Date('2026-10-31T16:00:00.000Z'),
       title: '11月年费减免消费进度', body: '本月账单估算还差 500 元' };
-    collectAnnualFeeSpendReminderEvents.mockResolvedValue([event]);
+    collectCardSpendReminderEvents.mockResolvedValue([event]);
     const seen = new Set<string>();
     prisma.notifyLog.create.mockImplementation(async ({ data }) => {
       const key = [data.type, data.refId, data.fireDate.toISOString(), data.channel].join('/');
@@ -121,7 +121,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
       [{ title: event.title, body: event.body }]);
     prisma.notifyLog.updateMany.mockResolvedValueOnce({ count: 0 });
     expect(await runDailyReminderJob()).toEqual({ pushed: 0, skipped: 1, failed: 0 });
-    collectAnnualFeeSpendReminderEvents.mockResolvedValue([{ ...event, fireDate: new Date('2026-11-30T16:00:00.000Z') }]);
+    collectCardSpendReminderEvents.mockResolvedValue([{ ...event, fireDate: new Date('2026-11-30T16:00:00.000Z') }]);
     expect(await runDailyReminderJob()).toEqual({ pushed: 1, skipped: 0, failed: 0 });
     expect(sendNotificationChannelBatch).toHaveBeenCalledTimes(2);
   });

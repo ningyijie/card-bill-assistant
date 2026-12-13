@@ -153,6 +153,10 @@ export function CardSpendRuleEditor({ rule, onChange, annualFee = false, draft =
       {annualFee ? (
         <Collapse ghost size="small" items={[{ key: 'details', label: '更多消费设置', children: details }]} />
       ) : details}
+      {!annualFee && !range && <Checkbox checked={rule.monthlyReminder !== false}
+        onChange={(event) => update({ monthlyReminder: event.target.checked ? undefined : false })}>
+        {rule.basis === 'statement_month' ? '出账日' : '月底'}前 3 天起，未达标或缺少明细时提醒一次
+      </Checkbox>}
     </>
   );
 }

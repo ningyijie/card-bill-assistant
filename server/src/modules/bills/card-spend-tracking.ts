@@ -11,6 +11,7 @@ export const spendCountSchema = z.number().int().min(0).max(100_000);
 const positiveAmount = spendAmountSchema.refine((value) => value >= 0.01, '目标金额至少为 0.01');
 const ruleFields = {
   id: spendRuleIdSchema,
+  monthlyReminder: z.boolean().optional(),
   name: z.string().trim().min(1, '请填写跟踪名称').max(48),
   currency: z.string().regex(/^[A-Z]{3}$/, '请输入三位币种代码'),
   cashback: z.object({
@@ -56,6 +57,7 @@ interface SpendTransaction {
   description: string;
   transactionDate: Date | null;
   statementPeriod: string | null;
+  unbilledScreenshot?: boolean;
 }
 
 interface SpendPeriod {
@@ -76,6 +78,13 @@ function monthEnd(period: string, day: number): Date {
   return fromYmd(`${period}-${String(Math.min(day, lastDayOfMonth(year, month))).padStart(2, '0')}`);
 }
 
+export function currentStatementPeriod(now: Date, statementDay: number, dates: ReadonlyMap<string, Date>) {
+  const month = periodOf(now);
+  const end = (key: string) => dates.get(key) ?? monthEnd(key, statementDay);
+  const label = ymd(now) > ymd(end(month)) ? monthOffset(month, 1) : month;
+  return { label, startsOn: ymd(addDays(end(monthOffset(label, -1)), 1)), endsOn: ymd(end(label)) };
+}
+
 export function spendPeriods(
   rule: SpendRule,
   now: Date,
@@ -91,7 +100,7 @@ export function spendPeriods(
   const statementEnd = (period: string) => statementDates.get(period) ?? monthEnd(period, statementDay);
   const calendarMonth = periodOf(now);
   const statement = rule.basis === 'statement_month';
-  const current = statement && now > statementEnd(calendarMonth) ? monthOffset(calendarMonth, 1) : calendarMonth;
+  const current = statement ? currentStatementPeriod(now, statementDay, statementDates).label : calendarMonth;
   // 尚未开始时显示首期，方便核对跟踪起点。已结束的规则停在截止月。
   const elapsed = current < rule.start ? rule.start : current;
   const last = rule.end && rule.end < elapsed ? rule.end : elapsed;
@@ -143,13 +152,18 @@ export function buildSpendProgress(
   const estimatesByMonth = new Map<string, SpendTotal>();
   const totalsByDate = new Map<string, Map<string, SpendTotal>>();
   const todayText = ymd(now);
+  const open = currentStatementPeriod(now, statementDay, statementDates);
   for (const transaction of transactions) {
     const cents = estimatedCents(transaction);
     const date = transaction.transactionDate ? ymd(transaction.transactionDate) : null;
+    // 未出账截图只预估尚无正式账单的当前期。正式交易始终按银行账期归属。
+    const pending = transaction.unbilledScreenshot && date && date >= open.startsOn && date <= todayText
+      && !statementDates.has(open.label);
+    const statement = transaction.statementPeriod ?? (pending ? open.label : null);
     // 金额按入账币种分开，笔数按本卡全部已导入的消费累计。
     for (const scope of [transaction.currency, 'count']) {
-      if (transaction.statementPeriod) {
-        addTotal(estimatesByMonth, `statement_month:${transaction.statementPeriod}:${scope}`, cents, date);
+      if (statement) {
+        addTotal(estimatesByMonth, `statement_month:${statement}:${scope}`, cents, date);
       }
       if (date) {
         addTotal(estimatesByMonth, `calendar_month:${date.slice(0, 7)}:${scope}`, cents, date);

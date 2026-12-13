@@ -7,10 +7,10 @@ const db = vi.hoisted(() => ({
   billTransaction: { findMany: vi.fn() }, rewardOffer: { findUnique: vi.fn() }, $executeRaw: vi.fn(),
 }));
 const service = vi.hoisted(() => ({ offerCatalog: vi.fn(), rewardCards: vi.fn() }));
-const loadCardSpendProgress = vi.hoisted(() => vi.fn());
+const loadMonthlySpendTracks = vi.hoisted(() => vi.fn());
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 vi.mock('../src/modules/offers/service', () => service);
-vi.mock('../src/modules/bills/card-spend-service', () => ({ loadCardSpendProgress }));
+vi.mock('../src/modules/bills/card-spend-service', () => ({ loadMonthlySpendTracks }));
 
 import { cardProductSources, parseCardProductPage } from '../src/modules/offers/card-product-sources';
 import { collectMonthlyBenefitReminder, loadMonthlyBenefits, monthlyCashbackEstimate,
@@ -28,8 +28,9 @@ beforeEach(() => {
   service.offerCatalog.mockResolvedValue({ cards: [card], offers: offers.map((item, id) => ({ ...item, id: id + 1,
     sourceKey: item.key, applicableCardIds: [12], records: [] })) });
   service.rewardCards.mockResolvedValue([card]);
-  loadCardSpendProgress.mockResolvedValue({ tracks: [{ rule: { basis: 'calendar_month', metric: 'count', count: 10,
-    cashback: { rate: 1, cap: 100 } }, periods: [{ label: '2026-12', estimatedCount: 8 }] }] });
+  loadMonthlySpendTracks.mockResolvedValue([{ cardId: card.id, tracks: [{ rule: { id: 'tourism',
+    basis: 'calendar_month', metric: 'count', count: 10, cashback: { rate: 1, cap: 100 } },
+    periods: [{ label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31', estimatedCount: 8, remaining: 2 }] }] }]);
   db.cardOfferSaving.findMany.mockResolvedValue([{ offerId: 2, cardId: 12, offer: { title: '县域商户立减' }, card, amount: 20 }]);
   db.billTransaction.findMany.mockResolvedValue([{ cardId: 12, amount: 5000, description: '财付通-商户', transactionDate: fromYmd(day) }]);
 });
@@ -69,7 +70,10 @@ it('使用卡片已有的自然月门槛，实省统计仅累计已经记录的�
   expect(await collectMonthlyBenefitReminder(fromYmd(day))).toEqual([]);
   const [reminder] = await collectMonthlyBenefitReminder(fromYmd('2026-12-28'));
   expect(reminder).toMatchObject({ fireDate: fromYmd('2026-12-31'), channelType: 'bark' });
-  expect(reminder.body).toContain('距离门槛还差 2 笔');
+  expect(summary.spendGoals).toMatchObject([{ ruleId: 'tourism', remaining: 2, priority: true }]);
+  expect(summary.rows[0].spendPriority).toBe(true);
+  expect(reminder.body).not.toContain('距离门槛还差'); // 独立的达标提醒负责推送差额
+  expect(reminder.body).toContain('估算已累计 ¥50.00');
   expect(reminder.body).toContain('本月已记录实省 ¥20.00');
 });
 
@@ -79,8 +83,9 @@ it('优先用和月末提醒排除已用、次数耗尽、过期和资格不足�
   service.offerCatalog.mockResolvedValue({ cards: [card], offers: states.map((state, id) => ({
     ...offers[0], id: id + 1, sourceKey: offers[0].key, applicableCardIds: [12], records: [{ cardId: 12, state }],
   })) });
-  loadCardSpendProgress.mockResolvedValue({ tracks: [{ rule: { basis: 'calendar_month', metric: 'count', count: 10,
-    cashback: { rate: 1, cap: 100 } }, periods: [{ label: '2026-12', estimatedCount: 10 }] }] });
+  loadMonthlySpendTracks.mockResolvedValue([{ cardId: card.id, tracks: [{ rule: { id: 'tourism',
+    basis: 'calendar_month', metric: 'count', count: 10, cashback: { rate: 1, cap: 100 } },
+    periods: [{ label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31', estimatedCount: 10, remaining: 0 }] }] }]);
   const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
   expect(summary.rows).toHaveLength(5);
   expect(summary.rows.filter((row) => row.recommend).map((row) => row.offerId)).toEqual([1]);
@@ -163,4 +168,30 @@ it('可核对下月入账的部分金额，换成邮件账单后沿用关联并�
   await expect(saveMonthlyBenefitSaving(1, 12, '2026-12', 35, [entry.key])).rejects.toThrow('账单入账记录已变化');
   const missing = await loadMonthlyBenefits('2026-12', fromYmd(day));
   expect(missing.savings).toMatchObject([{ countedAmount: 0, pendingAmount: 35 }]);
+});
+
+it('不依赖优惠库，优先列出临近截止的账单月和自然月，缺明细与已满足年费条件不催消费', async () => {
+  const second = { ...card, id: 15, nickname: '另一张卡' };
+  service.offerCatalog.mockResolvedValue({ cards: [card, second], offers: [] });
+  const base = { basis: 'calendar_month', name: '消费条件', currency: 'CNY', amount: 5000, consecutive: 2 };
+  const december = { label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31',
+    estimatedAmount: 4500, bankAmount: null, remaining: 500 };
+  const fee = 'f'.repeat(24);
+  loadMonthlySpendTracks.mockResolvedValue([
+    { cardId: card.id, policy: { waiver: 'spend', annualFeeSpendRuleId: fee }, tracks: [
+      { rule: { ...base, id: fee }, periods: [december], estimatedStreak: 2, bankStreak: 0, billEstimateStreak: 2 },
+      { rule: { ...base, id: 'calendar' }, periods: [december] },
+      { rule: { ...base, id: 'unknown' }, periods: [{ ...december, remaining: null, estimatedAmount: null }] },
+    ] },
+    { cardId: second.id, tracks: [{ rule: { ...base, basis: 'statement_month', id: 'statement' },
+      periods: [{ ...december, startsOn: '2026-11-30', endsOn: '2026-12-29', bankAmount: 4800, remaining: 200 }] }] },
+  ]);
+  const { rows, spendGoals } = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(rows).toEqual([]);
+  expect(spendGoals).toMatchObject([
+    { card: { id: 15 }, priority: true, remaining: 200, bank: 4800, endsOn: '2026-12-29' },
+    { card: { id: 12 }, priority: true, ruleId: 'calendar', remaining: 500 },
+    { priority: false, remaining: null },
+    { priority: false, annualStatus: '连续消费估算已达标' },
+  ]);
 });

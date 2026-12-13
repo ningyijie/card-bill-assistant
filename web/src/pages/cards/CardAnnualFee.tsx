@@ -211,13 +211,13 @@ export function CardAnnualFeeFields({ id, value, onChange, chargeDate }: {
                 </Form.Item>
               ) }]} />
             )}
-            {annualRule?.basis === 'calendar_month' && policy.charge !== 'free' && (
+            {annualRule && annualRule.basis !== 'date_range' && policy.charge !== 'free' && (
               <Flex vertical gap={4}>
                 <Checkbox checked={policy.monthlySpendReminder !== false}
                   onChange={(event) => update({ monthlySpendReminder: event.target.checked ? undefined : false })}>
-                  月底手机提醒
+                  {annualRule.basis === 'statement_month' ? '出账日前手机提醒' : '月底手机提醒'}
                 </Checkbox>
-                <Typography.Text type="secondary">月底前 3 天起，通过已启用的通知渠道发送一次。</Typography.Text>
+                <Typography.Text type="secondary">{annualRule.basis === 'statement_month' ? '出账日' : '月底'}前 3 天起，通过已启用的通知渠道发送一次。</Typography.Text>
               </Flex>
             )}
           </Card>
@@ -290,8 +290,9 @@ export function CardAnnualFeeSummary({ policy, onEdit, onTrack, onSpendProgress 
       </div>
       {labels && <Typography.Text type="secondary">{labels}</Typography.Text>}
       {policy.settlement && <div>{annualFeeSettlementLabels[policy.settlement]}</div>}
-      {spendRule?.basis === 'calendar_month' && spendRule.metric !== 'count' && (
-        <div>连续 {spendRule.consecutive ?? 1} 个自然月，每月消费至少 {formatMoney(spendRule.amount, spendRule.currency)}</div>
+      {spendRule && spendRule.basis !== 'date_range' && (
+        <div>连续 {spendRule.consecutive ?? 1} 个{spendBasisLabels[spendRule.basis]}，每月消费至少 {spendRule.metric === 'count'
+          ? `${spendRule.count} 笔` : formatMoney(spendRule.amount, spendRule.currency)}</div>
       )}
       {countText && <div>{countText}</div>}
       {pointsText && (

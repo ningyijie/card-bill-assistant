@@ -147,6 +147,7 @@ export type CardSpendBasis = 'statement_month' | 'calendar_month' | 'date_range'
 
 export interface CardSpendRuleFields {
   id: string;
+  monthlyReminder?: boolean;
   name: string;
   basis: CardSpendBasis;
   currency: string;

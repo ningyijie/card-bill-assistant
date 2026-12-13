@@ -170,3 +170,15 @@ describe('卡片年费进度', () => {
     expect(screen.getByRole('button', { name: '确认金额' })).toBeTruthy();
   });
 });
+
+it('独立消费规则和账单月年费分别设置提醒', async () => {
+  const annual = { ...countRule, id: 'a'.repeat(24), name: '账单月年费', basis: 'statement_month' as const };
+  const value: CardAnnualFeePolicy = { waiver: 'spend', annualFeeSpendRuleId: annual.id, spendRules: [annual, countRule] };
+  const onChange = vi.fn();
+  render(<CardAnnualFeeFields value={value} onChange={onChange} />);
+  fireEvent.click(screen.getByRole('checkbox', { name: '出账日前手机提醒' }));
+  expect(onChange).toHaveBeenCalledWith({ ...value, monthlySpendReminder: false });
+  fireEvent.click(screen.getByText('其他消费跟踪'));
+  fireEvent.click(await screen.findByRole('checkbox', { name: /月底前 3 天起，未达标/ }));
+  expect(onChange).toHaveBeenLastCalledWith({ ...value, spendRules: [annual, { ...countRule, monthlyReminder: false }] });
+});

@@ -21,7 +21,8 @@ import { communitySearchSettings, communitySearchStatus, searchCommunityOffers, 
 import { communityDailyStatus, configureCommunityDaily, refreshCommunityDaily } from '../modules/offers/community-daily';
 import { apifySchedule, apifySettings, apifyStatus, refreshApifyXiaohongshu, saveApifySchedule, setApifyToken } from '../modules/offers/apify-xiaohongshu';
 import { withTransactionRetry } from '../parsers/pipeline';
-import { requireAuth } from './middleware';
+import { requireAuth, type AuthedRequest } from './middleware';
+import { benefitOrder, benefitOrderSchema, saveBenefitOrder } from '../modules/offers/benefit-order';
 
 const router = Router();
 router.use(requireAuth);
@@ -29,7 +30,16 @@ const benefitMonth = z.string().refine((value) => isValidYm(value) && value <= p
 
 router.get('/monthly-benefits', asyncHandler(async (req, res) => {
   const { month } = z.object({ month: benefitMonth }).parse(req.query);
-  res.json(await loadMonthlyBenefits(month));
+  const [summary, progressOrder] = await Promise.all([
+    loadMonthlyBenefits(month), benefitOrder((req as AuthedRequest).adminId!),
+  ]);
+  res.json({ ...summary, progressOrder });
+}));
+
+router.put('/monthly-benefits/order', asyncHandler(async (req, res) => {
+  const { order } = benefitOrderSchema.parse(req.body);
+  await saveBenefitOrder((req as AuthedRequest).adminId!, order);
+  res.json({ ok: true });
 }));
 
 router.put('/monthly-benefits/:offerId/:cardId', asyncHandler(async (req, res) => {

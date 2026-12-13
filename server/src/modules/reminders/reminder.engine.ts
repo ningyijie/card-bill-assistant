@@ -17,8 +17,9 @@ import {
 } from '../../lib/dates';
 import { computeRuleCycle, openMissingCycle } from '../bills/ledger';
 import { loadAnnualFeeTracking, needsAnnualFeeAction } from '../bills/annual-fee-tracking';
-import { loadSpendTracks } from '../bills/card-spend-service';
-import { buildAnnualFeeSpendEligibility, readAnnualFeeSpendConfig, readSpendRules } from '../bills/card-spend-tracking';
+import { loadSpendTracks, spendStatementDates } from '../bills/card-spend-service';
+import { monthlyRuleSettings, monthlySpendGoal } from '../bills/monthly-spend';
+import { buildAnnualFeeSpendEligibility, currentStatementPeriod, readSpendRules } from '../bills/card-spend-tracking';
 import { occurrenceToView, type CustomOccurrenceLike } from './custom-occurrences';
 
 /** 卡档案的最小结构（便于纯函数测试与复用） */
@@ -594,11 +595,10 @@ function annualFeePointsAdvice(points: AnnualFeeEligibility['points']): string |
   return '可在银行 App 核对积分余额和抵扣条件。';
 }
 
-export async function collectAnnualFeeSpendReminderEvents(now: Date = today()) {
+export async function collectCardSpendReminderEvents(now: Date = today()) {
   const { year, month } = monthParts(now);
-  const lastDay = lastDayOfMonth(year, month);
-  if (lastDay - dayOf(now) > 3) return [];
-
+  const nearMonthEnd = lastDayOfMonth(year, month) - dayOf(now) <= 3;
+  const through = ymd(addDays(now, 3));
   const monthKey = periodOf(now);
   const cards = await prisma.card.findMany({
     where: { hidden: false, status: 'active', annualFeePolicy: { not: Prisma.AnyNull } },
@@ -606,46 +606,57 @@ export async function collectAnnualFeeSpendReminderEvents(now: Date = today()) {
       businessPrimaryId: true, businessPrimary: { select: { statementDay: true } } },
     orderBy: { id: 'asc' },
   });
-  const fireDate = fromYmd(`${monthKey}-01`);
-  const title = `${month}月年费减免消费进度`;
   const events: { type: string; refId: number; title: string; body: string; fireDate: Date }[] = [];
   for (const card of cards) {
-    const policy = readAnnualFeeSpendConfig(card.annualFeePolicy);
-    if (!policy?.annualFeeSpendRuleId || policy.charge === 'free' || policy.monthlySpendReminder === false) continue;
-    const rule = readSpendRules(card.annualFeePolicy).find((candidate) => candidate.id === policy.annualFeeSpendRuleId);
-    if (!rule || rule.basis !== 'calendar_month' || rule.start > monthKey || (rule.end && rule.end < monthKey)) continue;
-
-    const tracks = await loadSpendTracks(card, [rule], now).catch(() => {
-      console.error(`[job] 卡片 ${card.id} 的年费消费进度读取失败`);
-      return [];
-    });
-    const period = tracks[0]?.periods.at(-1);
-    if (!period || period.label !== monthKey) continue;
-    const eligibility = buildAnnualFeeSpendEligibility(card.annualFeePolicy, tracks, now);
-    const spend = eligibility?.spend;
-    const byCount = rule.metric === 'count';
-    const format = byCount ? (value: number) => `${value} 笔` : (value: number) => money(rule.currency, value);
-    const target = format(byCount ? rule.count : rule.amount);
-    const bank = byCount ? period.bankCount ?? null : period.bankAmount;
-    const estimated = byCount ? period.estimatedCount ?? null : period.estimatedAmount;
-    const known = bank ?? estimated;
-    const { remaining } = period;
-    const progress = known === null || remaining === null
-      ? `本月进度待核对，目标 ${target}。`
-      : `本月${bank === null ? '账单估算' : '银行确认'} ${format(known)}，目标 ${target}，${remaining === 0 ? '已达标' : `还差 ${format(remaining)}`}。`;
-    const estimatedMet = spend !== null && spend !== undefined && spend.estimated >= spend.required;
-    const streak = spend && `账单估算最长连续 ${spend.estimated}/${spend.required} 个月${estimatedMet ? '，估算已达标' : ''}。`
-      + `银行确认最长连续 ${spend.confirmed}/${spend.required} 个月。`;
-    let advice = '请在银行 App 核对本月有效消费。';
-    if (spend?.met) advice = '连续消费条件已满足，可核对年费减免是否需要办理。';
-    else if (estimatedMet) advice = '请在银行 App 核对连续消费及年费减免进度。';
-    else if (remaining === 0 && bank !== null) advice = '本月已计入连续达标，请按规则跟踪后续月份。';
-    else if (remaining !== null && remaining > 0 && !eligibility?.points?.met) {
-      advice = `先核对银行有效消费，如有计划内消费，可在 ${month}月${lastDay}日 前按银行规则完成。`;
+    const policy = card.annualFeePolicy;
+    const rules = readSpendRules(policy).filter((rule) => rule.basis !== 'date_range'
+      && monthlyRuleSettings(rule, policy).reminder && (nearMonthEnd || rule.basis === 'statement_month'));
+    if (!rules.length) continue;
+    try {
+      // 账单日可能跨月或临时调整。只在进入提醒窗口后读取交易明细。
+      const dates = rules.some((rule) => rule.basis === 'statement_month')
+        ? await spendStatementDates(card.id, card.businessPrimaryId) : new Map<string, Date>();
+      const statement = currentStatementPeriod(now, card.businessPrimary?.statementDay ?? card.statementDay, dates);
+      const due = rules.filter((rule) => {
+        const billing = rule.basis === 'statement_month';
+        const label = billing ? statement.label : monthKey;
+        return (!billing || statement.endsOn <= through) && rule.start <= label && (!rule.end || rule.end >= label);
+      });
+      const tracks = await loadSpendTracks(card, due, now, dates);
+      for (const track of tracks) {
+        const goal = monthlySpendGoal(track, policy, monthKey, now);
+        if (!goal || goal.endsOn > through || (!goal.annual && goal.remaining === 0)) continue;
+        const { bank, estimate, remaining, currency, annual, label, endsOn } = goal;
+        const format = (value: number) => goal.byCount ? `${value} 笔` : money(currency, value);
+        const target = format(goal.goal);
+        const known = bank ?? estimate;
+        const billing = goal.basis === 'statement_month';
+        const period = billing ? '本账单月' : '本月';
+        const progress = known === null || remaining === null
+          ? `${period}进度待核对，目标 ${target}。`
+          : `${period}${bank === null ? '账单估算' : '银行确认'} ${format(known)}，目标 ${target}，${remaining === 0 ? '已达标' : `还差 ${format(remaining)}`}。`;
+        const eligibility = annual ? buildAnnualFeeSpendEligibility(policy, tracks, now) : null;
+        const spend = eligibility?.spend;
+        const streak = spend && `账单估算最长连续 ${spend.estimated}/${spend.required} 个月${spend.estimated >= spend.required ? '，估算已达标' : ''}。`
+          + `银行确认最长连续 ${spend.confirmed}/${spend.required} 个月。`;
+        let advice = `请在银行 App 核对${period}有效消费。`;
+        if (spend?.met) advice = '连续消费条件已满足，可核对年费减免是否需要办理。';
+        else if (goal.priority) advice = '如有计划内消费，可优先用这张卡，请先核对银行有效消费。';
+        else if (eligibility?.points?.met) advice = '';
+        else if (goal.annualStatus) advice = '请在银行 App 核对连续消费及年费减免进度。';
+        else if (remaining === 0 && bank !== null) advice = `${period}已计入连续达标，请按规则跟踪后续月份。`;
+        const name = [card.bankName, card.nickname, `尾号 ${card.cardLast4}`].filter(Boolean).join(' · ');
+        events.push({
+          type: annual ? 'annual_fee_spend' : `monthly_spend_${goal.ruleId}`,
+          refId: card.id, fireDate: fromYmd(`${label}-01`),
+          title: annual ? `${Number(label.slice(5))}月年费减免消费进度` : `${goal.name} · ${goal.priority ? '优先用卡' : '进度待核对'}`,
+          body: [name, `${billing ? '账单月' : '自然月'} ${goal.startsOn} 至 ${endsOn}`, progress, streak, advice,
+            annualFeePointsAdvice(eligibility?.points ?? null)].filter(Boolean).join('\n'),
+        });
+      }
+    } catch {
+      console.error(`[job] 卡片 ${card.id} 的消费进度读取失败`);
     }
-    const label = [card.bankName, card.nickname, `尾号 ${card.cardLast4}`].filter(Boolean).join(' · ');
-    events.push({ type: 'annual_fee_spend', refId: card.id, fireDate, title,
-      body: [label, progress, streak, advice, annualFeePointsAdvice(eligibility?.points ?? null)].filter(Boolean).join('\n') });
   }
   return events;
 }
