@@ -1,0 +1,55 @@
+import { expect, test } from '@playwright/test';
+
+test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及手机可读', async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });
+  await page.clock.setFixedTime(new Date('2026-12-13T12:00:00+08:00'));
+  const cards = [
+    { id: 1, bankName: '浙商银行', displayLast4: '1234', nickname: '文旅卡', profile: {} },
+    { id: 2, bankName: '华夏银行', displayLast4: '5678', nickname: 'UP 白金卡', profile: {} },
+  ];
+  const common = { byCount: true, bank: null, goal: 10, startsOn: '2026-12-01', endsOn: '2026-12-31', basis: 'calendar_month' };
+  const spendGoals = [
+    { ...common, card: cards[0], ruleId: 'a'.repeat(24), name: '文旅卡每月消费10笔，返现1%', estimate: 10, remaining: 0, reminder: true },
+    { ...common, card: cards[1], ruleId: 'reward-2', name: 'UP 成长金兑换', estimate: 8, remaining: 2, priority: true, automatic: true },
+  ];
+  const rows = [
+    { offerId: 1, title: '文旅卡微信与支付宝消费返现', recommend: true, card: cards[0], linkedGoalId: spendGoals[0].ruleId,
+      progress: spendGoals[0], rule: { channels: ['wechat', 'alipay'], discount: { type: 'cashback' }, needsEligibility: true },
+      cashback: { earned: 5.73, spend: 572.79, cap: 100, headroom: 94.27, rate: 1 },
+      reward: { kind: 'tourism', spend: 572.79, spendRemaining: 9427.21, availableOn: '2027-01-10' } },
+    { offerId: 2, title: '华夏 UP 成长金兑换', spendPriority: true, card: cards[1], linkedGoalId: spendGoals[1].ruleId,
+      progress: spendGoals[1], rule: { channels: [], discount: { type: 'service' } },
+      reward: { kind: 'up', spend: 2356.78, availableOn: '2027-01-02',
+        tiers: [{ tier: '白金卡', rate: 1, earned: 23.56, cap: 200, redeemCap: 100, spendRemaining: 17644 }] } },
+  ];
+  await page.route('**/api/offers/catalog', route => route.fulfill({ json: { cards, offers: [], ollamaEnabled: false } }));
+  await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: {
+    rows, spendGoals, savings: [], billRewardEntries: [], cardSavings: [],
+  } }));
+  await page.goto('/use');
+  const goals = page.getByRole('region', { name: '消费达标' });
+  await expect(goals.getByRole('article')).toHaveCount(2);
+  await expect(goals).toContainText('¥9,427.21');
+  await expect(goals).toContainText('预计可领 ¥5.73');
+  await expect(goals).toContainText('笔数已达标');
+  await expect(goals).toContainText('1月10日');
+  await expect(goals).toContainText('还差 2 笔');
+  await expect(goals).toContainText('预计累计 23.56 / 200 UP 金');
+  await expect(goals).toContainText('1月2日');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1500 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await goals.screenshot({ path: info.outputPath(`monthly-rewards-${width}.png`), animations: 'disabled' });
+  }
+  await page.goto('/use?cardId=2');
+  await expect(goals.getByRole('article')).toHaveCount(1);
+  await expect(goals).not.toContainText('文旅卡');
+  await expect(goals.getByRole('button', { name: '查看与核对' })).toHaveCount(0);
+  await expect(goals.getByRole('button', { name: '编辑卡片' })).toBeVisible();
+  cards[1].nickname = 'UP 卡';
+  rows[1].reward.tiers!.push({ tier: '金卡', rate: 0.5, earned: 11.78, cap: 100, redeemCap: 50, spendRemaining: 17644 });
+  await page.reload();
+  await goals.getByRole('button', { name: '填写卡等级' }).click();
+  await expect(page.getByText('卡产品名称', { exact: true })).toBeVisible();
+});

@@ -12,7 +12,8 @@ vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 vi.mock('../src/modules/offers/service', () => service);
 vi.mock('../src/modules/bills/card-spend-service', () => ({ loadMonthlySpendTracks }));
 
-import { cardProductSources, parseCardProductPage } from '../src/modules/offers/card-product-sources';
+import { cardProductSources, findCardProduct, parseCardProductPage } from '../src/modules/offers/card-product-sources';
+import { benefitOrderSchema } from '../src/modules/offers/benefit-order';
 import { collectMonthlyBenefitReminder, loadMonthlyBenefits, monthlyCashbackEstimate,
   saveMonthlyBenefitSaving } from '../src/modules/offers/monthly-benefits';
 
@@ -75,6 +76,91 @@ it('使用卡片已有的自然月门槛，实省统计仅累计已经记录的�
   expect(reminder.body).not.toContain('距离门槛还差'); // 独立的达标提醒负责推送差额
   expect(reminder.body).toContain('估算已累计 ¥50.00');
   expect(reminder.body).toContain('本月已记录实省 ¥20.00');
+});
+
+function transactions(rows: [number, string, string?][]) {
+  db.billTransaction.findMany.mockImplementation(async ({ where }) => where.cardId
+    ? rows.map(([amount, description, currency = 'CNY']) => ({
+      cardId: 12, amount, description, currency, transactionDate: fromYmd(day),
+    })) : []);
+}
+
+it('文旅卡把笔数和渠道消费分开，银行核对笔数优先，跨年按下月10号领', async () => {
+  loadMonthlySpendTracks.mockResolvedValue([{ cardId: 12, tracks: [{
+    rule: { id: 'count', metric: 'count', count: 10, basis: 'calendar_month' },
+    periods: [{ label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31', bankCount: 9, estimatedCount: 10, remaining: 1 }],
+  }] }]);
+  transactions([[600, '财付通-超市'], [-27.21, '退款-微信支付'], [5000, '云闪付'], [9000, '线下消费'], [10, '支付宝', 'USD']]);
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.spendGoals).toHaveLength(1);
+  expect(summary.rows[0]).toMatchObject({ linkedGoalId: 'count', recommend: false, progress: { bank: 9, estimate: 10 },
+    cashback: { spend: 572.79, earned: 5.73, headroom: 94.27 },
+    reward: { kind: 'tourism', availableOn: '2027-01-10', spend: 572.79, spendRemaining: 9427.21 } });
+  expect(summary.rows[1].reward).toBeNull();
+  expect(summary.total).toBe(20);
+});
+
+it('未建规则也展示十笔，返现封顶和笔数达标相互独立，不把无流水当作零消费', async () => {
+  loadMonthlySpendTracks.mockResolvedValue([]);
+  transactions([[12000, '支付宝-消费'], [888, '超市'], [25, '财付通-分期手续费']]);
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.rows.find((row) => row.reward)).toMatchObject({ cashback: { earned: 100 }, reward: { spendRemaining: 0 }, recommend: false });
+  expect(summary.spendGoals).toMatchObject([{ automatic: true, goal: 10, remaining: 8, estimate: 2 }]);
+  expect(benefitOrderSchema.safeParse({ order: ['g' + summary.spendGoals[0].ruleId + ':12'] }).success).toBe(true);
+  transactions([]);
+  const empty = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(empty.spendGoals[0].estimate).toBeNull();
+  expect(empty.rows[0].reward).toMatchObject({ spend: null, spendRemaining: null });
+});
+
+it('同卡多个十笔目标时优先关联返现规则，消费差额不受立减金四舍五入影响', async () => {
+  loadMonthlySpendTracks.mockResolvedValue([{ cardId: 12, tracks: ['other', 'tourism'].map((id) => ({
+    rule: { id, metric: 'count', count: 10, basis: 'calendar_month',
+      cashback: id === 'tourism' ? { rate: 1, cap: 100 } : undefined },
+    periods: [{ label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31', estimatedCount: 10, remaining: 0 }],
+  })) }]);
+  transactions([[9999.99, '支付宝-商场']]);
+  const result = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(result.spendGoals).toHaveLength(2);
+  expect(result.rows[0]).toMatchObject({ linkedGoalId: 'tourism', reward: { spendRemaining: 0.01 } });
+});
+
+function upCatalog(product: string) {
+  expect(findCardProduct('华夏银行', product)?.id).toBe('hxb-up');
+  const source = cardProductSources.find(({ key }) => key === 'card-hxb-up')!;
+  const [up] = parseCardProductPage(source, parseDocument('<p>华夏UP信用卡每个自然月任意交易满10笔，次月可使用UP成长金</p>'));
+  const upCard = { ...card, nickname: 'UP卡', bankName: '华夏银行', profile: { product, upGold: 50 } };
+  service.offerCatalog.mockResolvedValue({ cards: [upCard], offers: [
+    { ...up, id: 20, sourceKey: up.key, applicableCardIds: [12], records: [] },
+  ] });
+  db.cardOfferSaving.findMany.mockResolvedValue([]);
+  loadMonthlySpendTracks.mockResolvedValue([]);
+}
+
+it('UP 卡任意消费计笔，指定渠道逐笔截位、撤销扣回，累计数不含历史余额或实省', async () => {
+  upCatalog('华夏 UP 白金卡');
+  transactions([[100.99, '支付宝-超市'], [100.99, '财付通-商户'], [100.99, '云闪付'], [-20, '支付宝退款'],
+    [1200, '其他支付'], [800, '微信支付-还款'], [300, '取现'], [12, '微信支付', 'USD']]);
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.total).toBe(0);
+  expect(summary.spendGoals).toMatchObject([{ goal: 10, remaining: 5, estimate: 5 }]);
+  expect(summary.rows[0]).toMatchObject({ cashback: null, reward: { kind: 'up', availableOn: '2027-01-02', spend: 282.97,
+    tiers: [{ tier: '白金卡', rate: 1, earned: 2.8, cap: 200, redeemCap: 100, spendRemaining: 19720 }] } });
+});
+
+it('UP 卡未填等级展示两档，金卡封顶后不再累计，不错配优享白', async () => {
+  expect(findCardProduct('华夏银行', '优享白')?.id).not.toBe('hxb-up');
+  upCatalog('华夏UP信用卡');
+  transactions([[101.99, '微信支付']]);
+  const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(summary.rows[0].reward).toMatchObject({ tiers: [
+    { tier: '金卡', earned: 0.5, spendRemaining: 19900 }, { tier: '白金卡', earned: 1.01, spendRemaining: 19899 },
+  ] });
+  upCatalog('华夏 UP 金卡');
+  transactions(Array.from({ length: 10 }, () => [2200, '微信支付']));
+  const capped = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(capped.spendGoals[0].remaining).toBe(0);
+  expect(capped.rows[0].reward).toMatchObject({ tiers: [{ tier: '金卡', rate: 0.5, earned: 100, redeemCap: 50, spendRemaining: 0 }] });
 });
 
 it('优先用和月末提醒排除已用、次数耗尽、过期和资格不足的权益', async () => {

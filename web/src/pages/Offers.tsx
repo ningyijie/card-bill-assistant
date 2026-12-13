@@ -421,7 +421,9 @@ export default function Offers() {
     {feedback}
     <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail}
       params={params} updateParams={(query) => setParams(query, { replace: query.get('pane') === params.get('pane') })}
-      open={(to, cardId) => navigate(to, cardId ? { state: { editSpendCard: cardId } } : undefined)}
+      open={(to, cardId, section) => navigate(to, cardId ? {
+        state: section === 'product' ? { editProductCard: cardId } : { editSpendCard: cardId },
+      } : undefined)}
       showCardOffers={(id) => navigate(id ? '/offers?cardId=' + id : '/offers')} />
   </Page>;
   const manage = tab === 'manage';

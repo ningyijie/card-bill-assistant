@@ -106,7 +106,7 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
   today: string; offers: CatalogOffer[]; cards: OfferCard[]; describe: (rule: OfferRule) => string;
   showCardOffers: (cardId?: number) => void;
   params?: URLSearchParams; updateParams?: (query: URLSearchParams) => void;
-  open?: (to: string, cardId?: number) => void;
+  open?: (to: string, cardId?: number, section?: 'product') => void;
 }) {
   const sync = useLastMailboxSync();
   const thisMonth = today.slice(0, 7);

@@ -6,9 +6,11 @@ import { CardSpendProgress } from '../cards/CardSpendProgress';
 import type { CardSpendRuleFields } from '../../api/types';
 import { CeilingStatus, RewardCeiling } from './RewardCeiling';
 import { SpendProgress, type Benefit, type Spend } from './MonthlyProgress';
+import { MonthlyRewardEstimate } from './MonthlyRewardEstimate';
 import type { SavingTarget } from './MonthlySavings';
 
 export type SpendGoal = Spend & {
+  automatic?: boolean;
   card: SavingTarget['card']; ruleId: string; name: string; annual: boolean; annualStatus: string | null;
   ceiling?: CardSpendRuleFields['ceiling']; balance?: number | null; stage?: 'near' | 'full' | 'open' | null;
   confirmedOn?: string | null; lastTransactionOn?: string | null; needsReview?: boolean;
@@ -16,7 +18,7 @@ export type SpendGoal = Spend & {
 };
 
 export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, benefits }: {
-  sortControl?: ReactNode; open?: (to: string, id?: number) => void; benefits: Benefit[];
+  sortControl?: ReactNode; open?: (to: string, id?: number, section?: 'product') => void; benefits: Benefit[];
   goals: SpendGoal[]; current: boolean; onRefresh: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -40,6 +42,8 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
       {(expanded ? goals : goals.slice(0, 3)).map((goal) => {
         const { card, ruleId, priority, annualStatus, endsOn, reminder } = goal;
         const linked = benefits.filter((item) => item.linkedGoalId === ruleId && item.card.id === card.id);
+        const otherBenefits = linked.filter((item) => !item.reward);
+        const needsTier = linked.some(({ reward }) => reward?.kind === 'up' && reward.tiers.length > 1);
         const cap = goal.ceiling;
         const reminderText = cap ? [cap.warnAt != null && cap.warnAt + '% 预警', cap.notifyFull && '到顶提醒'].filter(Boolean).join(' · ') : '';
         return <article key={`${card.id}:${ruleId}`} className="monthly-goal" data-priority={priority}>
@@ -52,17 +56,22 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
             <span className="monthly-secondary">{displayDate(endsOn)} 截止</span>
           </Flex>
           {cap ? <RewardCeiling goal={goal} current={current} compare={open && (() => open('/offers'))} />
-            : <SpendProgress spend={goal} closed={!current || !!annualStatus} />}
+            : <SpendProgress spend={goal} closed={!current || !!annualStatus} countGate={linked.some((item) => !!item.reward)}>
+              {linked.map((item) => <MonthlyRewardEstimate key={item.offerId} benefit={item} current={current} />)}
+            </SpendProgress>}
           {goal.lastTransactionOn && <span className="monthly-secondary">最近交易 {displayDate(goal.lastTransactionOn)}</span>}
-          {linked.length > 0 && <span className="monthly-secondary">关联权益 · {linked.map((item) => item.title).join('、')}</span>}
+          {otherBenefits.length > 0 && <span className="monthly-secondary">关联权益 · {otherBenefits.map((item) => item.title).join('、')}</span>}
           {annualStatus && <span className="monthly-met">年费条件 · {annualStatus}</span>}
           <Flex wrap justify="space-between" align="center" gap={6}>
-            <span className="monthly-secondary">{current && (!reminder ? '已关闭提醒'
+            <span className="monthly-secondary">{goal.automatic ? '按卡片权益自动跟踪' : current && (!reminder ? '已关闭提醒'
               : cap ? reminderText || '已关闭提醒' : annualStatus ? '无需催达标' : !goal.annual && goal.remaining === 0 ? '本期无需提醒' : '截止前 3 天起提醒')}</span>
             <Flex wrap gap={6}>
-              {open && <Button size="small" onClick={() => open('/cards', card.id)}>改规则</Button>}
+              {open && (goal.automatic || needsTier) && <Button size="small" onClick={() => open('/cards', card.id, 'product')}>
+                {needsTier ? '填写卡等级' : '编辑卡片'}
+              </Button>}
+              {open && !goal.automatic && <Button size="small" onClick={() => open('/cards', card.id)}>改规则</Button>}
               {open && current && <Button size="small" onClick={() => open('/bills?import=screenshot&cardId=' + card.id)}>补流水</Button>}
-              <Button size="small" onClick={() => setDetails(card)}>查看与核对</Button>
+              {!goal.automatic && <Button size="small" onClick={() => setDetails(card)}>查看与核对</Button>}
             </Flex>
           </Flex>
         </article>;

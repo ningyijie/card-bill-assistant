@@ -77,6 +77,41 @@ it('未绑定优惠的消费目标也有进度，银行确认优先，缺少明�
   expect(goals.getByText('已关闭提醒')).toBeTruthy();
 });
 
+it('银行确认优先判断领取资格，消费已封顶也不能把不足十笔显示为可领', async () => {
+  const progress = { byCount: true, bank: 9, estimate: 11, goal: 10, basis: 'calendar_month' };
+  const spendGoals = [{ ...progress, card, name: '消费十笔返现', ruleId: 'c', remaining: 1 }];
+  const row = { ...basic, offerId: 10, title: '消费返现', linkedGoalId: 'c', progress,
+    cashback: { earned: 100, rate: 1, cap: 100, headroom: 0, spend: 12000 },
+    reward: { kind: 'tourism', spend: 12000, spendRemaining: 0, availableOn: '2027-01-10' } };
+  vi.spyOn(api, 'get').mockResolvedValue({ rows: [row], spendGoals, savings: [], billRewardEntries: [], cardSavings: [] });
+  renderMonth();
+  const goals = within(await screen.findByRole('region', { name: '消费达标' }));
+  expect(goals.getByText('还差 1 笔')).toBeTruthy();
+  expect(goals.getByText('预计已封顶')).toBeTruthy();
+  expect(goals.getByText(/满 10 笔后预计可领/)).toBeTruthy();
+  expect(screen.getByText('待达标 1')).toBeTruthy();
+  fireEvent.click(screen.getByText('本月实省'));
+  expect(screen.queryByText(/预计可领/)).toBeNull();
+});
+
+it('未确定 UP 卡等级可查看两档，不合并成长金或把估算当余额', async () => {
+  const progress = { byCount: true, bank: null, estimate: 8, goal: 10, basis: 'calendar_month' };
+  const up = { ...card, bankName: '华夏银行', nickname: 'UP' };
+  const spendGoals = [{ ...progress, card: up, name: 'UP 成长金兑换', ruleId: 'reward-9', automatic: true, remaining: 2 }];
+  const row = { ...basic, card: up, offerId: 9, title: 'UP 成长金兑换', linkedGoalId: 'reward-9', progress,
+    reward: { kind: 'up', spend: 450, availableOn: '2027-01-02', tiers: [
+      { tier: '金卡', rate: 0.5, earned: 2.25, cap: 100, redeemCap: 50, spendRemaining: 19550 },
+      { tier: '白金卡', rate: 1, earned: 4.5, cap: 200, redeemCap: 100, spendRemaining: 19550 },
+    ] } };
+  vi.spyOn(api, 'get').mockResolvedValue({ rows: [row], spendGoals, savings: [], billRewardEntries: [], cardSavings: [] });
+  renderMonth();
+  const goals = within(await screen.findByRole('region', { name: '消费达标' }));
+  expect(goals.getByText(/两档仅供对照/)).toBeTruthy();
+  expect(goals.getByText('2.25')).toBeTruthy();
+  expect(goals.getByText('4.50')).toBeTruthy();
+  expect(goals.getByText('还差 2 笔')).toBeTruthy();
+});
+
 it('奖励剩余空间和单笔试算不当作待达标，切换实省不带入预计收益', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({ rows: [], savings: [], billRewardEntries: [], cardSavings: [],
     spendGoals: [{ card, name: '积分奖励', ruleId: 'a'.repeat(24), goal: 32857, balance: 357, remaining: 357,

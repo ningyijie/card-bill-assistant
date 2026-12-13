@@ -2063,15 +2063,16 @@ export default function Cards() {
 
   // 从用卡进度进入与卡片管理相同的表单，消费规则只维护一份。
   useEffect(() => {
-    const id = location.state?.editSpendCard;
+    const id = location.state?.editProductCard ?? location.state?.editSpendCard;
     if (!id || !rows.length) return;
     const card = rows.find((item) => item.id === id);
     if (card) {
-      setAnnualFeeOnly(true);
+      setAnnualFeeOnly(!location.state?.editProductCard);
       setEditing(card);
     }
     const next = { ...location.state };
     delete next.editSpendCard;
+    delete next.editProductCard;
     navigate(location.pathname + location.search, { replace: true, state: next });
   }, [location, rows, navigate]);
 

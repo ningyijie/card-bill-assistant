@@ -52,7 +52,8 @@ export const cardProductCatalog: CardProduct[] = [
     ],
   },
   {
-    id: 'hxb-up', bank: '华夏银行', name: '华夏UP信用卡', aliases: ['UP', 'UP卡', '华夏UP', '华夏UP卡', '华夏UP信用卡白金卡', '华夏UP信用卡金卡'],
+    id: 'hxb-up', bank: '华夏银行', name: '华夏UP信用卡', aliases: ['UP', 'UP卡', '华夏UP', '华夏UP卡', '华夏UP信用卡白金卡', '华夏UP信用卡金卡',
+      'UP卡白金卡', 'UP卡金卡', 'UP白', 'UP卡白'],
     url: 'https://creditcard.hxb.com.cn/creditcard/cpzx/cpjs/hxbzxl/2026081622323722877/index.shtml',
     identity: '华夏UP信用卡', offers: [
       { ...benefit('up-gold', 'UP成长金兑换', ['每个自然月任意交易满10笔', '次月可使用UP成长金'], ['UP成长金', 'UP金'],

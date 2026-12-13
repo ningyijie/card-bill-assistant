@@ -5,16 +5,19 @@ import { displayDate } from '../../lib/displayDate';
 import { formatMoney } from '../../lib/money';
 import { paymentChannels, type OfferRule } from './types';
 import { SavingBreakdown, type Saving, type SavingTarget } from './MonthlySavings';
+import type { MonthlyReward } from './MonthlyRewardEstimate';
 
 export type Spend = { goal: number; byCount: boolean; bank: number | null; estimate: number | null;
   basis?: 'calendar_month' | 'statement_month' | 'date_range'; currency?: string; startsOn?: string; endsOn?: string };
 export type Benefit = {
   linkedGoalId?: string; offerId: number; title: string; card: SavingTarget['card']; rule: OfferRule; recommend: boolean;
-  progress: Spend | null; spendPriority?: boolean;
+  progress: Spend | null; spendPriority?: boolean; reward?: MonthlyReward | null;
   cashback: { spend: number; earned: number; cap: number | null; rate: number; headroom: number | null } | null;
 };
 
-export function SpendProgress({ spend, closed }: { spend: Spend; closed: boolean }) {
+export function SpendProgress({ spend, closed, children, countGate }: {
+  spend: Spend; closed: boolean; children?: ReactNode; countGate?: boolean;
+}) {
   const { bank, estimate, byCount, goal, currency, basis, startsOn, endsOn } = spend;
   const value = bank ?? estimate;
   const format = (n: number) => byCount ? `${n} 笔` : formatMoney(n, currency);
@@ -25,13 +28,14 @@ export function SpendProgress({ spend, closed }: { spend: Spend; closed: boolean
         `${bank != null ? '银行确认' : '账单估算'} ${byCount ? value : format(value)} / ${format(goal)}`}</span>
       {value === null ? <span className="monthly-secondary">暂无消费明细</span> :
         value < goal ? <strong className="monthly-pending">{closed ? '本期差' : '还差'} {format(goal - value)}</strong> :
-          <strong className="monthly-met">{bank !== null ? '银行已确认达标' : '估算已达标'}</strong>}
+          <strong className="monthly-met">{countGate ? '笔数已达标' : bank !== null ? '银行已确认达标' : '估算已达标'}</strong>}
     </Flex>
     {value !== null && <progress aria-label={`${period}消费进度`} max={goal} value={Math.min(goal, value)} />}
     {bank !== null && estimate !== null && <div className="monthly-secondary">账单估算 {format(estimate)}</div>}
     {basis !== 'calendar_month' && startsOn && endsOn && <div className="monthly-secondary">
       统计期 {displayDate(startsOn)} 至 {displayDate(endsOn)}
     </div>}
+    {children}
   </div>;
 }
 
@@ -39,7 +43,7 @@ function BenefitItem({ row, saving, priority, expired, closed, edit, describe }:
   row: Benefit; saving?: Saving; priority: boolean; expired: boolean; closed: boolean;
   edit: () => void; describe: (rule: OfferRule) => string;
 }) {
-  const { rule, progress, cashback } = row;
+  const { rule, progress, cashback, reward } = row;
   const requirements = [
     rule.requiresRegistration && '需报名', rule.requiresClaim && '需领券', rule.needsEligibility && '资格以银行为准',
     rule.threshold != null && `满 ${formatMoney(rule.threshold)} 可用`, rule.totalUses != null && `每月限 ${rule.totalUses} 次`,
@@ -56,7 +60,11 @@ function BenefitItem({ row, saving, priority, expired, closed, edit, describe }:
       <div>按 {cashback.rate}% 估算 {formatMoney(cashback.earned)}
         {cashback.cap !== null && ` · 标准月上限 ${formatMoney(cashback.cap)}`}</div>
       <div className="monthly-secondary">可识别渠道消费 {formatMoney(cashback.spend)}
-        {cashback.headroom !== null && (cashback.headroom > 0 ? ` · 距上限 ${formatMoney(cashback.headroom)}` : ' · 已达标准上限')}</div>
+        {cashback.headroom !== null && (cashback.headroom > 0 ? ` · 剩余返现额度 ${formatMoney(cashback.headroom)}` : ' · 已达标准上限')}</div>
+    </> : reward?.kind === 'up' ? <>
+      {reward.spend == null ? <div className="monthly-secondary">暂无可识别的渠道明细</div> :
+        <div>预计累计 {reward.tiers.map((item) => `${item.tier} ${item.earned.toFixed(2)} UP 金`).join(' / ')}</div>}
+      <div className="monthly-secondary">按本卡估算。名下多张 UP 卡合计满 10 笔可兑换，每人每月累计上限 200、兑换上限 100 UP 金。</div>
     </> : <>
       {(rule.discount.type !== 'service' || rule.faceValue != null) && <div>{describe(rule)}</div>}
       {rule.estimateByChannel && <div className="monthly-secondary">暂无可识别的渠道明细</div>}
@@ -90,7 +98,7 @@ export function MonthlyProgress({ rows, savings, month, today, edit, describe, s
     const actual = progress?.bank ?? progress?.estimate;
     const expired = !!row.rule.endsOn && row.rule.endsOn < today;
     const closed = expired || !current || (!!progress?.endsOn && progress.endsOn < today);
-    const below = !row.linkedGoalId && !!progress && actual != null && actual < progress.goal;
+    const below = (!row.linkedGoalId || !!row.reward) && !!progress && actual != null && actual < progress.goal;
     const priority = !closed && (row.spendPriority || (!below && row.recommend));
     return { row, priority, expired, closed, below };
   });
@@ -109,7 +117,7 @@ export function MonthlyProgress({ rows, savings, month, today, edit, describe, s
     {items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当月暂无匹配的月度权益">
       <Button onClick={showCardOffers}>查看我的卡优惠</Button>
     </Empty> : <>
-      {items.some(({ row }) => row.cashback) && <div className="monthly-secondary">估算返现仅供参考，未计入实省合计。</div>}
+      {items.some(({ row }) => row.cashback || row.reward) && <div className="monthly-secondary">预计返现和 UP 金均未计入实省合计。</div>}
       {!visible.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合筛选条件的权益" />}
       {visible.map(({ row, priority, expired, closed }) => {
         const key = `${row.offerId}:${row.card.id}`;
