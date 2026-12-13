@@ -99,7 +99,7 @@ test('皮肤管理共用两端日夜的实际预览文件', async ({ page, reque
   const builtins: SkinDescriptor[] = await (await request.get('/api/skins/builtins')).json();
   for (const width of [1440, 390]) for (const mode of ['light', 'dark'] as const) {
     await page.setViewportSize({ width, height: 1000 }); await page.emulateMedia({ colorScheme: mode });
-    await page.goto('/settings'); await expect(page.locator('.skin-library-item')).toHaveCount(2);
+    await page.goto('/settings?section=appearance'); await expect(page.locator('.skin-library-item')).toHaveCount(2);
     await expect(page.locator('html')).toHaveAttribute('data-mode', mode);
     const variant = ((width < 1024 ? 'mobile' : 'desktop') + '-' + mode) as SkinVariant;
     for (const skin of builtins) {

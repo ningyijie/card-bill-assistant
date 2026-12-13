@@ -76,7 +76,7 @@ test('桌面邮箱重新同步可选择范围执行、失败自动回退，且�
 });
 
 test('桌面可应用温润账本', async ({ page }) => {
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   await page.locator('.skin-library-item').filter({ hasText: '温润账本' }).getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
 });

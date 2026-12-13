@@ -8,7 +8,7 @@ test.beforeEach(async ({ request }) => {
 
 test('独立皮肤包导入、隔离预览、应用、导出重导入与删除', async ({ page, request }) => {
   await request.delete('/api/skins/graphite-notebook/1.0.0', { data: { restoreDefault: true } });
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   await page.locator('.skin-manager input[type=file]').setInputFiles('../docs/skins/examples/graphite-notebook.zip');
   const preview = page.getByRole('dialog').filter({ hasText: '预览 · 石墨账本示例' });
   await expect(preview).toBeVisible();
@@ -65,7 +65,7 @@ test('跨设备同步皮肤，本地明暗互不覆盖并支持跟随系统', as
 
 test('删除前另一设备应用了目标皮肤时，不擅自恢复默认', async ({ page, request }) => {
   await request.post('/api/skins/import', { headers: { 'Content-Type': 'application/zip' }, data: await fs.readFile('../docs/skins/examples/graphite-notebook.zip') });
-  await page.goto('/settings'); const sample = page.locator('.skin-library-item').filter({ hasText: '石墨账本示例' });
+  await page.goto('/settings?section=appearance'); const sample = page.locator('.skin-library-item').filter({ hasText: '石墨账本示例' });
   await sample.getByRole('button', { name: '删除', exact: true }).click();
   await request.put('/api/skins/active', { data: { id: 'graphite-notebook', version: '1.0.0' } });
   const rejected = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('/api/skins/graphite-notebook'));

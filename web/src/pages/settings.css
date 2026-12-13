@@ -1,3 +1,45 @@
+.settings-page .page-heading,
+.settings-sections {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+}
+
+.settings-sections {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-sections a {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 4px;
+  min-height: 44px;
+  font-size: var(--ant-font-size);
+  color: var(--text-secondary);
+  border-bottom: 2px solid transparent;
+}
+
+.settings-sections a:hover,
+.settings-sections a[aria-current] {
+  color: var(--primary);
+}
+
+.settings-sections a[aria-current] {
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+@media (width < 1024px) {
+  .settings-sections { gap: 0; margin-bottom: 12px; }
+  .settings-sections a { flex: 1; }
+}
+
+.settings-grid[hidden] { display: none; }
+
 .settings-grid {
   display: grid;
   width: min(100%, 1120px);

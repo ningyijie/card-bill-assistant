@@ -143,7 +143,7 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   await expectSpotlightAligned(page.locator('[data-tour-id="tour-more"]'));
   await tour.getByRole('button', { name: '完成' }).click();
 
-  // 4. 手机端「更多」（方案 A 圆角分组列表）：浅色/深色切换、窄屏防溢出与四项子页面往返
+  // 4. 手机端「设置与更多」的快捷操作、窄屏布局与子页面往返
   await page.locator('[data-tour-id="tour-more"]').click();
   const moreSection = page.getByRole('region', { name: '更多功能' });
   await expect(moreSection).toBeVisible();
@@ -181,7 +181,7 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   for (const [label, urlPattern] of [
     ['邮箱绑定', /\/email$/],
     ['解析器中心', /\/parsers$/],
-    ['系统设置', /\/settings$/],
+    ['通知提醒', /\/settings$/],
   ] as const) {
     await moreSection.getByRole('button', { name: label }).click();
     await expect(page).toHaveURL(urlPattern);

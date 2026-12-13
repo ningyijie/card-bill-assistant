@@ -13,6 +13,7 @@ for (const skinId of ['modern', 'warm-ledger']) for (const mode of ['light', 'da
     page.on('request', request => { if (request.url().includes('/upgrades/latest-result')) resultReads.push(request.url()); });
     await page.setViewportSize({ width: mobile ? 390 : 1440, height: mobile ? 844 : 1000 });
     await page.goto('/settings');
+    await page.getByRole('link', { name: '关于系统' }).click();
     const about = page.getByRole('region', { name: '关于本系统' });
     await about.scrollIntoViewIfNeeded();
     await expect(about.getByText(`版本 v${version}`, { exact: true })).toBeVisible();
@@ -34,7 +35,7 @@ for (const skinId of ['modern', 'warm-ledger']) for (const mode of ['light', 'da
       expect(project!.x).toBe(update!.x);
       expect(update!.y).toBeGreaterThan(project!.y + project!.height);
     }
-    await expect(page.locator('.settings-grid > :last-child')).toHaveClass('settings-about');
+    await expect(page.locator('.settings-grid:visible > :last-child')).toHaveClass('settings-about');
     await expect(page.getByRole('link', { name: '检查更新', exact: true })).toHaveAttribute('href', 'https://github.com/kukushouhou/card-bill-assistant/releases');
     if (!mobile) await expect(page.locator('.desktop-app-brand .app-version-suffix')).toHaveText(`v${version}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);

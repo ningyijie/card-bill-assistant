@@ -354,7 +354,7 @@ export function computeUnseenTourSteps(
         alsoMarks: ['txs'],
         targetSelector: '[data-tour-id="tour-more"]',
         title: '更多功能',
-        body: '点右上角齿轮管理数据来源、解析器与系统设置。',
+        body: '点右上角齿轮，直接打开通知、安全或外观设置。账单明细、邮箱和活动来源在「账单与同步」里。',
       });
     }
     if (!seen.has('cards')) {

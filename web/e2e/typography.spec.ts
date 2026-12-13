@@ -28,7 +28,7 @@ test.use({ actionTimeout: 10_000 });
 
 test('通过实际设置分别调整两端，刷新、跨断点、快捷入口和换肤保留选择', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   const desktop = page.locator('.font-size-setting[data-device="desktop"]');
   const mobile = page.locator('.font-size-setting[data-device="mobile"]');
   await desktop.getByText('大', { exact: true }).click();
@@ -49,7 +49,7 @@ test('通过实际设置分别调整两端，刷新、跨断点、快捷入口�
   await expect.poll(() => bodySize(page)).toBe(18);
   await noPageOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('mobile-more-large.png'), fullPage: true });
-  await page.getByRole('region', { name: '更多功能' }).getByRole('button', { name: '系统设置', exact: true }).click();
+  await page.getByRole('region', { name: '更多功能' }).getByRole('button', { name: '主题外观', exact: true }).click();
   await page.locator('.skin-library-item').filter({ hasText: '温润账本' }).getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
   await page.locator('.skin-manager-toolbar').getByText('深色', { exact: true }).click();
@@ -146,7 +146,7 @@ test('本地存储不可用时仍可即时调整字号', async ({ page }) => {
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function(name, value) { if (name === key) throw new DOMException('存储不可用', 'SecurityError'); return original.call(this, name, value); };
   }, storageKey);
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   await page.locator('.font-size-setting[data-device="desktop"]').getByText('特大', { exact: true }).click();
   await expect.poll(() => bodySize(page)).toBe(19.6);
 });

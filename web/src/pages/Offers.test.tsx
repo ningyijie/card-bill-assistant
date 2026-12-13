@@ -253,7 +253,7 @@ it('同步记录显示文章状态，并用原有链接和标题打开补录', a
         articles: [{ url, title: '本周活动', state: 'missing', drafts: 0 }] } }], nextBefore: null,
   } : { cards: [], offers: [], ollamaEnabled: false });
   renderOffers('/sources');
-  fireEvent.click(screen.getByRole('tab', { name: '同步记录' }));
+  fireEvent.click(screen.getByRole('tab', { name: '公众号同步记录' }));
   expect(await screen.findByText('本周活动')).toBeTruthy();
   expect(screen.getByRole('link', { name: '查看原文' }).getAttribute('href')).toBe(url);
   fireEvent.click(screen.getByRole('button', { name: '补录正文' }));

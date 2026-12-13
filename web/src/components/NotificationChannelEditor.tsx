@@ -26,7 +26,7 @@ export function NotificationEditorFields({ providers, fixedType = false }: {
       <h3>基本配置</h3>
       <Row gutter={20}>
         <Col xs={24} lg={12}><Form.Item name="type" label="渠道类型" rules={[{ required: true, message: '请选择渠道类型' }]}>
-          <Select disabled={fixedType} placeholder="选择渠道类型" options={providers.map(item => ({ value: item.type, label: item.name }))}
+          <Select disabled={fixedType} virtual={false} placeholder="选择渠道类型" options={providers.map(item => ({ value: item.type, label: item.name }))}
             onChange={next => {
               const selected = providers.find(item => item.type === next)!;
               const name = form.getFieldValue('name');

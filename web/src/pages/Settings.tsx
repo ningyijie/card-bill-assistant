@@ -1,4 +1,5 @@
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
+import { settingsPath, settingsSections } from '../nas/settingsSections';
 import AboutSystemCard from '../components/AboutSystemCard';
 import { useDraftGuard } from '../lib/draftGuard';
 import SkinManager from '../skins/SkinManager';
@@ -533,6 +534,9 @@ function OverdueBasisCard({ settings, reading, readError, onRetry }: {
 export default function Settings() {
   const { message } = App.useApp();
   const { isMobile } = useResponsive();
+  const { search, state } = useLocation();
+  const requested = new URLSearchParams(search).get('section');
+  const section = settingsSections.find(item => item.key === requested)?.key ?? 'notifications';
   // 编辑会话独立于响应式列表，切换断点时保留草稿。
   const [editingChannel, setEditingChannel] = useState<NotificationChannelInfo | null | undefined>();
   const [pinFact, setPinFact] = useState<ReadFact<MeInfo['pin']>>({
@@ -647,19 +651,22 @@ export default function Settings() {
         inert={mobileDestroyActive || undefined}
         style={mobileDestroyActive ? { display: 'none' } : undefined}
       >
-        <Page title="系统设置">
-          <Card size="small" title="数据来源" style={{ marginBottom: 16 }}>
-            <Space wrap size="middle">
-              <Link to="/email">邮箱绑定</Link>
-              <Link to="/parsers">解析器中心</Link>
-              <Link to="/sources">活动来源</Link>
-              <Link to="/sources?tab=wechat-runs">公众号同步记录</Link>
-            </Space>
-          </Card>
+        <Page title="系统设置" className="settings-page">
+          <nav className="settings-sections" aria-label="设置分类">
+            {settingsSections.map(({ key, title, short, Icon }) => (
+              <Link key={key} replace to={settingsPath(key)} state={state}
+                aria-current={section === key ? 'page' : undefined} aria-label={title}>
+                {!isMobile && <Icon aria-hidden="true" />}{isMobile ? short : title}
+              </Link>
+            ))}
+          </nav>
           <MobilePullToRefresh onRefresh={refresh}>
-            <div className="settings-grid">
+            {section === 'appearance' && <div className="settings-grid">
               <div className="settings-grid-skins"><SkinManager /></div>
               <div className="settings-grid-font-size"><FontSizeSettings /></div>
+            </div>}
+            {/* 保持表单挂载，切换设置分类不会清空未提交的密码或 PIN。 */}
+            <div className="settings-grid" hidden={section !== 'security'}>
               <div className="settings-grid-password">
                 <PasswordCard />
               </div>
@@ -671,6 +678,8 @@ export default function Settings() {
                   onRetry={refreshPin}
                 />
               </div>
+            </div>
+            <div className="settings-grid" hidden={section !== 'notifications'}>
               <div className="settings-grid-notifications">
                 <NotificationChannelsCard
                   settings={settingsFact.value}
@@ -691,8 +700,8 @@ export default function Settings() {
                   onRetry={refreshSettings}
                 />
               </div>
-              <AboutSystemCard />
             </div>
+            {section === 'about' && <div className="settings-grid"><AboutSystemCard /></div>}
           </MobilePullToRefresh>
         </Page>
       </div>

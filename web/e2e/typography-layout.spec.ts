@@ -146,12 +146,14 @@ test('dense-without-percent', async ({ page }, testInfo) => {
 for (const width of [1024, 1440]) test(`font-settings-entry-${width}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   await page.addInitScript(() => localStorage.setItem('appearance.font-sizes', JSON.stringify({ desktop: 'extra-large', mobile: 'extra-large' })));
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   const card = page.locator('.font-size-card');
   await expect(card.locator('.ant-card-head-title')).toHaveText('字体大小');
-  const fontBounds = (await card.boundingBox())!;
-  const skinBounds = (await page.locator('.skin-manager').boundingBox())!;
-  expect(fontBounds.y).toBeGreaterThanOrEqual(skinBounds.y + skinBounds.height);
+  await expect(page.locator('.skin-library-item').first()).toBeVisible();
+  // 皮肤列表在首次渲染后加载，在同一帧测量两张卡片，避免混用加载前后的高度。
+  const gap = await card.evaluate(element =>
+    element.getBoundingClientRect().top - document.querySelector('.skin-manager')!.getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(0);
   await card.scrollIntoViewIfNeeded();
   const visibleBounds = (await card.locator('.font-size-settings').boundingBox())!;
   expect(visibleBounds.y).toBeGreaterThanOrEqual(0);

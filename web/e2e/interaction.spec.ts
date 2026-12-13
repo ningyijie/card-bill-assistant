@@ -31,16 +31,19 @@ test('统一明细空态、相关卡片历史和返回来源', async ({ page }) 
 
 test('皮肤预览隔离、应用和明暗切换保留表单', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   const warm = page.locator('.skin-library-item').filter({ hasText: '温润账本' });
   await warm.getByRole('button', { name: '预览', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '预览 · 温润账本' })).toBeVisible();
   await expect(page.frameLocator('iframe[title="皮肤效果预览"]').getByRole('heading', { name: '账单中心' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'modern@1.0.0');
   await page.getByRole('dialog', { name: '预览 · 温润账本' }).getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('link', { name: '账号安全' }).click();
   await page.getByLabel('原密码', { exact: false }).fill('example-draft');
+  await page.getByRole('link', { name: '主题外观' }).click();
   await warm.getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
+  await page.getByRole('link', { name: '账号安全' }).click();
   await expect(page.getByLabel('原密码', { exact: false })).toHaveValue('example-draft');
   await page.locator('.desktop-header-actions').getByText('深色', { exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-mode', 'dark');

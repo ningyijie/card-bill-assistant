@@ -377,9 +377,6 @@ export default function Offers() {
     </Flex> },
     { key: 'sources', label: '活动来源', children: <Flex vertical gap={12}>
       {tab === 'sources' && <>
-        <Space wrap><Button onClick={() => navigate('/email')}>邮箱绑定</Button>
-          <Button onClick={() => navigate('/parsers')}>解析器中心</Button>
-          <Button type="link" onClick={() => navigate('/settings')}>通知与系统设置</Button></Space>
         {sources.data && <Flex wrap gap={6} align="center">
           <Typography.Text type="secondary">银行官网 · 已启用 {sources.data.filter((item) => item.enabled).length} 个来源
             {latestSync ? ' · 最近成功 ' + displayDate(latestSync, { time: true }) : ' · 尚未同步'}</Typography.Text>
@@ -413,7 +410,7 @@ export default function Offers() {
         </Flex>
       </Card>)}
     </Flex> },
-    { key: 'wechat-runs', label: '同步记录', children: tab === 'wechat-runs' &&
+    { key: 'wechat-runs', label: '公众号同步记录', children: tab === 'wechat-runs' &&
       <WechatSyncRuns initialFilter={wechatRunFilter} onImported={refresh}
         onReview={(url) => { setArticleSource(url); setTab('manage'); }} /> },
   ];
@@ -434,7 +431,7 @@ export default function Offers() {
     { key: 'activities', label: '活动' }, { key: 'saved', label: '已收藏' },
   ];
   const content = items.find((item) => item.key === (tab === 'activities' ? 'card-offers' : tab))?.children;
-  return <Page title={sourcePage ? '数据来源' : manage ? '维护优惠' : '优惠'}>
+  return <Page title={sourcePage ? '活动来源' : manage ? '维护优惠' : '优惠'}>
     <Flex className="offers-page" vertical gap={14}>
       {sourcePage ? <Tabs activeKey={tab} items={items.filter((item) => ['sources', 'wechat-runs'].includes(item.key))}
         onChange={(key) => { setWechatRunFilter(undefined); setTab(key); }} /> : <>
@@ -452,7 +449,7 @@ export default function Offers() {
           <Flex gap={6} wrap>
             <Button size="small" onClick={() => { setArticleSource(undefined); setTab('manage'); }}>
               {drafts ? '维护优惠 · ' + drafts + ' 待核对' : '维护优惠'}</Button>
-            <Button type="link" size="small" onClick={() => setTab('sources')}>数据来源</Button>
+            <Button type="link" size="small" onClick={() => setTab('sources')}>活动来源</Button>
             {answer && <Button size="small" onClick={() => { lastQuery.current = null; setAnswer(undefined); setError(''); }}>返回全部优惠</Button>}
           </Flex>
         {error && <Alert type="error" title={error} />}

@@ -55,7 +55,7 @@ for (const software of [false, true]) {
       await info.attach('host-and-graphics', { body: JSON.stringify({ host: os.release(), browser: browser.version(), software,
         featureStatus: graphics.gpu.featureStatus, devices: graphics.gpu.devices }, null, 2), contentType: 'application/json' });
       await inspectPopups(page, info);
-      await page.goto('/settings');
+      await page.goto('/settings?section=appearance');
       await page.locator('.skin-library-item').filter({ hasText: '温润账本' }).getByRole('button', { name: '应用', exact: true }).click();
       await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
       await snapshot(page, info, 'skin-loaded');
@@ -72,7 +72,7 @@ test('仅破坏弹层测量即可使三类弹层离屏，皮肤仍可应用', as
     };
   });
   await inspectPopups(page, info, false);
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   await page.locator('.skin-library-item').filter({ hasText: '温润账本' }).getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
   await snapshot(page, info, 'skin-independent-of-popup-measurement');
@@ -100,7 +100,7 @@ for (const fault of [
     });
     await page.route(fault.path, route => fault.status === 0 ? route.abort('blockedbyclient')
       : route.fulfill({ status: fault.status, contentType: fault.contentType, body: fault.body }));
-    await page.goto('/settings');
+    await page.goto('/settings?section=appearance');
     await expect(page.locator('html')).toHaveAttribute('data-skin', 'modern@1.0.0');
     const warm = page.locator('.skin-library-item').filter({ hasText: '温润账本' });
     await warm.getByRole('button', { name: '应用', exact: true }).click();
@@ -117,7 +117,7 @@ for (const fault of [
     await info.attach('resource-failure', { body: JSON.stringify({ failures, network }, null, 2), contentType: 'application/json' });
     await inspectPopups(page, info);
     await page.unroute(fault.path);
-    await page.goto('/settings');
+    await page.goto('/settings?section=appearance');
     await warm.getByRole('button', { name: '应用', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
     expect(saves).toBe(1);
@@ -128,7 +128,7 @@ test('字体 API 缺失与资源请求失败可通过能力快照区分', async 
   await page.addInitScript(() => Object.defineProperty(window, 'FontFace', { configurable: true, value: undefined }));
   const diagnostics: Promise<Record<string, unknown>>[] = [];
   page.on('console', message => { if (message.text().startsWith('[skin-resource-load]')) diagnostics.push(message.args()[1].jsonValue()); });
-  await page.goto('/settings');
+  await page.goto('/settings?section=appearance');
   await page.locator('.skin-library-item').filter({ hasText: '温润账本' }).getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.getByText(failureMessage, { exact: true })).toBeVisible();
   await expect.poll(() => diagnostics.length).toBeGreaterThan(0);

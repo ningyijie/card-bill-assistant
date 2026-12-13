@@ -27,15 +27,19 @@ test('两端 PIN 输入在换肤时保留，退出后清除且不发送空 PIN',
 });
 
 test('应用保存失败保留当前皮肤和表单，重试可继续', async ({ page, request }) => {
-  await page.goto('/settings'); await page.getByLabel('原密码', { exact: true }).fill('draft-only');
+  await page.goto('/settings?section=security'); await page.getByLabel('原密码', { exact: true }).fill('draft-only');
+  await page.getByRole('link', { name: '主题外观' }).click();
   await request.post('/__fixture', { data: { failNext: '/api/skins/active' } });
   const warm = page.locator('.skin-library-item').filter({ hasText: '温润账本' });
   await warm.getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.getByText('请求暂时失败，请重试', { exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'modern@1.0.0');
+  await page.getByRole('link', { name: '账号安全' }).click();
   await expect(page.getByLabel('原密码', { exact: true })).toHaveValue('draft-only');
+  await page.getByRole('link', { name: '主题外观' }).click();
   await warm.getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'warm-ledger@1.0.0');
+  await page.getByRole('link', { name: '账号安全' }).click();
   await expect(page.getByLabel('原密码', { exact: true })).toHaveValue('draft-only');
 });
 

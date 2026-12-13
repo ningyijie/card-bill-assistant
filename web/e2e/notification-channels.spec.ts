@@ -136,6 +136,10 @@ for (const skin of ['modern', 'warm-ledger']) for (const mode of ['light', 'dark
       }).toBe(true);
     }
     await panel.screenshot({ path: directory + '/' + skin + '-' + mode + '-' + width + '-advanced.png', animations: 'disabled' });
+    // 切到下一种宽度前关闭编辑器，避免手机全屏流程退出时的历史回退中断下一次导航。
+    await panel.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    if (mobile) await expect.poll(() => page.evaluate(() => window.history.state?.__mobileFlow)).toBeUndefined();
   }
 });
 

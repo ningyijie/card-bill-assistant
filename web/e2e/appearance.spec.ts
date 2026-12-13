@@ -17,12 +17,16 @@ for (const skin of ['modern', 'warm-ledger']) for (const mode of ['light', 'dark
       await expect(page.locator('html')).toHaveAttribute('data-skin', skin + '@1.0.0');
       await expect(page.locator('html')).toHaveAttribute('data-mode', mode);
       await expect(page.getByText('页面暂时无法加载', { exact: true })).toHaveCount(0);
-      if (route === '/settings') await expect(page.getByRole('button', { name: '预览克制现代', exact: true })).toBeVisible();
+      if (route === '/settings') {
+        await page.getByRole('link', { name: '主题外观' }).click();
+        await expect(page.getByRole('button', { name: '预览克制现代', exact: true })).toBeVisible();
+      }
       await page.evaluate(() => document.fonts.ready);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
       expect(await page.locator('.app-shell-content').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       await page.screenshot({ path: directory + '/' + (route.slice(1) || 'home') + '.png', fullPage: true, animations: 'disabled' });
       if (route === '/settings' && width < 1024) {
+        await page.getByRole('link', { name: '通知提醒' }).click();
         await page.locator('.settings-grid-notifications').scrollIntoViewIfNeeded();
         await page.screenshot({ path: directory + '/settings-notifications.png', fullPage: true, animations: 'disabled' });
       }

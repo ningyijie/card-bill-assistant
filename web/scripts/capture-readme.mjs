@@ -59,7 +59,7 @@ try {
     await visit('/parsers'); await page.getByRole('button', { name: /开始试解析/ }).click();
     await expect(page.locator('.parser-bill-summary').first()).toBeVisible();
     await save('parser-center-desktop.png');
-    await visit('/settings'); await expect(page.locator('.skin-library-item')).toHaveCount(2);
+    await visit('/settings?section=appearance'); await expect(page.locator('.skin-library-item')).toHaveCount(2);
     await expect.poll(() => page.locator('.skin-library-preview img').evaluateAll(images => images.every(image => image.complete && image.naturalWidth > 0))).toBe(true);
     await save('skin-manager-desktop.png', page.locator('.skin-manager'));
   });

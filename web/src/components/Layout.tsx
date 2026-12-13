@@ -1,4 +1,5 @@
 import { mainKeys, navigationGroups, parentKeys } from '../nas/navigation';
+import { settingsPath, settingsSections } from '../nas/settingsSections';
 import { NavigationGuard } from '../lib/draftGuard';
 import { ColorModeSwitch, SkinDecorations } from '../skins/SkinProvider';
 import { FontSizeControl } from '../skins/FontSizeSettings';
@@ -26,6 +27,7 @@ import {
   ProfileOutlined,
   MailOutlined,
   ExperimentOutlined,
+  SyncOutlined,
   SettingOutlined,
   LogoutOutlined,
   WalletOutlined,
@@ -52,7 +54,7 @@ export const APP_MENU = [
   { key: '/bills', icon: <FileTextOutlined />, label: '账单中心', mobileLabel: '账单' },
   { key: '/transactions', icon: <ProfileOutlined />, label: '账单明细', mobileLabel: '明细' },
   { key: '/use', icon: <WalletOutlined />, label: '用卡', mobileLabel: '用卡' },
-  { key: '/sources', icon: <SettingOutlined />, label: '数据来源', mobileLabel: '来源' },
+  { key: '/sources', icon: <SyncOutlined />, label: '活动来源', mobileLabel: '来源' },
   { key: '/offers', icon: <StarOutlined />, label: '权益与活动', mobileLabel: '优惠' },
   { key: '/email', icon: <MailOutlined />, label: '邮箱绑定', mobileLabel: '邮箱' },
   { key: '/parsers', icon: <ExperimentOutlined />, label: '解析器中心', mobileLabel: '解析器' },
@@ -61,12 +63,16 @@ export const APP_MENU = [
 
 /** AntD Menu 会把未知字段透传到 DOM；桌面菜单只传其支持的字段。 */
 const MENU_TOUR_IDS: Record<string, string> = { '/cards': 'tour-cards', '/bills': 'tour-bills', '/transactions': 'tour-txs' };
-const { primary, extra, settings } = navigationGroups(APP_MENU);
+const { primary, sync, extra, settings } = navigationGroups(APP_MENU);
+const mobileTools = [...APP_MENU.filter(item => item.key === '/transactions'), ...sync];
 const DESKTOP_MENU_ITEMS = [
   ...primary.map(({ key, icon, mobileLabel }) => ({
     key, icon, label: <span data-tour-id={MENU_TOUR_IDS[key]}>{mobileLabel}</span>,
   })),
+  ...(sync.length ? [{ type: 'group' as const, key: 'sync', label: '数据同步',
+    children: sync.map(({ key, icon, label }) => ({ key, icon, label })) }] : []),
   ...(extra.length ? [{ key: 'extra', label: '更多功能', children: extra.map(({ key, icon, label }) => ({ key, icon, label })) }] : []),
+  { type: 'divider' as const, key: 'settings-divider' },
   ...settings.map(({ key, icon, mobileLabel }) => ({ key, icon, label: mobileLabel })),
 ];
 const MOBILE_MAIN_KEYS = new Set(mainKeys);
@@ -540,6 +546,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
   const selected = routeKey(location.pathname);
   const rawLocationState = location.state as {
     mobileMore?: boolean;
+    fromMobileMore?: boolean;
     showHistoryProgress?: boolean;
     billSource?: { path?: string; state?: { mobileMore?: boolean } };
     [key: string]: unknown;
@@ -622,6 +629,18 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
     });
   };
 
+  const openTool = (key: string) => {
+    if (key !== '/transactions') {
+      navigate(key, { state: { fromMobileMore: true } });
+      return;
+    }
+    const previous = rawLocationState?.billSource?.path;
+    const path = selected === '/transactions'
+      ? (previous && !previous.startsWith('/transactions') ? previous : '/')
+      : location.pathname + location.search;
+    navigate(key, { state: { billSource: { path, state: { mobileMore: true }, popHistory: true } } });
+  };
+
   const goTopLevel = (key: string) => {
     if (key === 'more') {
       openMore();
@@ -645,9 +664,9 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
           <header className="mobile-app-header" data-skin-slot="header"><SkinDecorations slot="header" />
             <NavBar
               left={<>
-                {(flow || moreOpen || selected === '/transactions') && <Button type="text" className="mobile-nav-back-button"
+                {(flow || moreOpen || rawLocationState?.fromMobileMore || selected === '/transactions') && <Button type="text" className="mobile-nav-back-button"
                   icon={<LeftOutlined />} aria-label="返回"
-                  onClick={flow?.onBack ?? (moreOpen ? () => navigate(-1) : returnToSource)} />}
+                  onClick={flow?.onBack ?? (moreOpen || rawLocationState?.fromMobileMore ? () => navigate(-1) : returnToSource)} />}
                 {visiblePageHeader && <span className="mobile-header-date">{visiblePageHeader.leadingText}</span>}
               </>}
               right={<>{visiblePageHeader && (
@@ -732,110 +751,39 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                   </div>
                 </div>
 
+                {settings.length > 0 && <section className="mobile-more-menu-card" aria-label="系统设置">
+                  <h2 className="mobile-more-row-title">系统设置</h2>
+                  <div className="mobile-more-sections">
+                    {settingsSections.map(({ key, title, short, Icon }) => (
+                      <button type="button" className="mobile-more-item" key={key} aria-label={title}
+                        onClick={() => openTool(settingsPath(key))}>
+                        <Icon aria-hidden="true" />
+                        <span className="mobile-more-item-title">{short}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>}
+
+                {[{ title: '账单与同步', items: mobileTools }, { title: '其他功能', items: extra }].map(group =>
+                  group.items.length > 0 && <section className="mobile-more-menu-card" key={group.title} aria-label={group.title}>
+                    <h2 className="mobile-more-row-title">{group.title}</h2>
+                    <div className="mobile-more-tools">
+                      {group.items.map(({ key, icon, label }) => (
+                        <button type="button" className="mobile-more-item" key={key} onClick={() => openTool(key)}>
+                          <span aria-hidden="true">{icon}</span>
+                          <span className="mobile-more-item-title">{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 <div className="mobile-more-appearance-card">
                   <span className="mobile-more-row-title">外观模式</span>
                   <div className="mobile-more-appearance">
                     <ColorModeSwitch />
                   </div>
                   <FontSizeControl device="mobile" />
-                </div>
-
-                <div className="mobile-more-menu-card">
-                  {[...extra, ...APP_MENU.filter(({ key }) => key === '/sources')].map(({ key, icon, label }) => (
-                    <button className="mobile-more-item" type="button" key={key} onClick={() => navigate(key)}>
-                      <span className="mobile-more-ico">{icon}</span>
-                      <span className="mobile-more-item-body"><span className="mobile-more-item-title">{label}</span></span>
-                      <span className="mobile-more-chevron" aria-hidden="true">›</span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="mobile-more-item"
-                    onClick={() => {
-                      const prevSourcePath = (location.state as { billSource?: { path?: string } } | null)?.billSource?.path;
-                      const returnPath = selected === '/transactions'
-                        ? (prevSourcePath && !prevSourcePath.startsWith('/transactions') ? prevSourcePath : '/')
-                        : location.pathname + location.search;
-                      navigate('/transactions', {
-                        state: {
-                          billSource: {
-                            path: returnPath,
-                            state: { mobileMore: true },
-                            popHistory: true,
-                          },
-                        },
-                      });
-                    }}
-                  >
-                    <span className="mobile-more-ico is-blue" aria-hidden="true">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
-                        <rect x="9" y="3" width="6" height="4" rx="1" />
-                        <line x1="9" y1="12" x2="15" y2="12" />
-                        <line x1="9" y1="16" x2="13" y2="16" />
-                      </svg>
-                    </span>
-                    <span className="mobile-more-item-body">
-                      <span className="mobile-more-item-title">账单明细</span>
-                      <span className="mobile-more-item-sub" aria-hidden="true">按卡片、周期检索消费与入账流水</span>
-                    </span>
-                    <span className="mobile-more-chevron" aria-hidden="true">›</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="mobile-more-item"
-                    onClick={() => navigate('/email')}
-                  >
-                    <span className="mobile-more-ico is-green" aria-hidden="true">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="3" y="5" width="18" height="14" rx="2.2" />
-                        <polyline points="3 7 12 13 21 7" />
-                      </svg>
-                    </span>
-                    <span className="mobile-more-item-body">
-                      <span className="mobile-more-item-title">邮箱绑定</span>
-                      <span className="mobile-more-item-sub" aria-hidden="true">账单邮箱接入、手动同步与日志</span>
-                    </span>
-                    <span className="mobile-more-chevron" aria-hidden="true">›</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="mobile-more-item"
-                    onClick={() => navigate('/parsers')}
-                  >
-                    <span className="mobile-more-ico is-purple" aria-hidden="true">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M9 3h6" />
-                        <path d="M10 3v5.4L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.4V3" />
-                        <line x1="7.5" y1="14" x2="16.5" y2="14" />
-                      </svg>
-                    </span>
-                    <span className="mobile-more-item-body">
-                      <span className="mobile-more-item-title">解析器中心</span>
-                      <span className="mobile-more-item-sub" aria-hidden="true">银行邮件规则与在线试解析</span>
-                    </span>
-                    <span className="mobile-more-chevron" aria-hidden="true">›</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="mobile-more-item"
-                    onClick={() => navigate('/settings')}
-                  >
-                    <span className="mobile-more-ico is-amber" aria-hidden="true">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="3" />
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                      </svg>
-                    </span>
-                    <span className="mobile-more-item-body">
-                      <span className="mobile-more-item-title">系统设置</span>
-                      <span className="mobile-more-item-sub" aria-hidden="true">推送通知、安全密码、PIN 与主题皮肤</span>
-                    </span>
-                    <span className="mobile-more-chevron" aria-hidden="true">›</span>
-                  </button>
                 </div>
 
                 <button
