@@ -70,7 +70,7 @@ export interface SetupStatus {
 export interface NotificationProviderField {
   key: string;
   label: string;
-  type: 'url' | 'text' | 'password' | 'select' | 'bark-sound';
+  type: 'url' | 'text' | 'password' | 'select' | 'bark-sound' | 'bark-alarms';
   placeholder?: string;
   description?: string;
   required: boolean;

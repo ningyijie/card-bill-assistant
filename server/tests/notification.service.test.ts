@@ -63,6 +63,29 @@ describe('渠道实例与旧数据兼容', () => {
   });
 });
 describe('Bark 测试通知', () => {
+  it('只有重要批次或明确测试长铃才启用重要警报和约 30 秒铃声', async () => {
+    const send = vi.fn().mockImplementation(async () => new Response('{"code":200}'));
+    vi.stubGlobal('fetch', send);
+    const settings = { url: 'https://api.day.app/test', sound: 'minuet', level: 'passive', alarmEvents: ['due', 'up'] };
+    await updateNotificationChannel(7, { config: settings });
+    expect(unsealNotificationConfig(prisma.notificationChannel.update.mock.calls[0][0].data.config)).toEqual(settings);
+    await testNotificationConfig('bark', settings, '手机');
+    await testNotificationConfig('bark', settings, '手机', true);
+    const message = { title: '提醒', body: '模拟数据', alarm: true };
+    await barkProvider.sendBatch(settings, [message, message]);
+    await barkProvider.sendBatch(settings, [{ title: '另一条', body: '普通通知' }]);
+    const payloads = send.mock.calls.map(([, init]) => JSON.parse(init.body));
+    for (const payload of [payloads[0], payloads[3]]) {
+      expect(payload).toMatchObject({ sound: 'minuet', level: 'passive' });
+      expect(payload).not.toHaveProperty('call');
+    }
+    for (const payload of [payloads[1], payloads[2]]) {
+      expect(payload).toMatchObject({ level: 'critical', sound: 'alarm', call: '1' });
+      expect(payload).not.toHaveProperty('alarmEvents');
+    }
+    expect(payloads[2].title).toBe('重要提醒（2 条）');
+    expect(() => barkProvider.parseConfig({ ...settings, alarmEvents: ['unknown'] })).toThrow();
+  });
   it('未保存配置直接测试全部参数且不写数据库', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"code":200}'));
     vi.stubGlobal('fetch', fetchMock);

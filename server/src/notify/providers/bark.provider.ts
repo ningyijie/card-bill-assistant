@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { alarmChoices, barkAlarms } from '../bark-alarms';
 import { fetchNotification, httpFailure, httpUrlSchema, optionalTrimmedString, readJsonObject } from '../provider-utils';
 import type {
   NotificationChannelConfig,
@@ -10,6 +11,7 @@ const barkConfigSchema = z.object({
   url: httpUrlSchema('推送地址格式错误，应形如 https://api.day.app/YourKey', 500),
   group: optionalTrimmedString(100),
   sound: optionalTrimmedString(100),
+  alarmEvents: barkAlarms.optional(),
   level: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['active', 'timeSensitive', 'passive', 'critical'], {
@@ -54,6 +56,7 @@ async function sendBark(
   title: string,
   body: string,
   group: string,
+  alarm: boolean,
 ): Promise<NotificationSendResult> {
   try {
     const response = await fetchNotification(config.url.replace(/\/+$/, ''), {
@@ -66,6 +69,7 @@ async function sendBark(
         icon: config.icon || DEFAULT_BARK_ICON,
         ...(config.sound ? { sound: config.sound } : {}),
         ...(config.level ? { level: config.level } : {}),
+        ...(alarm ? { level: 'critical', sound: 'alarm', call: '1' } : {}),
       }),
     });
     if (!response.ok) return httpFailure(response);
@@ -92,6 +96,13 @@ export const barkProvider: NotificationProvider = {
         type: 'url',
         placeholder: 'https://api.day.app/YourKey',
         required: true,
+      },
+      {
+        key: 'alarmEvents',
+        label: '重要事项响铃',
+        type: 'bark-alarms',
+        options: [...alarmChoices],
+        required: false,
       },
       {
         key: 'group',
@@ -141,11 +152,12 @@ export const barkProvider: NotificationProvider = {
   async sendBatch(config, messages, group = '还款提醒') {
     if (messages.length === 0) return { ok: true };
     const parsed = barkConfigSchema.parse(config) as BarkConfig;
+    const alarm = messages.every(message => message.alarm === true);
     if (messages.length === 1) {
-      return sendBark(parsed, messages[0].title, messages[0].body, group);
+      return sendBark(parsed, messages[0].title, messages[0].body, group, alarm);
     }
-    const title = `今日提醒（${messages.length} 条）`;
+    const title = (alarm ? '重要提醒' : '今日提醒') + `（${messages.length} 条）`;
     const body = messages.map((message, index) => `${index + 1}. ${message.title}\n${message.body}`).join('\n\n');
-    return sendBark(parsed, title, body, group);
+    return sendBark(parsed, title, body, group, alarm);
   },
 };

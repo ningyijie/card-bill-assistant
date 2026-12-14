@@ -93,6 +93,41 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     expect(prisma.notifyLog.create.mock.calls[0][0].data.channel).toBe('future-channel');
   });
 
+  it('重要事项按手机独立选择，当天应还与领取用长铃，提前提醒和积分预警不响长铃，失败只释放对应批次', async () => {
+    const now = new Date('2026-12-02T00:00:00+08:00');
+    const next = new Date('2026-12-03T00:00:00+08:00');
+    const base = { body: '模拟数据', fireDate: now };
+    collectTodayEvents.mockResolvedValue({ now, cardEvents: [
+      { ...base, type: 'card_due', title: '今日还款', refId: 1, dueDate: now },
+      { ...base, type: 'card_due', title: '明天还款', refId: 2, dueDate: next },
+    ], customEvents: [
+      { ...base, type: 'custom', title: '今天到期', refId: 3, targetDate: now },
+      { ...base, type: 'custom', title: '提前通知', refId: 4, targetDate: next },
+    ] });
+    collectMonthlyBenefitReminder.mockResolvedValue([
+      { ...base, type: 'reward_claim_up', refId: 5, title: '兑换 UP 金', channelType: 'bark' },
+    ]);
+    collectPointReminders.mockResolvedValue([
+      { ...base, type: 'cap_points_a_微信_near', refId: 0, title: '预警', channelType: 'bark' },
+      { ...base, type: 'cap_points_b_微信_full', refId: 0, title: '封顶', channelType: 'bark' },
+    ]);
+    prisma.notifyLog.findUnique.mockResolvedValue(null);
+    resolveNotificationChannels.mockResolvedValue([
+      { type: 'bark', deliveryKey: 'one', config: { alarmEvents: ['due', 'custom', 'up', 'points'] } },
+      { type: 'bark', deliveryKey: 'two', config: {} },
+    ]);
+    sendNotificationChannelBatch.mockResolvedValueOnce({ ok: false, error: '模拟失败' });
+    expect(await runDailyReminderJob()).toEqual({ pushed: 10, failed: 4, skipped: 0 });
+    const calls = sendNotificationChannelBatch.mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(calls[0][1].map((message: { title: string }) => message.title)).toEqual(['今日还款', '今天到期', '兑换 UP 金', '封顶']);
+    expect(calls[0][1].every((message: { alarm: boolean }) => message.alarm)).toBe(true);
+    expect(calls[1][1].map((message: { title: string }) => message.title)).toEqual(['明天还款', '提前通知', '预警']);
+    expect(calls[2][1]).toHaveLength(7);
+    expect([...calls[1][1], ...calls[2][1]].some(message => message.alarm)).toBe(false);
+    expect(prisma.notifyLog.deleteMany.mock.calls[0][0].where.id.in).toEqual([1, 2, 3, 4]);
+  });
+
   it('每个已启用渠道独立去重并发送', async () => {
     const result = await runDailyReminderJob();
 

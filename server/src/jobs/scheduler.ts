@@ -11,6 +11,7 @@ import { runUpgradeReminderCheck } from '../modules/upgrades/upgrade-reminder';
 import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { collectMonthlyBenefitReminder } from '../modules/offers/monthly-benefits';
 import { collectPointReminders } from '../modules/offers/channel-points';
+import { barkBatches } from '../notify/bark-alarms';
 import { refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshCommunityDaily } from '../modules/offers/community-daily';
@@ -73,8 +74,9 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
       title: e.title,
       body: e.body,
       fireDate: now,
+      targetDate: e.dueDate,
     })),
-    ...customEvents.map((e) => ({ type: e.type, refId: e.refId, title: e.title, body: e.body, fireDate: now })),
+    ...customEvents.map((e) => ({ type: e.type, refId: e.refId, title: e.title, body: e.body, fireDate: now, targetDate: e.targetDate })),
     ...annualFeeEvents,
     ...spendEvents,
     ...offerEvents,
@@ -104,6 +106,7 @@ interface ReminderDelivery {
   title: string;
   body: string;
   fireDate: Date;
+  targetDate?: Date | null;
   channelType?: string;
 }
 
@@ -121,14 +124,18 @@ async function sendReminderEvents(all: ReminderDelivery[]): Promise<{ pushed: nu
     return result;
   }
 
-  for (const channel of channels) {
+  const batches = channels.flatMap(channel => {
+    const events = all.filter(event => !event.channelType || event.channelType === channel.type);
+    const parts = channel.type === 'bark' ? barkBatches(events, channel.config?.alarmEvents) : [{ events, alarm: false }];
+    return parts.map(part => ({ ...part, channel }));
+  });
+  for (const { channel, events, alarm } of batches) {
     const deliveryKey = channel.deliveryKey ?? channel.type;
     const leaseAt = new Date();
     const staleBefore = new Date(leaseAt.getTime() - NOTIFY_PENDING_LEASE_MS);
     const toSend: Array<{ title: string; body: string }> = [];
     const pendingLogIds: number[] = [];
-    for (const event of all) {
-      if (event.channelType && event.channelType !== channel.type) continue;
+    for (const event of events) {
       try {
         // 首次同步直接越过两条线只发到顶，退款回落后也不补发过期的预警。
         if (event.type.startsWith('cap_') && event.type.endsWith('_near')) {
@@ -188,7 +195,7 @@ async function sendReminderEvents(all: ReminderDelivery[]): Promise<{ pushed: nu
     }
 
     if (toSend.length === 0) continue;
-    const sent = await sendNotificationChannelBatch(channel, toSend);
+    const sent = await sendNotificationChannelBatch(channel, alarm ? toSend.map(message => ({ ...message, alarm: true })) : toSend);
     if (sent.ok) {
       await prisma.notifyLog.updateMany({
         where: { id: { in: pendingLogIds }, status: 'pending', sentAt: leaseAt },

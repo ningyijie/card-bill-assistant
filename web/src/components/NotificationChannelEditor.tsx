@@ -14,8 +14,8 @@ export interface NotificationDraft {
 }
 
 /** 渠道基本字段；类型切换只用于新建实例。 */
-export function NotificationEditorFields({ providers, fixedType = false }: {
-  providers: NotificationProviderDefinition[]; fixedType?: boolean;
+export function NotificationEditorFields({ providers, fixedType = false, testAlarm }: {
+  providers: NotificationProviderDefinition[]; fixedType?: boolean; testAlarm?: () => void;
 }) {
   const form = Form.useFormInstance<NotificationDraft>();
   const type = Form.useWatch('type', form);
@@ -40,7 +40,7 @@ export function NotificationEditorFields({ providers, fixedType = false }: {
       </Row>
     </section>
     {provider && <section className="notification-provider-fields" key={provider.type}>
-      <NotificationConfigFields provider={provider} prefix={['config']} />
+      <NotificationConfigFields provider={provider} prefix={['config']} testAlarm={testAlarm} />
       {type === 'bark' && level === 'critical' && <div className="notification-field-note">重要警报会在静音模式下响铃，需要目标手机允许 Bark 发送重要警报。</div>}
       {type === 'bark' && level === 'timeSensitive' && <div className="notification-field-note">专注模式需允许 Bark 发送时效性通知。</div>}
     </section>}
@@ -63,7 +63,7 @@ export default function NotificationChannelEditor({ providers, initial, onSave, 
   const lock = useRef(false);
   useDraftGuard(dirty);
   const close = () => { if (lock.current) return; if (dirty) setLeaving(true); else onClose(); };
-  const submit = async (testing: boolean) => {
+  const submit = async (testing: boolean, alarm = false) => {
     if (lock.current) return;
     lock.current = true;
     try {
@@ -73,8 +73,10 @@ export default function NotificationChannelEditor({ providers, initial, onSave, 
       setDraft(values);
       setBusy(testing ? 'test' : 'save');
       if (testing) {
-        await api.post('/api/settings/notification-channels/test', { type: values.type, name: values.name, config: values.config });
-        message.success('测试通知已发送');
+        await api.post('/api/settings/notification-channels/test', {
+          type: values.type, name: values.name, config: values.config, ...(alarm ? { alarm: true } : {}),
+        });
+        message.success(alarm ? '测试长铃已发送' : '测试通知已发送');
       } else {
         await onSave(values);
         setDirty(false);
@@ -95,7 +97,7 @@ export default function NotificationChannelEditor({ providers, initial, onSave, 
     {initial?.configError && <Alert type="error" title={initial.configError} />}
     <Form form={form} name={'notification-' + (initial?.id ?? 'new')} layout="vertical" initialValues={draft} disabled={busy !== null}
       onValuesChange={() => { setDraft(form.getFieldsValue(true)); setDirty(true); }}>
-      <NotificationEditorFields providers={providers} fixedType={Boolean(initial)} />
+      <NotificationEditorFields providers={providers} fixedType={Boolean(initial)} testAlarm={() => void submit(true, true)} />
     </Form>
   </BusinessFlow>;
 }

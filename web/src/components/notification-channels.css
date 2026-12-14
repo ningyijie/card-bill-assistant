@@ -12,6 +12,10 @@
 .notification-field-note { color: var(--text-secondary); font-size: var(--ant-font-size); line-height: 1.6; margin: 8px 0; }
 .bark-sound-select { display: grid; gap: 8px; }
 .bark-sound-select .ant-select { width: 100%; }
+.bark-alarms { margin-bottom: 12px; }
+.bark-alarms .ant-checkbox-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); width: 100%; gap: 8px; }
+.bark-alarms .ant-checkbox-wrapper { min-height: 32px; align-items: center; }
+.bark-alarms .notification-field-note { font-size: var(--ant-font-size-sm); }
 .notification-channel-cards { display: grid; gap: 12px; }
 .notification-channel-card { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .notification-channel-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

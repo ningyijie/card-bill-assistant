@@ -1,6 +1,6 @@
 import { MinusCircleOutlined, PlusOutlined } from '../skins/icons';
 import BarkSoundSelect from './BarkSoundSelect';
-import { Alert, Button, Col, Collapse, Form, Input, Row, Select, Space, Typography } from 'antd';
+import { Alert, Button, Checkbox, Col, Collapse, Form, Input, Row, Select, Space, Typography } from 'antd';
 import type { NotificationProviderDefinition, NotificationProviderField } from '../api/types';
 
 type PathPart = string | number;
@@ -182,13 +182,16 @@ function CustomHttpFields({ prefix }: { prefix: PathPart[] }) {
 export function NotificationConfigFields({
   provider,
   prefix,
+  testAlarm,
 }: {
   provider: NotificationProviderDefinition;
   prefix: PathPart[];
+  testAlarm?: () => void;
 }) {
   if (provider.configMode === 'custom-http') return <CustomHttpFields prefix={prefix} />;
 
-  const basicFields = provider.fields.filter((field) => !field.advanced);
+  const alarms = provider.fields.find((field) => field.type === 'bark-alarms');
+  const basicFields = provider.fields.filter((field) => !field.advanced && field !== alarms);
   const advancedFields = provider.fields.filter((field) => field.advanced);
 
   const renderFields = (fields: NotificationProviderField[]) => (
@@ -226,6 +229,22 @@ export function NotificationConfigFields({
   return (
     <>
       {renderFields(basicFields)}
+      {alarms && <Collapse className="bark-alarms" items={[{
+        key: 'alarms', label: alarms.label, forceRender: true,
+        extra: <Form.Item noStyle shouldUpdate>{({ getFieldValue }) => {
+          const count = getFieldValue(path(prefix, alarms.key))?.length;
+          return <Typography.Text type="secondary">{count ? '已选 ' + count + ' 项' : '未开启'}</Typography.Text>;
+        }}</Form.Item>,
+        children: <>
+          <Form.Item name={path(prefix, alarms.key)} noStyle>
+            <Checkbox.Group aria-label={alarms.label} options={alarms.options} />
+          </Form.Item>
+          <div className="notification-field-note">
+            仅改变已有提醒的铃声，不新增提醒。请在 iPhone 允许 Bark 发送重要警报。勾选的事项会响约 30 秒，静音时也会响铃。
+          </div>
+          {testAlarm && <Button size="small" onClick={testAlarm}>测试长铃（约 30 秒）</Button>}
+        </>,
+      }]} />}
       {advancedFields.length > 0 && (
         <Collapse
           ghost

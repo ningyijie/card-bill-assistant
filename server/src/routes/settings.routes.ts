@@ -56,8 +56,8 @@ router.delete('/notification-channels/:id', asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 router.post('/notification-channels/test', asyncHandler(async (req, res) => {
-  const values = notificationCreateSchema.parse(req.body);
-  ensureSent(await testNotificationConfig(values.type, values.config, values.name));
+  const values = notificationCreateSchema.extend({ alarm: z.boolean().optional() }).parse(req.body);
+  ensureSent(await testNotificationConfig(values.type, values.config, values.name, values.alarm));
   res.json({ ok: true });
 }));
 router.post('/notification-channels/:id/test', asyncHandler(async (req, res) => {

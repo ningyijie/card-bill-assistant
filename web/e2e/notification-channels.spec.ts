@@ -15,6 +15,41 @@ function editor(page: Page, mobile: boolean) {
   return mobile ? page.getByRole('region', { name: '编辑通知渠道', exact: true }) : page.getByRole('dialog', { name: '编辑通知渠道', exact: true });
 }
 
+for (const width of [1440, 390]) test('重要事项长铃独立配置，测试不会保存 ' + width, async ({ page, request }, info) => {
+  await seed(request);
+  const mobile = width < 1024;
+  await page.setViewportSize({ width, height: 1070 });
+  await page.goto('/settings');
+  const edit = item(page, '我的 iPhone', mobile).getByRole('button', { name: '编辑', exact: true });
+  await edit.click();
+  const panel = editor(page, mobile);
+  const alarms = panel.locator('.bark-alarms');
+  await expect(alarms).toContainText('未开启');
+  await alarms.getByText('重要事项响铃').click();
+  await expect(alarms.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  for (const label of ['信用卡还款日当天', '华夏 UP 金兑换', '浙商文旅卡领取返现']) {
+    await alarms.getByRole('checkbox', { name: label }).check();
+  }
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await expect(alarms).toContainText('已选 3 项');
+  await alarms.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await alarms.screenshot({ path: info.outputPath(`bark-alarms-${width}.png`), animations: 'disabled' });
+  const sent = page.waitForResponse('**/api/settings/notification-channels/test');
+  await alarms.getByRole('button', { name: /测试长铃/ }).click();
+  expect((await sent).request().postDataJSON().alarm).toBe(true);
+  const settings = async () => (await (await request.get('/api/settings')).json()).notifications.channels;
+  expect((await settings())[0].config.alarmEvents).toBeUndefined();
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  const channels = await settings();
+  expect(channels[0].config.alarmEvents).toEqual(['due', 'up', 'tourism']);
+  expect(channels[1].config.alarmEvents).toBeUndefined();
+  await edit.click();
+  await expect(alarms).toContainText('已选 3 项');
+  await alarms.getByText('重要事项响铃').click();
+  await expect(alarms.getByRole('checkbox', { checked: true })).toHaveCount(3);
+});
+
 for (const width of [1440, 390]) test('同类型实例独立操作、草稿测试与取消 ' + width, async ({ page, request }) => {
   await seed(request); const mobile = width < 1024;
   await page.setViewportSize({ width, height: 1000 }); await page.goto('/settings');

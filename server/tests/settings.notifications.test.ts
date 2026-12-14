@@ -97,6 +97,8 @@ describe('通知实例接口与鉴权', () => {
       const before = JSON.stringify(rows);
       expect((await call('/notification-channels/test', 'POST', { type: 'bark', name: '草稿', config: { url: 'https://example.test/draft', sound: 'minuet' } })).status).toBe(200);
       expect(send.mock.calls[0][0]).toMatchObject({ url: 'https://example.test/draft', sound: 'minuet' });
+      expect((await call('/notification-channels/test', 'POST', { type: 'bark', alarm: true, config: { url: 'https://example.test/draft' } })).status).toBe(200);
+      expect(send.mock.calls[1][1]).toMatchObject([{ alarm: true }]);
       expect((await call('/notification-channels/1/test', 'POST')).status).toBe(200);
       send.mockResolvedValue({ ok: false, error: '通知服务暂不可用' });
       expect((await call('/notification-channels/1/test', 'POST')).status).toBe(502);

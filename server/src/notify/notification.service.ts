@@ -93,10 +93,14 @@ export async function removeNotificationChannel(id: number): Promise<void> {
   await prisma.notificationChannel.delete({ where: { id } });
 }
 
-export async function testNotificationConfig(type: string, rawConfig: unknown, name?: string): Promise<NotificationSendResult> {
+export async function testNotificationConfig(type: string, rawConfig: unknown, name?: string, alarm = false): Promise<NotificationSendResult> {
   const provider = requireProvider(type);
   const parsed = provider.parseConfig(rawConfig);
-  return redactNotificationError(await provider.sendBatch(parsed, [{ title: '测试通知 · ' + (name?.trim() || provider.definition.name), body: config.appName + '的测试通知' }]), parsed);
+  const label = name?.trim() || provider.definition.name;
+  const message = alarm && type === 'bark'
+    ? { alarm: true, title: '测试长铃 · ' + label, body: config.appName + '的重要提醒测试' }
+    : { title: '测试通知 · ' + label, body: config.appName + '的测试通知' };
+  return redactNotificationError(await provider.sendBatch(parsed, [message]), parsed);
 }
 
 export async function testNotificationChannel(id: number): Promise<NotificationSendResult> {
