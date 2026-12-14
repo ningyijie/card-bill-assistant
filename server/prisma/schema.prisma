@@ -491,6 +491,15 @@ model MailLog {
   @@unique([accountId, uid])
 }
 
+/// 仅为启用点击查看的 Bark 渠道保存加密明细，独立于永久去重记录。
+model BarkDigest {
+  id        String   @id @db.Char(36)
+  payload   Bytes    @db.MediumBlob
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
 model NotifyLog {
   id       Int      @id @default(autoincrement())
   type     String

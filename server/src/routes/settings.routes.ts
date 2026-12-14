@@ -15,9 +15,14 @@ import {
 } from '../notify/notification.service';
 import type { NotificationSendResult } from '../notify/types';
 import { requireAuth } from './middleware';
+import { readBarkDigest } from '../notify/bark-digest';
 
 const router = Router();
 router.use(requireAuth);
+router.get('/bark-digests/:id', asyncHandler(async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  res.set('Cache-Control', 'private, no-store').json(await readBarkDigest(id));
+}));
 const overdueBasisSchema = z.object({ basis: z.enum(['all', 'minimum']) });
 function ensureSent(result: NotificationSendResult) {
   if (!result.ok) throw new ApiError(502, result.error || '测试通知发送失败');

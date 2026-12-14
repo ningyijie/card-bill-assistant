@@ -3,6 +3,7 @@ import type { UpgradeRuntimeMode } from '../src/modules/upgrades/upgrade.runtime
 
 const cron = vi.hoisted(() => ({ schedule: vi.fn(), destroy: vi.fn() }));
 const sync = vi.hoisted(() => vi.fn());
+const purge = vi.hoisted(() => vi.fn());
 const collect = vi.hoisted(() => vi.fn());
 const remindUpgrade = vi.hoisted(() => vi.fn());
 const refreshOffers = vi.hoisted(() => vi.fn());
@@ -10,7 +11,7 @@ const refreshCommunity = vi.hoisted(() => vi.fn());
 const refreshApify = vi.hoisted(() => vi.fn());
 vi.mock('../src/jobs/occurrence-job', () => ({ runOccurrenceJob: vi.fn(async () => {}), waitForOccurrenceJob: vi.fn(async () => {}) }));
 vi.mock('node-cron', () => ({ default: { schedule: cron.schedule } }));
-vi.mock('../src/lib/prisma', () => ({ prisma: {} }));
+vi.mock('../src/lib/prisma', () => ({ prisma: { barkDigest: { deleteMany: purge } } }));
 vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts: sync }));
 vi.mock('../src/modules/reminders/reminder.engine', () => ({
   collectTodayEvents: collect,
@@ -197,6 +198,7 @@ describe('持续运行的统一调度器', () => {
     mode('executing');
     finish();
     await waitForScheduledJobs();
+    expect(purge).not.toHaveBeenCalled();
     expect(collect).not.toHaveBeenCalled();
     expect(isSchedulerStarted()).toBe(true);
     await tick(8, 30);

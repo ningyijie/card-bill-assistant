@@ -78,6 +78,7 @@ export interface CardEvent {
   period: string | null;
   title: string;
   body: string;
+  barkBody?: string;
   /** 触发日（today） */
   fireDate: Date;
   /** 该期还款日（card_fee 为前一期账单还款日） */
@@ -194,6 +195,7 @@ export function collectCardEvents(
     const minText =
       bill?.minAmount != null && bill.amount != null ? `（最低 ${money(bill.currency, Number(bill.minAmount))}）` : '';
 
+    const barkAmounts = [amountText + annualFeeText, partialText, minText].filter(Boolean).join('\n');
     // 出账提醒：出账日当天（有账单给摘要，没账单给警示）
     if (sameDay(today, cycle.statementDate)) {
       events.push({
@@ -204,6 +206,7 @@ export function collectCardEvents(
         cardLast4: card.cardLast4,
         period,
         title: '账单出账提醒',
+        barkBody: bill ? barkAmounts + '\n' + period + ' 账单 · ' + formatCn(cycle.dueDate) + ' 还款' : '今日出账，暂未取得账单。',
         body: bill
           ? `${card.bankName}（${card.cardLast4}）${period}账单已出：${amountText}${partialText}${minText}${annualFeeText}，还款日 ${formatCn(cycle.dueDate)}`
           : `${card.bankName}（${card.cardLast4}）今日出账`,
@@ -234,6 +237,7 @@ export function collectCardEvents(
         cardLast4: card.cardLast4,
         period,
         title: '还款提醒',
+        barkBody: barkAmounts + '\n' + period + ' 账单 · ' + (daysToDue === 0 ? '今日到期' : '还有 ' + daysToDue + ' 天到期'),
         body:
           daysToDue === 0
             ? `${card.bankName}（${card.cardLast4}）今天还款日！${amountText}${partialText}${minText}${annualFeeText}`
@@ -264,6 +268,7 @@ export function collectCardEvents(
       cardLast4: card.cardLast4,
       period: fee.feePeriod,
       title: '年费提醒',
+      barkBody: ymd(fee.feeDate) + ' 收取年费\n计入 ' + fee.feePeriod + ' 账单',
       body: `${card.bankName}（${card.cardLast4}）年费即将出账：${ymd(fee.feeDate)} 收取，将计入 ${fee.feePeriod} 账单`,
       fireDate: today,
       dueDate: fee.prevDue,

@@ -79,17 +79,18 @@ function PointEditor({ groups, channels, initial, close, refresh }: {
   </Modal>;
 }
 
-export function ChannelPoints({ groups, channels, current, refresh }: {
+export function ChannelPoints({ groups, channels, current, refresh, focus = false }: {
+  focus?: boolean;
   groups: PointGroup[]; channels: string[]; current: boolean; refresh: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(focus);
   const [editing, setEditing] = useState<Selection>();
   if (!groups.length || !channels.length) return null;
   const rows = groups.flatMap((group) => group.channels.map((row) => ({
     group, row, urgent: row.stage === 'full' || row.stage === 'near', ratio: row.earned === null ? -1 : row.earned / row.limit,
   }))).sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.ratio - a.ratio);
   const visible = expanded ? rows : rows.filter(({ row, urgent }, index) => urgent || (index < 3 && row.earned !== null));
-  return <section className="monthly-panel monthly-points" aria-label="渠道积分" style={{ order: current && rows[0]?.urgent ? -1 : 0 }}>
+  return <section className="monthly-panel monthly-points" aria-label="渠道积分" style={{ order: focus || (current && rows[0]?.urgent) ? -1 : 0 }}>
     <Flex wrap gap={8} justify="space-between" align="center">
       <h3>渠道积分</h3>
       <Button size="small" onClick={() => setEditing({

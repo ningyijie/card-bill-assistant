@@ -8,6 +8,52 @@ async function seed(request: APIRequestContext) {
   }
 }
 function list(page: Page) { return page.locator('.notification-channel-list'); }
+
+test('手机可主动填写当前访问地址，测试跳转无需创建真实明细', async ({ page, request }) => {
+  await seed(request);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/settings');
+  await item(page, '我的 iPhone', true).getByRole('button', { name: '编辑', exact: true }).click();
+  const panel = editor(page, true);
+  const origin = panel.getByLabel('小管家访问地址（可选）');
+  await expect(origin).toHaveValue('');
+  await panel.getByText('使用当前地址').click();
+  await expect(origin).toHaveValue(new URL(page.url()).origin);
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  const settings = await (await request.get('/api/settings')).json();
+  expect(settings.notifications.channels[0].config.detailOrigin).toBe(new URL(page.url()).origin);
+  expect(settings.notifications.channels[1].config.detailOrigin).toBeUndefined();
+  await page.goto('/notice/test');
+  await expect(page.getByText('通知跳转成功')).toBeVisible();
+});
+
+test('手机点开合并提醒，登录后回到同一批次并查看对应明细', async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, authed: false, installed: true, upgrade: null } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const id = '0245387a-c2f0-439f-b655-39219368c6b9';
+  await page.route('**/api/settings/bark-digests/' + id, route => route.fulfill({ json: {
+    sentAt: '2026-12-10T08:00:00+08:00',
+    items: [
+      { category: '今天还款', title: '交通银行（0988） · 还款提醒', body: '应还 CNY ¥8.80\n2026-11 账单 · 今日到期', action: '查看账单明细', path: '/transactions?billId=101' },
+      { category: '今日领取', title: '浙商银行 · 文旅卡', body: '上月账单估算 12 笔，预计立减金 ¥60.00。\n请在浙商银行 App 核对实际可领金额。', action: '核对上月权益', path: '/use?month=2026-11&cardId=5' },
+      { category: '渠道积分', title: '建设银行 · 微信积分接近上限', body: '12月账单估算 9200 / 10000 分（92%）\n距上限还差 800 分，下次支付前请核对银行积分。', action: '查看积分进度', path: '/use?month=2026-12&cardId=3&focus=points' },
+    ],
+  } }));
+  await page.goto('/notice/' + id);
+  await page.getByPlaceholder('密码').fill('fixture-password');
+  await page.getByRole('button', { name: /登\s*录/ }).click();
+  await expect(page.getByText('本次提醒 · 3 项')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp('/notice/' + id + '$'));
+  await expect(page.getByText('登录成功')).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: info.outputPath('notice-mobile.png'), animations: 'disabled' });
+  await page.getByText('查看账单明细').click();
+  await expect(page).toHaveURL(/\/transactions\?billId=101$/);
+  await page.goBack();
+  await page.getByText('核对上月权益').click();
+  await expect(page).toHaveURL(/\/use\?month=2026-11&cardId=5$/);
+});
 function item(page: Page, name: string, mobile: boolean) {
   return mobile ? list(page).getByRole('article', { name, exact: true }) : list(page).getByRole('row').filter({ hasText: name });
 }

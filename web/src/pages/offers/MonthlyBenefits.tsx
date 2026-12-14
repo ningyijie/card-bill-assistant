@@ -187,7 +187,8 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
         <div className="monthly-savings">
           <MonthlyGoals goals={goals} current={month === thisMonth} onRefresh={refresh} open={open} mutedClaimCards={data.mutedClaimCards}
             benefits={benefits} sortControl={<BenefitOrder goals rows={allGoals} order={order} onSaved={refresh} />} />
-          <ChannelPoints groups={pointGroups} channels={data.pointChannels ?? []} current={month === thisMonth} refresh={refresh} />
+          <ChannelPoints groups={pointGroups} channels={data.pointChannels ?? []} current={month === thisMonth} refresh={refresh}
+            focus={search.get('focus') === 'points'} />
         </div>
         <MonthlyProgress rows={benefits} savings={savings} month={month} today={today}
           sortControl={<BenefitOrder rows={data.rows} order={order} onSaved={refresh} />}

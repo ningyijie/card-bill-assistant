@@ -100,7 +100,7 @@ export async function testNotificationConfig(type: string, rawConfig: unknown, n
   const message = alarm && type === 'bark'
     ? { alarm: true, title: '测试长铃 · ' + label, body: config.appName + '的重要提醒测试' }
     : { title: '测试通知 · ' + label, body: config.appName + '的测试通知' };
-  return redactNotificationError(await provider.sendBatch(parsed, [message]), parsed);
+  return redactNotificationError(await provider.sendBatch(parsed, [type === 'bark' ? { ...message, preview: true } : message]), parsed);
 }
 
 export async function testNotificationChannel(id: number): Promise<NotificationSendResult> {

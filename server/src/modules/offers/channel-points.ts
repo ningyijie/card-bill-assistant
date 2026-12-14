@@ -139,13 +139,13 @@ export async function collectPointReminders(now = today()) {
   const month = periodOf(now);
   const groups = await loadChannelPoints(month, now);
   return groups.flatMap(({ key, bank, channels, cards }) => channels.flatMap((row) => {
-    if (!row.notify || (row.stage !== 'near' && row.stage !== 'full')) return [];
+    if (!row.notify || row.earned === null || (row.stage !== 'near' && row.stage !== 'full')) return [];
     const full = row.stage === 'full';
     const label = cards.length > 1 ? `（${cards.length} 张卡合计）` : cards[0].nickname ? ' · ' + cards[0].nickname : '';
     return [{
-      type: `cap_points_${key}_${row.channel}_${row.stage}`, refId: 0, fireDate: fromYmd(month + '-01'), channelType: 'bark' as const,
+      type: `cap_points_${key}_${row.channel}_${row.stage}`, refId: 0, cardId: cards[0].id, fireDate: fromYmd(month + '-01'), channelType: 'bark' as const,
       title: `${bank}${label} · ${row.channel}积分${full ? '预计已封顶' : '接近上限'}`,
-      body: `${Number(month.slice(5))}月账单估算 ${row.earned} / ${row.limit} 分。` + (full
+      body: `${Number(month.slice(5))}月账单估算 ${row.earned} / ${row.limit} 分（${Math.floor(row.earned * 100 / row.limit)}%）\n` + (full
         ? '本月该渠道后续消费可能不再累积此项积分，可换卡或换渠道。'
         : `距上限还差 ${row.remaining} 分，下次支付前请核对银行积分。`),
     }];

@@ -3,12 +3,22 @@ import { alarmChoices, barkAlarms } from '../bark-alarms';
 import { fetchNotification, httpFailure, httpUrlSchema, optionalTrimmedString, readJsonObject } from '../provider-utils';
 import type {
   NotificationChannelConfig,
+  NotificationMessage,
   NotificationProvider,
   NotificationSendResult,
 } from '../types';
 
 const barkConfigSchema = z.object({
   url: httpUrlSchema('推送地址格式错误，应形如 https://api.day.app/YourKey', 500),
+  detailOrigin: optionalTrimmedString(300).transform((value, ctx) => {
+    if (!value) return undefined;
+    try {
+      const url = new URL(value);
+      if (/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(value) && !url.username && !url.password) return url.origin;
+    } catch { /* 按字段返回错误，不回显输入。 */ }
+    ctx.addIssue({ code: 'custom', message: '请只填写小管家访问地址，例如 https://nas.example.com，不含路径、账号或参数' });
+    return z.NEVER;
+  }),
   group: optionalTrimmedString(100),
   sound: optionalTrimmedString(100),
   alarmEvents: barkAlarms.optional(),
@@ -30,6 +40,7 @@ const barkConfigSchema = z.object({
 
 interface BarkConfig extends NotificationChannelConfig {
   url: string;
+  detailOrigin?: string;
   group?: string;
   sound?: string;
   level?: 'active' | 'timeSensitive' | 'passive' | 'critical';
@@ -51,10 +62,34 @@ export const BARK_SOUNDS = [
   ['telegraph', '电报'], ['tiptoes', '轻步'], ['typewriters', '打字机'], ['update', '更新'],
 ].map(([value, label]) => ({ value, label: label + ' · ' + value }));
 
+function shorten(text: string, length: number) {
+  const chars = Array.from(text);
+  return chars.length > length ? chars.slice(0, length - 1).join('') + '…' : text;
+}
+
+function formatBark(messages: NotificationMessage[], alarm: boolean, url?: string) {
+  const first = messages[0];
+  const single = messages.length === 1;
+  const title = single ? first.title : (alarm ? '重要提醒' : '今日提醒') + '（' + messages.length + ' 条）';
+  const counts = new Map<string, number>();
+  for (const { detail } of messages) {
+    if (detail) counts.set(detail.category, (counts.get(detail.category) ?? 0) + 1);
+  }
+  const categories = Array.from(counts, ([name, count]) => count === 1 ? name : name + ' ' + count + ' 项');
+  const summary = categories.slice(0, 3).join(' · ') + (categories.length > 3 ? ' 等' : '');
+  const subtitle = [summary, url && '点按查看明细'].filter(Boolean).join('  ·  ');
+  const lines = (url ? messages.slice(0, 3) : messages).map(({ title, body }, i) => {
+    if (single) return url ? shorten(body, 160) : body;
+    return (i + 1) + '. ' + (url ? shorten(title, 36) : title) + '\n' +
+      (url ? shorten(body.replace(/\s+/g, ' '), 54) : body);
+  });
+  if (url && messages.length > lines.length) lines.push('另有 ' + (messages.length - lines.length) + ' 条提醒');
+  return { title: url ? shorten(title, 80) : title, ...(subtitle ? { subtitle } : {}), body: lines.join('\n\n'), ...(url ? { url } : {}) };
+}
+
 async function sendBark(
   config: BarkConfig,
-  title: string,
-  body: string,
+  content: ReturnType<typeof formatBark>,
   group: string,
   alarm: boolean,
 ): Promise<NotificationSendResult> {
@@ -63,8 +98,7 @@ async function sendBark(
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
       body: JSON.stringify({
-        title,
-        body,
+        ...content,
         group: config.group || group,
         icon: config.icon || DEFAULT_BARK_ICON,
         ...(config.sound ? { sound: config.sound } : {}),
@@ -96,6 +130,13 @@ export const barkProvider: NotificationProvider = {
         type: 'url',
         placeholder: 'https://api.day.app/YourKey',
         required: true,
+      },
+      {
+        key: 'detailOrigin',
+        label: '小管家访问地址（可选）',
+        type: 'text',
+        placeholder: 'https://nas.example.com',
+        required: false,
       },
       {
         key: 'alarmEvents',
@@ -153,11 +194,18 @@ export const barkProvider: NotificationProvider = {
     if (messages.length === 0) return { ok: true };
     const parsed = barkConfigSchema.parse(config) as BarkConfig;
     const alarm = messages.every(message => message.alarm === true);
-    if (messages.length === 1) {
-      return sendBark(parsed, messages[0].title, messages[0].body, group, alarm);
+    let url: string | undefined;
+    if (parsed.detailOrigin) {
+      if (messages[0].preview) url = parsed.detailOrigin + '/notice/test';
+      else if (messages.every(message => message.detail)) {
+        try {
+          const { saveBarkDigest } = await import('../bark-digest');
+          url = parsed.detailOrigin + '/notice/' + await saveBarkDigest(messages);
+        } catch {
+          console.error('[Bark] 明细保存失败，继续发送完整提醒');
+        }
+      }
     }
-    const title = (alarm ? '重要提醒' : '今日提醒') + `（${messages.length} 条）`;
-    const body = messages.map((message, index) => `${index + 1}. ${message.title}\n${message.body}`).join('\n\n');
-    return sendBark(parsed, title, body, group, alarm);
+    return sendBark(parsed, formatBark(messages, alarm, url), group, alarm);
   },
 };

@@ -102,6 +102,7 @@ function routeKey(pathname: string) {
 
 function routeTitle(pathname: string) {
   const key = routeKey(pathname);
+  if (key === '/notice') return '提醒明细';
   return APP_MENU.find((item) => item.key === key)?.label ?? '守候';
 }
 

@@ -14,7 +14,7 @@ export async function collectOfferReminderEvents(now = today()) {
     select: { id: true, cardId: true, state: true, offer: { select: { rule: true } },
       card: { select: { bankName: true, nickname: true } } },
   });
-  const events: { type: string; refId: number; title: string; body: string; fireDate: Date; channelType: 'bark' }[] = [];
+  const events: { type: string; refId: number; cardId: number; title: string; body: string; fireDate: Date; channelType: 'bark' }[] = [];
   const spend = new Map<number, Awaited<ReturnType<typeof loadCardSpendProgress>>>();
   for (const row of rows) {
     const state = readOfferRecord(row.state);
@@ -46,7 +46,7 @@ export async function collectOfferReminderEvents(now = today()) {
     }
     events.push({ type: `offer_${state.reminder}`, refId: row.id, title: rule.title,
       body: [row.card.nickname ?? row.card.bankName, text, rule.entry].filter(Boolean).join('\n'),
-      fireDate: fromYmd(anchor), channelType: 'bark' });
+      fireDate: fromYmd(anchor), cardId: row.cardId, channelType: 'bark' });
   }
   return events;
 }

@@ -12,6 +12,8 @@ import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { collectMonthlyBenefitReminder } from '../modules/offers/monthly-benefits';
 import { collectPointReminders } from '../modules/offers/channel-points';
 import { barkBatches } from '../notify/bark-alarms';
+import { barkDetail, purgeBarkDigests } from '../notify/bark-digest';
+import type { NotificationMessage } from '../notify/types';
 import { refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshCommunityDaily } from '../modules/offers/community-daily';
@@ -67,10 +69,12 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
     }),
     pointReminders(),
   ]);
-  return sendReminderEvents([
+  const result = await sendReminderEvents([
     ...cardEvents.map((e) => ({
       type: e.type,
       refId: e.refId,
+      cardId: e.cardId,
+      bark: e.barkBody ? { title: e.bankName + '（' + e.cardLast4 + '） · ' + e.title, body: e.barkBody } : undefined,
       title: e.title,
       body: e.body,
       fireDate: now,
@@ -83,6 +87,10 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
     ...monthlyBenefitEvents,
     ...pointEvents,
   ]);
+  if (!isUpgradeBusinessBlocked()) {
+    await purgeBarkDigests().catch(() => console.error('[job] 清理过期提醒明细失败'));
+  }
+  return result;
 }
 
 function pointReminders() {
@@ -103,6 +111,8 @@ export async function checkRewardCeilings() {
 interface ReminderDelivery {
   type: string;
   refId: number;
+  cardId?: number;
+  bark?: Pick<NotificationMessage, 'title' | 'body'>;
   title: string;
   body: string;
   fireDate: Date;
@@ -133,7 +143,11 @@ async function sendReminderEvents(all: ReminderDelivery[]): Promise<{ pushed: nu
     const deliveryKey = channel.deliveryKey ?? channel.type;
     const leaseAt = new Date();
     const staleBefore = new Date(leaseAt.getTime() - NOTIFY_PENDING_LEASE_MS);
-    const toSend: Array<{ title: string; body: string }> = [];
+    const toSend: NotificationMessage[] = [];
+    const enqueue = (event: ReminderDelivery) => {
+      const message = { title: event.title, body: event.body };
+      toSend.push(channel.type === 'bark' ? { ...(event.bark ?? message), detail: barkDetail(event) } : message);
+    };
     const pendingLogIds: number[] = [];
     for (const event of events) {
       try {
@@ -155,7 +169,7 @@ async function sendReminderEvents(all: ReminderDelivery[]): Promise<{ pushed: nu
           },
         });
         pendingLogIds.push(log.id);
-        toSend.push({ title: event.title, body: event.body });
+        enqueue(event);
       } catch (error) {
         // 只有 P2002 才表示同一事件已被其他任务预占；其余数据库异常必须上抛，不能误报为已发送。
         if (!isUniqueConstraintError(error)) throw error;
@@ -190,7 +204,7 @@ async function sendReminderEvents(all: ReminderDelivery[]): Promise<{ pushed: nu
         });
         if (!log) throw new Error('通知发送预占记录在接管后不存在');
         pendingLogIds.push(log.id);
-        toSend.push({ title: event.title, body: event.body });
+        enqueue(event);
       }
     }
 

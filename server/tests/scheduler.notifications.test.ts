@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prisma = vi.hoisted(() => ({
+  barkDigest: { deleteMany: vi.fn() },
   notifyLog: {
     create: vi.fn(),
     findUnique: vi.fn(),
@@ -190,7 +191,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
 
     expect(await runDailyReminderJob()).toEqual({ pushed: 1, skipped: 0, failed: 0 });
     expect(sendNotificationChannelBatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'bark' }),
-      [{ title: event.title, body: event.body }]);
+      [{ title: event.title, body: event.body, detail: { category: '年费达标', path: '/use?month=2026-11&cardId=42', action: '查看用卡进度' } }]);
     prisma.notifyLog.updateMany.mockResolvedValueOnce({ count: 0 });
     expect(await runDailyReminderJob()).toEqual({ pushed: 0, skipped: 1, failed: 0 });
     collectCardSpendReminderEvents.mockResolvedValue([{ ...event, fireDate: new Date('2026-11-30T16:00:00.000Z') }]);

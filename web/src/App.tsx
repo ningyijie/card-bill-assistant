@@ -1,4 +1,5 @@
 import AppRouter from './components/AppRouter';
+import { sessionDestination } from './lib/sessionDestination';
 import {
   Component,
   lazy,
@@ -33,14 +34,11 @@ const loadEmail: LazyPageLoader = () => import('./pages/Email');
 const loadParserCenter: LazyPageLoader = () => import('./pages/ParserCenter');
 const loadSettings: LazyPageLoader = () => import('./pages/Settings');
 const loadOffers: LazyPageLoader = () => import('./pages/Offers');
+const loadNotice: LazyPageLoader = () => import('./pages/Notice');
 
-function CaptureSessionRedirect({ authenticated }: { authenticated: boolean }) {
-  const { pathname, search } = useLocation();
-  const id = new URLSearchParams(search).get('capture');
-  const capture = (pathname === '/login' || pathname === '/bills') && id
-    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
-  const destination = authenticated ? (capture ? '/bills' : '/') : '/login';
-  return <Navigate to={{ pathname: destination, search: capture ? `?capture=${capture}` : '' }} replace />;
+function SessionRedirect({ authenticated }: { authenticated: boolean }) {
+  const location = useLocation();
+  return <Navigate to={sessionDestination(location, authenticated)} replace />;
 }
 
 // 路由切换发生在 React transition 内时，新页面可能先挂起再重试。
@@ -209,7 +207,7 @@ export default function App() {
         <Routes>
           <Route
             path="/login"
-            element={authed ? <CaptureSessionRedirect authenticated /> : <Login onSuccess={() => setAuthed(true)} />}
+            element={authed ? <SessionRedirect authenticated /> : <Login onSuccess={() => setAuthed(true)} />}
           />
           <Route
             path="/"
@@ -219,11 +217,12 @@ export default function App() {
                   <Layout onLogout={() => setAuthed(false)} />
                 </HistoryGateProvider>
               ) : (
-                <CaptureSessionRedirect authenticated={false} />
+                <SessionRedirect authenticated={false} />
               )
             }
           >
             <Route index element={<DeferredPage loader={loadDashboard} />} />
+            <Route path="notice/:id" element={<DeferredPage loader={loadNotice} />} />
             <Route path="cards" element={<DeferredPage loader={loadCards} />} />
             <Route path="bills" element={<DeferredPage loader={loadBills} />} />
             <Route path="transactions" element={<DeferredPage loader={loadTransactions} />} />

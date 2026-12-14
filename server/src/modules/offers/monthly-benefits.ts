@@ -206,7 +206,7 @@ async function collectRewardClaims(now: Date) {
       : '上月明细可能不全，请核对是否满 10 笔。';
     events.push({ type: 'reward_claim_' + reward.kind, refId: card.id, fireDate: fromYmd(reward.availableOn),
       title: `${card.bankName}${card.nickname ? ' · ' + card.nickname : ''} · ${headline}`,
-      body: details + (tourism ? '请在浙商银行 App 查看实际可领金额。' : '请在华彩生活 UP 成长金专区核对余额及兑换额度。'),
+      body: details + '\n' + (tourism ? '请在浙商银行 App 查看实际可领金额。' : '请在华彩生活 UP 成长金专区核对余额及兑换额度。'),
       channelType: 'bark' });
   }
   return events;

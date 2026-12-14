@@ -179,6 +179,15 @@ function CustomHttpFields({ prefix }: { prefix: PathPart[] }) {
   );
 }
 
+function DetailOrigin({ value, onChange, id }: { value?: string; onChange?: (value: string) => void; id?: string }) {
+  return <>
+    <Input id={id} type="url" value={value ?? ''} onChange={e => onChange?.(e.target.value)}
+      autoComplete="off" placeholder="https://nas.example.com" allowClear maxLength={300} />
+    <Button type="link" size="small" onClick={() => onChange?.(window.location.origin)}>使用当前地址</Button>
+    <div className="notification-field-note">填写手机能打开的小管家地址，点通知即可查看明细。该地址会随通知发给 Bark，明细在小管家加密保留 30 天。留空关闭跳转。</div>
+  </>;
+}
+
 export function NotificationConfigFields({
   provider,
   prefix,
@@ -207,7 +216,9 @@ export function NotificationConfigFields({
               ...(field.type === 'url' ? [{ type: 'url' as const, message: `${field.label}格式不正确` }] : []),
             ]}
           >
-            {field.type === 'bark-sound' ? (
+            {provider.type === 'bark' && field.key === 'detailOrigin' ? (
+              <DetailOrigin />
+            ) : field.type === 'bark-sound' ? (
               <BarkSoundSelect options={field.options ?? []} />
             ) : field.type === 'password' ? (
               <Input.Password placeholder={field.placeholder} autoComplete="new-password" />

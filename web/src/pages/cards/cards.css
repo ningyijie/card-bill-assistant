@@ -377,6 +377,41 @@
     background: linear-gradient(180deg, var(--surface) 0, var(--surface) 300px, var(--background) 500px);
   }
 
+  /* 卡面与账单同宽，左右留白用于显示阴影和相邻卡片。 */
+  .mobile-card-detail-carousel {
+    --card-gutter: 12px;
+    position: relative;
+    display: flex;
+    gap: 8px;
+    margin-inline: calc(-1 * var(--card-gutter));
+    padding: 4px var(--card-gutter) 16px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  /* 限制发光层外伸范围，避免单卡也能左右滚动。 */
+  .mobile-card-detail-carousel .edge-light {
+    --glow-padding: var(--card-gutter);
+  }
+
+  .mobile-card-detail-slide {
+    flex: 0 0 100%;
+    min-width: 0;
+    scroll-snap-align: center;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: flex-start;
+    align-items: center;
+  }
+
+  .mobile-card-detail-slide > .bank-card-stage,
+  .mobile-card-detail-slide > .cards-annual-fee-summary {
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+
   .cards-mobile-detail-carousel {
     display: flex;
     gap: 12px;
@@ -388,6 +423,7 @@
     scrollbar-width: none;
   }
 
+  .mobile-card-detail-carousel::-webkit-scrollbar,
   .cards-mobile-detail-carousel::-webkit-scrollbar {
     display: none;
   }

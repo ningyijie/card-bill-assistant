@@ -55,7 +55,7 @@ async function withServer(run: (call: (path: string, method?: string, body?: unk
 describe('通知实例接口与鉴权', () => {
   it('所有读取、写入和测试入口都要求登录', async () => {
     await withServer(async call => {
-      for (const [path, method] of [['', 'GET'], ['/notification-channels', 'GET'], ['/notification-channels', 'POST'],
+      for (const [path, method] of [['', 'GET'], ['/bark-digests/0245387a-c2f0-439f-b655-39219368c6b9', 'GET'], ['/notification-channels', 'GET'], ['/notification-channels', 'POST'],
         ['/notification-channels/1', 'PUT'], ['/notification-channels/1', 'DELETE'], ['/notification-channels/test', 'POST'], ['/notification-channels/1/test', 'POST']]) {
         expect((await call(path, method, undefined, false)).status).toBe(401);
       }

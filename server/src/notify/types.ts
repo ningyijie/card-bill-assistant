@@ -2,6 +2,8 @@ export interface NotificationMessage {
   title: string;
   body: string;
   alarm?: boolean;
+  detail?: { category: string; action: string; path: string; editSpendCard?: number };
+  preview?: boolean;
 }
 
 export interface NotificationSendResult {
