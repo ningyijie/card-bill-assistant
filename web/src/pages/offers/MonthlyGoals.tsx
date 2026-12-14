@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { Button, Flex, Tag } from 'antd';
+import { Button, Flex, Switch, Tag } from 'antd';
+import { api } from '../../api/client';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import { displayDate } from '../../lib/displayDate';
 import { CardSpendProgress } from '../cards/CardSpendProgress';
@@ -17,7 +18,33 @@ export type SpendGoal = Spend & {
   remaining: number | null; priority: boolean; reminder: boolean; startsOn: string; endsOn: string;
 };
 
-export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, benefits }: {
+function ClaimReminder({ cardId, enabled, up, refresh }: {
+  cardId: number; enabled: boolean; up: boolean; refresh: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const title = up ? '次月 2 日兑换提醒' : '次月 10 日领取提醒';
+  async function change(next: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      await api.put('/api/offers/reward-claims/' + cardId, { enabled: next });
+      await refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '更新领取提醒失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Flex wrap gap={8} align="center" className="monthly-secondary">
+    <Switch size="small" aria-label={title} checked={enabled} loading={busy} onChange={change} />
+    {title} · Bark
+    {error && <span role="alert">{error}</span>}
+  </Flex>;
+}
+
+export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, benefits, mutedClaimCards }: {
+  mutedClaimCards?: number[];
   sortControl?: ReactNode; open?: (to: string, id?: number, section?: 'product') => void; benefits: Benefit[];
   goals: SpendGoal[]; current: boolean; onRefresh: () => void;
 }) {
@@ -43,6 +70,7 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
         const { card, ruleId, priority, annualStatus, endsOn, reminder } = goal;
         const linked = benefits.filter((item) => item.linkedGoalId === ruleId && item.card.id === card.id);
         const otherBenefits = linked.filter((item) => !item.reward);
+        const reward = linked.find((item) => item.reward)?.reward;
         const needsTier = linked.some(({ reward }) => reward?.kind === 'up' && reward.tiers.length > 1);
         const cap = goal.ceiling;
         const reminderText = cap ? [cap.warnAt != null && cap.warnAt + '% 预警', cap.notifyFull && '到顶提醒'].filter(Boolean).join(' · ') : '';
@@ -62,9 +90,11 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
           {goal.lastTransactionOn && <span className="monthly-secondary">最近交易 {displayDate(goal.lastTransactionOn)}</span>}
           {otherBenefits.length > 0 && <span className="monthly-secondary">关联权益 · {otherBenefits.map((item) => item.title).join('、')}</span>}
           {annualStatus && <span className="monthly-met">年费条件 · {annualStatus}</span>}
+          {current && reward && mutedClaimCards && <ClaimReminder cardId={card.id} enabled={!mutedClaimCards.includes(card.id)}
+            up={reward.kind === 'up'} refresh={onRefresh} />}
           <Flex wrap justify="space-between" align="center" gap={6}>
-            <span className="monthly-secondary">{goal.automatic ? '按卡片权益自动跟踪' : current && (!reminder ? '已关闭提醒'
-              : cap ? reminderText || '已关闭提醒' : annualStatus ? '无需催达标' : !goal.annual && goal.remaining === 0 ? '本期无需提醒' : '截止前 3 天起提醒')}</span>
+            <span className="monthly-secondary">{goal.automatic ? '按卡片权益自动跟踪' : current && (!reminder ? (reward ? '已关闭达标提醒' : '已关闭提醒')
+              : cap ? reminderText || '已关闭提醒' : annualStatus ? '无需催达标' : !goal.annual && goal.remaining === 0 ? (reward ? '无需催达标' : '本期无需提醒') : '截止前 3 天起提醒')}</span>
             <Flex wrap gap={6}>
               {open && (goal.automatic || needsTier) && <Button size="small" onClick={() => open('/cards', card.id, 'product')}>
                 {needsTier ? '填写卡等级' : '编辑卡片'}

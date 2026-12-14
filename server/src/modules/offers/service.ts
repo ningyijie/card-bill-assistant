@@ -10,7 +10,7 @@ import type { OfferQuery, RewardOfferInput } from './rules';
 
 const offerSelect = {
   id: true, kind: true, title: true, rule: true, verifiedAt: true, updatedAt: true, review: true, sourceKey: true,
-  records: { select: { cardId: true, state: true } },
+  records: { select: { cardId: true, state: true, updatedAt: true } },
 } satisfies Prisma.RewardOfferSelect;
 
 export async function rewardCards(): Promise<RewardCard[]> {

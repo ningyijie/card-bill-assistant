@@ -24,8 +24,14 @@ test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及�
         tiers: [{ tier: '白金卡', rate: 1, earned: 23.56, cap: 200, redeemCap: 100, spendRemaining: 17644 }] } },
   ];
   await page.route('**/api/offers/catalog', route => route.fulfill({ json: { cards, offers: [], ollamaEnabled: false } }));
+  let mutedClaimCards: number[] = [];
+  await page.route('**/api/offers/reward-claims/2', route => {
+    expect(route.request().method()).toBe('PUT');
+    mutedClaimCards = route.request().postDataJSON().enabled ? [] : [2];
+    return route.fulfill({ json: { ok: true } });
+  });
   await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: {
-    rows, spendGoals, savings: [], billRewardEntries: [], cardSavings: [],
+    rows, spendGoals, mutedClaimCards, savings: [], billRewardEntries: [], cardSavings: [],
   } }));
   await page.goto('/use');
   const goals = page.getByRole('region', { name: '消费达标' });
@@ -43,6 +49,10 @@ test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及�
     await goals.screenshot({ path: info.outputPath(`monthly-rewards-${width}.png`), animations: 'disabled' });
   }
   await page.goto('/use?cardId=2');
+  const reminder = goals.getByRole('switch', { name: '次月 2 日兑换提醒' });
+  await expect(reminder).toBeChecked();
+  await reminder.click();
+  await expect(reminder).not.toBeChecked();
   await expect(goals.getByRole('article')).toHaveCount(1);
   await expect(goals).not.toContainText('文旅卡');
   await expect(goals.getByRole('button', { name: '查看与核对' })).toHaveCount(0);
@@ -52,4 +62,60 @@ test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及�
   await page.reload();
   await goals.getByRole('button', { name: '填写卡等级' }).click();
   await expect(page.getByText('卡产品名称', { exact: true })).toBeVisible();
+});
+
+test('渠道积分展示合并进度，手机上能调整倍率、预警比例和开关', async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });
+  const cards = [
+    { id: 3, bankName: '建设银行', displayLast4: '1001', nickname: '家庭卡', profile: {} },
+    { id: 4, bankName: '华夏银行', displayLast4: '2001', nickname: '优享白', profile: {} },
+    { id: 5, bankName: '华夏银行', displayLast4: '2002', nickname: 'Safari', profile: {} },
+  ];
+  const rule = { channel: '微信', limit: 20000, rate: 1, warnAt: 90, notify: true, preset: true, custom: false };
+  const pointGroups = [
+    { bank: cards[0].bankName, cards: cards.slice(0, 1), channels: [
+      { ...rule, limit: 10000, earned: 10000, remaining: 0, stage: 'full' },
+    ] },
+    { bank: cards[1].bankName, cards: cards.slice(1), channels: [
+      { ...rule, earned: 18500, remaining: 1500, stage: 'near' },
+      { ...rule, channel: '支付宝', earned: 4000, remaining: 16000, stage: 'open' },
+      { ...rule, channel: '京东', earned: null, remaining: null, stage: null },
+    ] },
+  ];
+  await page.route('**/api/offers/catalog', route => route.fulfill({ json: { cards, offers: [], ollamaEnabled: false } }));
+  await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: {
+    rows: [], spendGoals: [], savings: [], billRewardEntries: [], cardSavings: [], pointGroups, pointChannels: ['微信', '支付宝', '京东'],
+  } }));
+  await page.route('**/api/offers/channel-points', route => route.fulfill({ json: { ok: true } }));
+  await page.goto('/use');
+  const panel = page.getByRole('region', { name: '渠道积分' });
+  await expect(panel.getByRole('article')).toHaveCount(3);
+  await expect(panel.getByRole('article').first()).toContainText('预计封顶');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1400 });
+    await panel.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await panel.screenshot({ path: info.outputPath(`channel-points-${width}.png`), animations: 'disabled' });
+  }
+  await panel.getByRole('button', { name: /查看全部/ }).click();
+  await expect(panel.getByRole('article')).toHaveCount(4);
+  await panel.getByRole('button', { name: /调整建设银行/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('个人参考值');
+  await dialog.getByLabel('自然月上限（分）').fill('15000');
+  await dialog.getByLabel('每元积分').fill('1.5');
+  await dialog.getByLabel('预警比例').fill('80');
+  await dialog.getByRole('switch').click();
+  const save = page.waitForRequest('**/api/offers/channel-points');
+  await dialog.getByRole('button', { name: '保存上限' }).click();
+  expect((await save).postDataJSON()).toEqual({ cardId: 3, channel: '微信', rule: {
+    limit: 15000, rate: 1.5, warnAt: 80, notify: false,
+  } });
+  await expect(dialog).not.toBeVisible();
+  await page.goto('/use?cardId=5');
+  await expect(panel).not.toContainText('建设银行');
+  await expect(panel).toContainText('优享白');
+  await expect(panel).toContainText('Safari');
+  await expect(panel).toContainText('剩余 1,500 分');
 });

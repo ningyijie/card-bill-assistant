@@ -22,6 +22,7 @@ vi.mock('../src/modules/offers/sources', () => ({ refreshEnabledOfferSources: re
 vi.mock('../src/modules/offers/community-daily', () => ({ refreshCommunityDaily: refreshCommunity }));
 vi.mock('../src/modules/offers/apify-xiaohongshu', () => ({ refreshApifyXiaohongshu: refreshApify }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents: vi.fn(async () => []) }));
+vi.mock('../src/modules/offers/channel-points', () => ({ collectPointReminders: vi.fn(async () => []) }));
 vi.mock('../src/notify/notification.service', () => ({ resolveNotificationChannels: vi.fn(), sendNotificationChannelBatch: vi.fn() }));
 
 import { isSchedulerStarted, runDailyReminderJob, startScheduler, stopScheduler, waitForScheduledJobs } from '../src/jobs/scheduler';

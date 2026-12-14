@@ -35,7 +35,8 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
     return offer.applicableCardIds.flatMap((cardId) => {
       const card = byId.get(cardId);
       if (!card || (!rule.cardIds.includes(card.id) && rule.product && !card.profile.product)) return [];
-      return [{ offer, card, program: rewardProgram(offer), state: offer.records.find((row) => row.cardId === cardId)?.state }];
+      const record = offer.records.find((row) => row.cardId === cardId);
+      return [{ offer, card, program: rewardProgram(offer), state: record?.state, recordedAt: record?.updatedAt }];
     });
   });
   const estimateIds = [...new Set(pairs.filter(({ offer, program }) => program || offer.rule.estimateByChannel).map(({ card }) => card.id))];
@@ -69,7 +70,7 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
     || Number(!!a.annualStatus || a.remaining === 0) - Number(!!b.annualStatus || b.remaining === 0)
     || a.endsOn.localeCompare(b.endsOn) || a.card.id - b.card.id);
   const goalByRule = new Map(spendGoals.map((goal) => [`${goal.card.id}:${goal.ruleId}`, goal]));
-  const rows = pairs.map(({ offer, card, state, program }) => {
+  const rows = pairs.map(({ offer, card, state, recordedAt, program }) => {
     const { rule } = offer;
     const tracks = progressByCard.get(card.id)?.tracks ?? [];
     const compatible = program ? tracks.filter(({ rule: track }) => {
@@ -86,7 +87,7 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
     const goal = linked?.rule.metric === 'count' ? linked.rule.count : linked?.rule.amount;
     const entries = transactionsByCard.get(card.id) ?? [];
     const cashback = monthlyCashbackEstimate(rule, entries);
-    // 已有规则沿用银行确认的笔数。没有规则时仅派生视图，不写入年费配置或开启新的推送。
+    // 已有规则沿用银行确认的笔数。自动门槛不写入年费配置，领取提醒使用单独开关。
     const automatic = !!program && !rule.spendRuleId && !linked;
     const progress = automatic ? {
       goal: 10, byCount: true, basis: 'calendar_month' as const, currency: 'CNY', startsOn: firstDay, endsOn: lastDay,
@@ -98,11 +99,15 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
       ? monthlyReward(program, card, entries, cashback, lastDate) : null;
     const current = progress?.bank ?? progress?.estimate;
     const ready = target?.ceiling ? target.stage === 'open' : !progress || (current != null ? current >= progress.goal : state?.eligible === true);
-    const available = (!linked || !!period) && state?.eligible !== false && state?.status !== 'used' && state?.remaining !== 0
-      && (!state?.voucherEndsOn || state.voucherEndsOn >= through) && (!rule.endsOn || rule.endsOn >= through)
+    const active = (!linked || !!period) && state?.eligible !== false && (!rule.endsOn || rule.endsOn >= through)
       && (!progress?.endsOn || progress.endsOn >= through);
+    // 次月领取的权益按领取月份判断是否已经使用，上一轮领完不能永久关闭后续提醒。
+    const previousClaim = reward && recordedAt && periodOf(recordedAt) < reward.availableOn.slice(0, 7);
+    const available = active && (previousClaim || (state?.status !== 'used' && state?.remaining !== 0
+      && (!state?.voucherEndsOn || state.voucherEndsOn >= through)));
     const spendPriority = available && (automatic ? month === periodOf(now) && current != null && !ready : !!target?.priority);
     return { offerId: offer.id, title: offer.rule.title, card, rule, cashback, reward, progress, automatic,
+      claimPending: !!reward && available && (previousClaim || state?.status !== 'claimed'),
       linkedGoalId: automatic ? `reward-${offer.id}` : target?.ruleId, spendPriority, hasMonthlyGoal: !!target,
       recommend: month === periodOf(now) && available && ready && cashback !== null && cashback.headroom !== 0,
       reminder: !target?.ceiling && available && (cashback !== null || (state?.favorite && state.reminder === 'month_end')) };
@@ -162,7 +167,53 @@ export async function saveMonthlyBenefitSaving(offerId: number, cardId: number, 
 
 const yuan = (amount: number) => `¥${amount.toFixed(2)}`;
 
+const mutePrefix = 'offers.muteRewardClaim.';
+
+export async function mutedClaimCards() {
+  const rows = await prisma.appSetting.findMany({ where: { key: { startsWith: mutePrefix } }, select: { key: true } });
+  return rows.map(({ key }) => Number(key.slice(mutePrefix.length)));
+}
+
+export async function setClaimReminder(cardId: number, enabled: boolean) {
+  if (!await prisma.card.findFirst({ where: { id: cardId, hidden: false, status: 'active' }, select: { id: true } })) {
+    throw new ApiError(404, '卡片不存在或已停用');
+  }
+  const key = mutePrefix + cardId;
+  if (enabled) await prisma.appSetting.deleteMany({ where: { key } });
+  else await prisma.appSetting.upsert({ where: { key }, create: { key, value: '1' }, update: { value: '1' } });
+}
+
+// 只在领取日读取上个自然月。缺少跨月账单时不能从不足十笔推断不合格。
+async function collectRewardClaims(now: Date) {
+  const last = addDays(now, -dayOf(now));
+  const [summary, muted] = await Promise.all([loadMonthlyBenefits(periodOf(last), now), mutedClaimCards()]);
+  const events: { type: string; refId: number; title: string; body: string; fireDate: Date; channelType: 'bark' }[] = [];
+  for (const { card, progress, reward, cashback, claimPending } of summary.rows) {
+    if (!claimPending || !reward || reward.availableOn !== ymd(now) || !progress || muted.includes(card.id)) continue;
+    const count = progress.bank ?? progress.estimate;
+    const qualified = count != null && count >= progress.goal;
+    if (!qualified && progress.bank != null) continue;
+    if (!qualified && count != null && await prisma.bill.findFirst({
+      where: { source: 'email', hasDetails: true, statementDate: { gte: last, lte: now },
+        OR: [{ cardId: card.id }, { cards: { some: { cardId: card.id } } }] }, select: { id: true },
+    })) continue;
+    const tourism = reward.kind === 'tourism';
+    const action = tourism ? '领取立减金' : '兑换 UP 金';
+    const headline = qualified ? '今天可核对并' + action : action + ' · 资格待核对';
+    const amount = tourism ? cashback && `预计立减金 ${yuan(cashback.earned)}`
+      : reward.spend != null && '预计累计 ' + reward.tiers.map((tier) => `${tier.tier} ${tier.earned.toFixed(2)} UP 金`).join(' / ');
+    const details = qualified ? `上月${progress.bank == null ? '账单估算' : '银行确认'} ${count} 笔。${amount || '渠道金额待核对'}。`
+      : '上月明细可能不全，请核对是否满 10 笔。';
+    events.push({ type: 'reward_claim_' + reward.kind, refId: card.id, fireDate: fromYmd(reward.availableOn),
+      title: `${card.bankName}${card.nickname ? ' · ' + card.nickname : ''} · ${headline}`,
+      body: details + (tourism ? '请在浙商银行 App 查看实际可领金额。' : '请在华彩生活 UP 成长金专区核对余额及兑换额度。'),
+      channelType: 'bark' });
+  }
+  return events;
+}
+
 export async function collectMonthlyBenefitReminder(now = today()) {
+  if ([2, 10].includes(dayOf(now))) return collectRewardClaims(now);
   const { year, month } = monthParts(now);
   const lastDay = lastDayOfMonth(year, month);
   if (lastDay - dayOf(now) > 3) return [];

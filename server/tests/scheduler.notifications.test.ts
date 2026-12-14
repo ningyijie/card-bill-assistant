@@ -16,6 +16,7 @@ const resolveNotificationChannels = vi.hoisted(() => vi.fn());
 const sendNotificationChannelBatch = vi.hoisted(() => vi.fn());
 const collectOfferReminderEvents = vi.hoisted(() => vi.fn());
 const collectMonthlyBenefitReminder = vi.hoisted(() => vi.fn());
+const collectPointReminders = vi.hoisted(() => vi.fn());
 
 vi.mock('../src/lib/prisma', () => ({ prisma }));
 vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts }));
@@ -24,12 +25,13 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
 }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents }));
 vi.mock('../src/modules/offers/monthly-benefits', () => ({ collectMonthlyBenefitReminder }));
+vi.mock('../src/modules/offers/channel-points', () => ({ collectPointReminders }));
 vi.mock('../src/notify/notification.service', () => ({
   resolveNotificationChannels,
   sendNotificationChannelBatch,
 }));
 
-import { runDailyReminderJob, runSchedulerTick } from '../src/jobs/scheduler';
+import { checkRewardCeilings, runDailyReminderJob, runSchedulerTick } from '../src/jobs/scheduler';
 
 describe('runDailyReminderJob 通用通知渠道', () => {
   beforeEach(() => {
@@ -39,6 +41,7 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     collectCardSpendReminderEvents.mockResolvedValue([]);
     collectOfferReminderEvents.mockResolvedValue([]);
     collectMonthlyBenefitReminder.mockResolvedValue([]);
+    collectPointReminders.mockResolvedValue([]);
     collectTodayEvents.mockResolvedValue({
       now: new Date('2026-08-24T00:00:00.000Z'),
       cardEvents: [{ type: 'card_due', refId: -7, cardId: 7, title: '还款提醒', body: '今天还款' }],
@@ -54,6 +57,26 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     prisma.notifyLog.updateMany.mockResolvedValue({ count: 1 });
     prisma.notifyLog.deleteMany.mockResolvedValue({ count: 0 });
     sendNotificationChannelBatch.mockResolvedValue({ ok: true });
+  });
+
+  it('渠道积分导入检查和每日任务共用 Bark 去重记录，封顶后不倒发预警', async () => {
+    collectTodayEvents.mockResolvedValue({ now: new Date(), cardEvents: [], customEvents: [] });
+    const event = { type: 'cap_points_abc_微信_full', refId: 0, fireDate: new Date('2026-11-30T16:00:00.000Z'),
+      title: '微信积分封顶', body: '可换卡', channelType: 'bark' };
+    collectPointReminders.mockResolvedValue([event]);
+    await checkRewardCeilings();
+    expect(prisma.notifyLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      type: event.type, refId: 0, fireDate: event.fireDate, channel: 'bark',
+    }) });
+    prisma.notifyLog.create.mockRejectedValueOnce({ code: 'P2002' });
+    prisma.notifyLog.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect(await runDailyReminderJob()).toEqual({ pushed: 0, skipped: 1, failed: 0 });
+    collectPointReminders.mockResolvedValue([{ ...event, type: 'cap_points_abc_微信_near' }]);
+    expect(await runDailyReminderJob()).toEqual({ pushed: 0, skipped: 1, failed: 0 });
+    expect(prisma.notifyLog.findUnique).toHaveBeenCalledWith({ where: { type_refId_fireDate_channel: {
+      type: event.type, refId: 0, fireDate: event.fireDate, channel: 'bark',
+    } } });
+    expect(sendNotificationChannelBatch).toHaveBeenCalledTimes(1);
   });
 
   it('退款回落时已收到封顶的渠道跳过预警，其他渠道独立计算', async () => {

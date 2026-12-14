@@ -10,7 +10,8 @@ import { cardProfileSchema, idSchema, offerQuerySchema, offerRecordSchema, offer
 import { appliesToCard } from '../modules/offers/compare';
 import { loadBenefitCoverage, refreshHeldCardBenefits } from '../modules/offers/benefit-coverage';
 import { loadSpendHighlights } from '../modules/bills/card-spend-service';
-import { loadMonthlyBenefits, saveMonthlyBenefitSaving } from '../modules/offers/monthly-benefits';
+import { loadMonthlyBenefits, mutedClaimCards, saveMonthlyBenefitSaving, setClaimReminder } from '../modules/offers/monthly-benefits';
+import { loadChannelPoints, pointChannels, pointRuleInput, savePointRule } from '../modules/offers/channel-points';
 import { knownOfferMerchants, offerCatalog, rewardCards, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
 import { initialOfferSources, offerSourceStatus, offerSources, refreshCardProductSources, refreshOfferSource } from '../modules/offers/sources';
 import { configureWechatFeed, importWechatArticle, refreshWechatFeed, wechatFeedSettings, wechatFeedStatus, wechatImportSchema } from '../modules/offers/wechat-source';
@@ -35,10 +36,23 @@ router.get('/spend-highlights', asyncHandler(async (_req, res) => {
 
 router.get('/monthly-benefits', asyncHandler(async (req, res) => {
   const { month } = z.object({ month: benefitMonth }).parse(req.query);
-  const [summary, progressOrder] = await Promise.all([
+  const [summary, progressOrder, groups, muted] = await Promise.all([
     loadMonthlyBenefits(month), benefitOrder((req as AuthedRequest).adminId!),
+    loadChannelPoints(month), mutedClaimCards(),
   ]);
-  res.json({ ...summary, progressOrder });
+  res.json({ ...summary, progressOrder, pointChannels, pointGroups: groups.map(({ bank, cards, channels }) => ({ bank, cards, channels })),
+    mutedClaimCards: muted });
+}));
+
+router.put('/channel-points', asyncHandler(async (req, res) => {
+  await savePointRule(pointRuleInput.parse(req.body));
+  res.json({ ok: true });
+}));
+
+router.put('/reward-claims/:cardId', asyncHandler(async (req, res) => {
+  const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+  await setClaimReminder(idSchema.parse(req.params.cardId), enabled);
+  res.json({ ok: true });
 }));
 
 router.put('/monthly-benefits/order', asyncHandler(async (req, res) => {

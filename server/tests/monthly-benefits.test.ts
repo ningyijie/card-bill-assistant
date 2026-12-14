@@ -3,6 +3,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { fromYmd } from '../src/lib/dates';
 
 const db = vi.hoisted(() => ({
+  appSetting: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+  card: { findFirst: vi.fn() }, bill: { findFirst: vi.fn() },
   cardOfferSaving: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
   billTransaction: { findMany: vi.fn() }, rewardOffer: { findUnique: vi.fn() }, $executeRaw: vi.fn(),
 }));
@@ -15,7 +17,7 @@ vi.mock('../src/modules/bills/card-spend-service', () => ({ loadMonthlySpendTrac
 import { cardProductSources, findCardProduct, parseCardProductPage } from '../src/modules/offers/card-product-sources';
 import { benefitOrderSchema } from '../src/modules/offers/benefit-order';
 import { collectMonthlyBenefitReminder, loadMonthlyBenefits, monthlyCashbackEstimate,
-  saveMonthlyBenefitSaving } from '../src/modules/offers/monthly-benefits';
+  saveMonthlyBenefitSaving, setClaimReminder } from '../src/modules/offers/monthly-benefits';
 
 const source = cardProductSources.find(({ key }) => key === 'card-czb-tourism')!;
 const offers = parseCardProductPage(source, parseDocument(`<h2>诗画浙江文旅联名信用卡（白金）</h2>
@@ -26,6 +28,7 @@ const day = '2026-12-27';
 
 beforeEach(() => {
   vi.resetAllMocks();
+  db.appSetting.findMany.mockResolvedValue([]);
   service.offerCatalog.mockResolvedValue({ cards: [card], offers: offers.map((item, id) => ({ ...item, id: id + 1,
     sourceKey: item.key, applicableCardIds: [12], records: [] })) });
   service.rewardCards.mockResolvedValue([card]);
@@ -97,6 +100,7 @@ it('文旅卡把笔数和渠道消费分开，银行核对笔数优先，跨年�
     cashback: { spend: 572.79, earned: 5.73, headroom: 94.27 },
     reward: { kind: 'tourism', availableOn: '2027-01-10', spend: 572.79, spendRemaining: 9427.21 } });
   expect(summary.rows[1].reward).toBeNull();
+  expect(await collectMonthlyBenefitReminder(fromYmd('2027-01-10'))).toEqual([]);
   expect(summary.total).toBe(20);
 });
 
@@ -136,6 +140,54 @@ function upCatalog(product: string) {
   db.cardOfferSaving.findMany.mockResolvedValue([]);
   loadMonthlySpendTracks.mockResolvedValue([]);
 }
+
+it('文旅卡只在次月10号按上月交易提醒领取，开关按卡片生效', async () => {
+  loadMonthlySpendTracks.mockResolvedValue([]);
+  transactions(Array.from({ length: 10 }, () => [1500, '微信支付']));
+  const claimDay = fromYmd('2027-01-10');
+  expect(await collectMonthlyBenefitReminder(fromYmd('2027-01-02'))).toEqual([]);
+  expect(await collectMonthlyBenefitReminder(claimDay)).toMatchObject([{ type: 'reward_claim_tourism',
+    channelType: 'bark', refId: 12, fireDate: claimDay, body: expect.stringContaining('预计立减金 ¥100.00') }]);
+  expect(db.billTransaction.findMany.mock.calls.some(([{ where }]) =>
+    where.transactionDate?.gte?.getTime() === fromYmd('2026-12-01').getTime()
+    && where.transactionDate.lt.getTime() === fromYmd('2027-01-01').getTime())).toBe(true);
+  db.card.findFirst.mockResolvedValue({ id: 12 });
+  await setClaimReminder(12, false);
+  const { key } = db.appSetting.upsert.mock.calls[0][0].create;
+  db.appSetting.findMany.mockResolvedValue([{ key }]);
+  expect(await collectMonthlyBenefitReminder(claimDay)).toEqual([]);
+  await setClaimReminder(12, true);
+  expect(db.appSetting.deleteMany).toHaveBeenCalledWith({ where: { key } });
+});
+
+it('上个月的已领取、已使用和零剩余不阻断新一轮，本月已领则跳过', async () => {
+  upCatalog('华夏 UP 白金卡');
+  const catalog = await service.offerCatalog();
+  const claimDay = fromYmd('2027-01-02');
+  transactions(Array.from({ length: 10 }, () => [100, '微信支付']));
+  const record = { cardId: 12, updatedAt: fromYmd('2026-12-02'), state: { status: 'used', remaining: 0 } };
+  catalog.offers[0].records = [record];
+  expect(await collectMonthlyBenefitReminder(claimDay)).toHaveLength(1);
+  record.updatedAt = claimDay;
+  expect(await collectMonthlyBenefitReminder(claimDay)).toEqual([]);
+  record.state = { status: 'claimed', remaining: 1 };
+  expect(await collectMonthlyBenefitReminder(claimDay)).toEqual([]);
+});
+
+it('UP 卡次月2日才提醒，未收齐明细只提示核对，不臆测金额，已知不足10笔不推', async () => {
+  upCatalog('华夏 UP 白金卡');
+  const claimDay = fromYmd('2027-01-02');
+  transactions(Array.from({ length: 10 }, () => [100, '支付宝']));
+  expect(await collectMonthlyBenefitReminder(claimDay)).toMatchObject([{ type: 'reward_claim_up', refId: 12,
+    channelType: 'bark', fireDate: claimDay, body: expect.stringContaining('白金卡 10.00 UP 金') }]);
+  expect(await collectMonthlyBenefitReminder(fromYmd('2027-01-10'))).toEqual([]);
+  transactions([[100, '支付宝']]);
+  const [event] = await collectMonthlyBenefitReminder(claimDay);
+  expect(event.title).toContain('资格待核对');
+  expect(event.body).not.toContain('预计累计');
+  db.bill.findFirst.mockResolvedValue({ id: 19 });
+  expect(await collectMonthlyBenefitReminder(claimDay)).toEqual([]);
+});
 
 it('UP 卡任意消费计笔，指定渠道逐笔截位、撤销扣回，累计数不含历史余额或实省', async () => {
   upCatalog('华夏 UP 白金卡');

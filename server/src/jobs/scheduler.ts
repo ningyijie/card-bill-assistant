@@ -10,6 +10,7 @@ import { getUpgradeRuntimeState, isUpgradeBusinessBlocked } from '../modules/upg
 import { runUpgradeReminderCheck } from '../modules/upgrades/upgrade-reminder';
 import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { collectMonthlyBenefitReminder } from '../modules/offers/monthly-benefits';
+import { collectPointReminders } from '../modules/offers/channel-points';
 import { refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshCommunityDaily } from '../modules/offers/community-daily';
@@ -48,7 +49,7 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
 
   await runOccurrenceJob(new Date(), { force: true });
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
-  const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents, monthlyBenefitEvents] = await Promise.all([
+  const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents, monthlyBenefitEvents, pointEvents] = await Promise.all([
     collectTodayEvents(),
     collectAnnualFeeReminderEvents(),
     collectCardSpendReminderEvents().catch(() => {
@@ -63,6 +64,7 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
       console.error('[job] 本次月度权益提醒读取失败');
       return [];
     }),
+    pointReminders(),
   ]);
   return sendReminderEvents([
     ...cardEvents.map((e) => ({
@@ -77,13 +79,22 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
     ...spendEvents,
     ...offerEvents,
     ...monthlyBenefitEvents,
+    ...pointEvents,
   ]);
+}
+
+function pointReminders() {
+  return collectPointReminders().catch(() => {
+    console.error('[job] 渠道积分提醒计算失败');
+    return [];
+  });
 }
 
 // 手动同步、确认截图及核对后按需执行，不增加定时轮询。升级期间由下一轮日常提醒补查。
 export async function checkRewardCeilings() {
   if (isUpgradeBusinessBlocked()) return;
-  const events = await collectCardSpendReminderEvents(today(), true);
+  const [spend, points] = await Promise.all([collectCardSpendReminderEvents(today(), true), pointReminders()]);
+  const events = [...spend, ...points];
   if (events.length && !isUpgradeBusinessBlocked()) await sendReminderEvents(events);
 }
 

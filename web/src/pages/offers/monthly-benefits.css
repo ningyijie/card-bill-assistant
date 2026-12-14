@@ -112,6 +112,11 @@
   --meter: var(--primary);
 }
 .monthly-spend :has(> .monthly-met) + progress { --meter: var(--success); }
+.monthly-points { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.monthly-point { border-top: 1px solid var(--border); padding-top: 8px; overflow-wrap: anywhere; }
+.monthly-point .monthly-spend { margin: 8px 0 0; }
+.monthly-point [data-stage="near"] progress { --meter: var(--warning); }
+.monthly-point [data-stage="full"] progress { --meter: var(--danger, var(--ant-color-error)); }
 .monthly-reward {
   display: grid;
   gap: 6px;

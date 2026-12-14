@@ -12,12 +12,14 @@ import { LeftOutlined, PlusOutlined, RightOutlined } from '../../skins/icons';
 import { MonthlyProgress, type Benefit } from './MonthlyProgress';
 import { BenefitOrder, orderedBenefits } from './BenefitOrder';
 import { MonthlyGoals, type SpendGoal } from './MonthlyGoals';
+import { ChannelPoints, type PointGroup } from './ChannelPoints';
 import { MonthlySavings, SavingsOverview, type BillReward, type CardSaving, type Saving, type SavingTarget } from './MonthlySavings';
 import type { CatalogOffer, OfferCard, OfferRule } from './types';
 import './monthly-benefits.css';
 
 type SavingMode = 'auto' | 'additional' | 'linked';
-type Summary = { month: string; progressOrder?: string[]; spendGoals?: SpendGoal[]; savings: Saving[]; rows: Benefit[]; billRewardEntries: BillReward[]; cardSavings: CardSaving[] };
+type Summary = { month: string; progressOrder?: string[]; spendGoals?: SpendGoal[]; savings: Saving[]; rows: Benefit[];
+  billRewardEntries: BillReward[]; cardSavings: CardSaving[]; pointGroups?: PointGroup[]; pointChannels?: string[]; mutedClaimCards?: number[] };
 const yuan = (amount: number) => formatMoney(amount, 'CNY');
 const keyOf = ({ offerId, cardId }: SavingTarget) => `${offerId}:${cardId}`;
 
@@ -135,6 +137,7 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
     ...goal, offerId: 'g' + goal.ruleId, title: goal.name,
   }));
   const goals = orderedBenefits(allGoals, order).filter((row) => matchesCard(row.card.id));
+  const pointGroups = (data?.pointGroups ?? []).filter(({ cards }) => cards.some(({ id }) => matchesCard(id)));
   const pending = savings.filter((row) => row.pendingAmount > 0).length;
   const targets = new Map<string, SavingTarget>(savings.map((row) => [keyOf(row), row]));
   for (const offer of offers) {
@@ -181,8 +184,11 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
         <MonthlySavings key={scope} month={month} rows={cardSavings} savings={savings} entries={data.billRewardEntries}
           edit={(row) => setEditing(keyOf(row))} />
       </> : <div key={scope} className="monthly-columns">
-        <MonthlyGoals goals={goals} current={month === thisMonth} onRefresh={refresh} open={open}
-          benefits={benefits} sortControl={<BenefitOrder goals rows={allGoals} order={order} onSaved={refresh} />} />
+        <div className="monthly-savings">
+          <MonthlyGoals goals={goals} current={month === thisMonth} onRefresh={refresh} open={open} mutedClaimCards={data.mutedClaimCards}
+            benefits={benefits} sortControl={<BenefitOrder goals rows={allGoals} order={order} onSaved={refresh} />} />
+          <ChannelPoints groups={pointGroups} channels={data.pointChannels ?? []} current={month === thisMonth} refresh={refresh} />
+        </div>
         <MonthlyProgress rows={benefits} savings={savings} month={month} today={today}
           sortControl={<BenefitOrder rows={data.rows} order={order} onSaved={refresh} />}
           describe={describe} edit={setEditing} showCardOffers={() => showCardOffers(cardId)} />
