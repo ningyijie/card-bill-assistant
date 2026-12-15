@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { daysBetween, fromYmd, isValidYmd, today, ymd } from '../../lib/dates';
+import { ApiError, MAX_INT32 } from '../../lib/errors';
+import { prisma } from '../../lib/prisma';
+
+const money = z.int().positive().max(MAX_INT32);
+const date = z.string().refine(isValidYmd, '请填写有效日期');
+const account = z.string().trim().max(80).refine(s => !/\d{12,}/.test(s.replace(/[\s-]/g, '')), '请使用卡片简称和尾号，无需完整卡号');
+const base = z.object({
+  date: date.refine(d => d <= ymd(), '请填写已发生的交易日期'),
+  amount: money,
+  destination: account.refine(Boolean, '请填写收款卡'),
+  description: z.string().trim().min(1).max(120),
+});
+export const planInput = base.extend({
+  source: account.default(''), expected: money, due: date, notify: z.boolean().default(true),
+}).refine(p => p.due >= p.date, '回款日不能早于消费日');
+export const receiptInput = base.extend({ planIds: z.array(z.int().positive().max(MAX_INT32)).max(100).default([]) });
+export type PlanInput = z.infer<typeof planInput>;
+export type ReceiptInput = z.infer<typeof receiptInput>;
+type Link = { amount: number };
+type Balance = Pick<PlanInput, 'date' | 'destination' | 'expected'> & { id: number; allocations: Link[] };
+
+export const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+export function fingerprint(row: PlanInput | ReceiptInput) {
+  // 修改预计金额、期限或关联关系不会生成另一笔流水。
+  return createHash('sha256').update(JSON.stringify([
+    row.date, row.amount, normalize(row.destination), normalize(row.description),
+    'source' in row ? normalize(row.source) : '',
+  ])).digest('hex');
+}
+
+export function outstanding(p: Pick<Balance, 'expected' | 'allocations'>) {
+  return p.expected - p.allocations.reduce((sum, a) => sum + a.amount, 0);
+}
+
+export function allocate(row: ReceiptInput, plans: Balance[]) {
+  if (!row.planIds.length) return [];
+  if (new Set(row.planIds).size !== row.planIds.length) throw new ApiError(400, '同一笔消费不能重复选择');
+  const splits = row.planIds.map(planId => {
+    const plan = plans.find(p => p.id === planId);
+    if (!plan || normalize(plan.destination) !== normalize(row.destination) || plan.date > row.date) {
+      throw new ApiError(400, '请核对收款卡和消费日期');
+    }
+    const left = outstanding(plan);
+    if (left <= 0) throw new ApiError(409, '所选消费已收齐，请重新核对');
+    return { planId, amount: row.planIds.length === 1 ? Math.min(row.amount, left) : left };
+  });
+  if (splits.reduce((n, a) => n + a.amount, 0) !== row.amount) {
+    throw new ApiError(409, '回款金额超出未收金额，或合并到账金额与所选待收合计不符');
+  }
+  return splits;
+}
+
+export function returnEvents(plans: (Balance & Pick<PlanInput, 'notify' | 'due' | 'description'>)[], now: Date) {
+  const day = ymd(now);
+  return plans.flatMap(plan => {
+    const left = outstanding(plan);
+    if (!plan.notify || plan.due > day || left <= 0) return [];
+    const targetDate = fromYmd(plan.due);
+    const days = daysBetween(targetDate, now);
+    return [{
+      type: 'return_due', refId: plan.id, fireDate: now, targetDate,
+      title: (days ? '回款逾期 ' + days + ' 天' : '今天应回款') + ' · 待收 ¥' + (left / 100).toFixed(2),
+      body: plan.date + ' ' + plan.description.slice(0, 32) + ' · ' + plan.destination +
+        '\n应回 ¥' + (plan.expected / 100).toFixed(2) + '，已匹配 ¥' + ((plan.expected - left) / 100).toFixed(2) + '，请核对到账。',
+    }];
+  });
+}
+
+export async function collectReturnReminders(now = today()) {
+  const plans = await prisma.returnPlan.findMany({
+    where: { notify: true, due: { lte: ymd(now) } }, include: { allocations: true },
+  });
+  return returnEvents(plans, now);
+}

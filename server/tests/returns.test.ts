@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from 'vitest';
+import { allocate, fingerprint, planInput, receiptInput, returnEvents } from '../src/modules/returns/ledger';
+import { parseReturnScreenshot } from '../src/modules/returns/screenshot';
+import { fromYmd } from '../src/lib/dates';
+import { barkDetail } from '../src/notify/bark-digest';
+import { barkBatches } from '../src/notify/bark-alarms';
+
+vi.mock('../src/lib/prisma', () => ({ prisma: {} }));
+
+const purchase = { date: '2025-01-01', description: '商户甲', amount: 10000, source: '信用卡', destination: '工行 1234', due: '2025-01-10', expected: 9900, notify: true };
+const plan = { ...purchase, id: 10, allocations: [{ amount: 1000 }] };
+const receipt = { date: '2025-01-09', description: '到账', destination: '工行1234', amount: 8900, planIds: [10] };
+
+describe('回款对账', () => {
+  it('分笔和合并到账，逐分核销', () => {
+    expect(allocate({ ...receipt, amount: 100 }, [plan])).toEqual([{ planId: 10, amount: 100 }]);
+    expect(allocate({ ...receipt, amount: 17800, planIds: [10, 11] }, [plan, { ...plan, id: 11 }])).toEqual([
+      { planId: 10, amount: 8900 }, { planId: 11, amount: 8900 },
+    ]);
+    expect(allocate({ ...receipt, planIds: [] }, [])).toEqual([]);
+  });
+  it('不允许错卡、跨日期、超收、重复关联或不等额合并', () => {
+    for (const change of [{ amount: 8901 }, { date: '2024-12-31' }, { destination: '建行1234' }, { planIds: [10, 10] }, { planIds: [10, 11] }]) {
+      expect(() => allocate({ ...receipt, ...change }, [plan, { ...plan, id: 11 }])).toThrow();
+    }
+    expect(() => allocate(receipt, [{ ...plan, expected: 1000 }])).toThrow();
+  });
+  it('拦截无效数据，去重不受修改回款日或重新匹配影响', () => {
+    expect(planInput.safeParse({ ...purchase, due: '2024-12-01' }).success).toBe(false);
+    expect(receiptInput.safeParse({ ...receipt, amount: -1 }).success).toBe(false);
+    expect(receiptInput.safeParse({ ...receipt, destination: '6222 0000 0000 0000' }).success).toBe(false);
+    expect(fingerprint({ ...purchase, due: '2025-01-14' })).toBe(fingerprint(purchase));
+    expect(fingerprint({ ...receipt, planIds: [], destination: '工行 1234' })).toBe(fingerprint(receipt));
+  });
+  it('仅到期和逾期的未收余额参与提醒，可选 Bark 长铃并定位明细', () => {
+    const events = (date: string) => returnEvents([plan, { ...plan, notify: false }, { ...plan, expected: 1000 }], fromYmd(date));
+    expect(events('2025-01-09')).toEqual([]);
+    const due = events('2025-01-10');
+    expect(due).toHaveLength(1);
+    expect(due[0].title).toContain('今天应回款 · 待收 ¥89.00');
+    expect(barkDetail(due[0]).path).toBe('/returns?plan=10');
+    expect(barkBatches(due, ['returns'])[0].alarm).toBe(true);
+    expect(events('2025-01-12')[0].title).toContain('逾期 2 天');
+  });
+});
+
+describe('回款截图', () => {
+  it('根据方向区分单笔支付和入账，忽略余额和手续费', () => {
+    const text = '已到账\n+￥1,200.01\n付款人：测试甲\n收款账户 工行(1234)\n交易时间 2025年1月2日 12:00\n余额 2500.99\n手续费 0.01';
+    expect(parseReturnScreenshot(text, 'receipts').transactions).toEqual([{ amount: 1200.01, description: '测试甲', date: '2025-01-02', tail: '1234' }]);
+    expect(parseReturnScreenshot(text, 'plans').transactions).toEqual([]);
+    expect(parseReturnScreenshot('支付成功\n实付金额：¥80.01\n商户名称：测试店\n2025/01/01', 'plans').transactions[0]).toMatchObject({ amount: 80.01, description: '测试店' });
+  });
+  it('区分流水方向和信用卡账单正负，拒绝不确定金额', () => {
+    const raw = '2025-01-01 交易甲 -100.00\n2025-01-02 转入 +100.00';
+    expect(parseReturnScreenshot(raw, 'plans').transactions.map(r => r.description)).toEqual(['交易甲']);
+    expect(parseReturnScreenshot(raw, 'receipts').transactions.map(r => r.description)).toEqual(['转入']);
+    expect(parseReturnScreenshot('2025-01-01 示例商户 80.00', 'plans').transactions).toHaveLength(1);
+    expect(parseReturnScreenshot('付款账户 尾号1234\n到账金额 80.00', 'receipts').fields.tail).toBeUndefined();
+    expect(parseReturnScreenshot('信用卡未出账单\n2025-01-01 商户甲 80.00', 'plans').transactions).toHaveLength(1);
+    for (const raw of ['转账失败\n¥5.00', '账户余额\n¥5.00', '¥20.00\n¥12.99', '美元\n+5.00']) {
+      expect(parseReturnScreenshot(raw, 'receipts').transactions).toEqual([]);
+    }
+  });
+});

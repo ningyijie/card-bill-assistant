@@ -1,0 +1,35 @@
+import { expect, it } from 'vitest';
+import { balances, blank, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
+
+const plan = { ...blank('2026-12-01', '工行1234'), id: 1, amount: 50000, expected: 49000, description: '甲', due: '2026-12-10' };
+const data: Ledger = { today: '2026-12-15', plans: [plan, { ...plan, id: 2, destination: '建行' }],
+  receipts: [{ id: 1, date: '2026-12-12', amount: 20000, destination: plan.destination, description: '首笔', allocations: [{ planId: 1, amount: 20000 }] }] };
+const row = { ...blank('2026-12-15', '工行 1234'), description: '尾款', amount: 29000 };
+const editor: Editor = { kind: 'receipts', draft: row };
+
+it('统计区分消费、应回、部分到账、今日到期和逾期', () => {
+  const rows = balances(data);
+  expect(rows[0].status).toBe('逾期 5 天');
+  expect(totals(rows)).toEqual({ spent: 100000, expected: 98000, left: 78000, received: 20000, overdue: 78000, due: 0 });
+  expect(totals(balances({ ...data, today: plan.due })).due).toBe(78000);
+});
+it('仅自动建议唯一同卡同额，批内不重复占用，编辑时释放自己', () => {
+  const rows = preview(data, editor, [row, row], 7);
+  expect(rows[0].value.planIds).toEqual([1]);
+  expect(rows[1].duplicate).toBe(true);
+  expect(preview(data, editor, [row, { ...row, description: '另一笔' }], 7).every(r => !r.auto)).toBe(true);
+  expect(preview(data, { ...editor, id: 1 }, [{ ...row, amount: 49000 }], 7)[0].auto).toBe(true);
+  expect(preview({ ...data, plans: [...data.plans, { ...plan, id: 3, expected: 29000 }] }, editor, [row], 7)[0].auto).toBe(false);
+  expect(preview(data, editor, [{ ...row, date: '2026-11-30' }], 7)[0].auto).toBe(false);
+});
+it('按天跨年推算，支持手动覆盖', () => {
+  const draft = { ...row, date: '2026-12-30' };
+  const rows = preview(data, { kind: 'plans', draft }, [draft, { ...draft, due: '2027-01-12', expected: 5000 }], 7);
+  expect(rows[0].value).toMatchObject({ due: '2027-01-06', expected: row.amount });
+  expect(rows[1].value).toMatchObject({ due: '2027-01-12', expected: 5000 });
+});
+it('截图卡尾优先，未知日期保留待核对，不拿今天代填', () => {
+  const result = readDrafts({ status: 'ready', pages: [{ index: 1, fields: { tail: '1234' },
+    transactions: [{ date: '12-10', description: '截图', amount: 0.29 }] }] }, 'receipts', ['工行1234'], '另一张卡');
+  expect(result.drafts[0]).toMatchObject({ date: '', destination: '工行1234', amount: 29 });
+});

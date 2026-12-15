@@ -43,13 +43,13 @@ test('电脑侧栏独立进入同步工具，设置按分类显示且链接可�
   await expect(settings.getByRole('link', { name: '通知提醒' })).toHaveAttribute('aria-current', 'page');
 });
 
-test('手机从齿轮直达各分类，返回工具页，保留五项底栏和原同步入口', async ({ page }, info) => {
+test('手机从齿轮直达各分类，返回工具页，保留回款等主入口和原同步入口', async ({ page }, info) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/bills');
   await page.getByRole('button', { name: '设置与更多' }).click();
   const more = page.getByRole('region', { name: '更多功能' });
   await expect(more.getByRole('button', { name: '主题外观' })).toBeVisible();
-  await expect(page.locator('.mobile-tab-action')).toHaveCount(5);
+  await expect(page.locator('.mobile-tab-action')).toHaveText(['首页', '账单', '用卡', '回款', '优惠', '卡片']);
   await page.screenshot({ path: info.outputPath('mobile-shortcuts.png'), animations: 'disabled' });
   const back = page.getByLabel('返回', { exact: true });
   for (const name of ['账号安全', '主题外观', '关于系统', '通知提醒']) {

@@ -1,0 +1,37 @@
+.return-bar { background: var(--border); }
+.return-balance { overflow-wrap: anywhere; }
+.return-bar i { background: var(--success); }
+.return-late { color: var(--ant-color-error); }
+.return-filters { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.return-filters .ant-btn { padding-inline: 10px; }
+.return-panel .ant-empty { margin: 32px 0; }
+.return-panel .ant-pagination { justify-content: center; margin-top: 16px; }
+.return-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+.return-record + .return-record { border-top: 1px solid var(--border); }
+.return-record > div { min-width: 0; }
+.return-record > div:not(.ant-flex) { display: grid; gap: 5px; }
+.return-record summary { color: var(--primary); cursor: pointer; font-weight: 400; font-size: inherit; }
+.return-focus { padding-inline: 12px; background: color-mix(in srgb, var(--primary) 6%, transparent); }
+.return-form, .return-draft, .return-matches { display: grid; gap: 12px; min-width: 0; }
+.return-form { padding: 4px; grid-template-columns: minmax(0, 1fr); }
+.return-draft { grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+.return-draft label:not(.ant-checkbox-wrapper), .return-matches { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 5px; }
+.return-draft .wide { grid-column: 1 / -1; }
+.return-draft .ant-input-number, .return-draft .ant-select, .return-draft input[type=date] { min-width: 0; width: 100%; }
+.return-draft input[type=date] { min-height: 36px; appearance: none; }
+@container benefits (max-width: 760px) {
+  .return-record { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .return-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .return-filters .ant-btn { padding-inline: 2px; white-space: normal; height: auto; min-height: var(--ant-control-height); }
+}
+@media (max-width: 460px) {
+  .return-draft { gap: 10px 8px; padding: 8px; }
+  .return-draft input[type=date] { padding-inline: 4px; }
+}

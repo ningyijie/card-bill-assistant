@@ -1,5 +1,5 @@
 // 不改动原路由或访问控制。上游追加的菜单项即使尚未分组也保留入口。
-export const mainKeys = ['/', '/bills', '/use', '/offers', '/cards'];
+export const mainKeys = ['/', '/bills', '/use', '/returns', '/offers', '/cards'];
 const syncKeys = ['/email', '/parsers', '/sources'];
 export const parentKeys: Record<string, string> = {
   '/transactions': '/bills',

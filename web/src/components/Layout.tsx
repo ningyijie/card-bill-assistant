@@ -31,6 +31,7 @@ import {
   SettingOutlined,
   LogoutOutlined,
   WalletOutlined,
+  PayCircleOutlined,
   LoadingOutlined,
   LeftOutlined,
   StarOutlined,
@@ -54,6 +55,7 @@ export const APP_MENU = [
   { key: '/bills', icon: <FileTextOutlined />, label: '账单中心', mobileLabel: '账单' },
   { key: '/transactions', icon: <ProfileOutlined />, label: '账单明细', mobileLabel: '明细' },
   { key: '/use', icon: <WalletOutlined />, label: '用卡', mobileLabel: '用卡' },
+  { key: '/returns', icon: <PayCircleOutlined />, label: '回款跟踪', desktopLabel: '回款跟踪', mobileLabel: '回款' },
   { key: '/sources', icon: <SyncOutlined />, label: '活动来源', mobileLabel: '来源' },
   { key: '/offers', icon: <StarOutlined />, label: '权益与活动', mobileLabel: '优惠' },
   { key: '/email', icon: <MailOutlined />, label: '邮箱绑定', mobileLabel: '邮箱' },
@@ -66,8 +68,8 @@ const MENU_TOUR_IDS: Record<string, string> = { '/cards': 'tour-cards', '/bills'
 const { primary, sync, extra, settings } = navigationGroups(APP_MENU);
 const mobileTools = [...APP_MENU.filter(item => item.key === '/transactions'), ...sync];
 const DESKTOP_MENU_ITEMS = [
-  ...primary.map(({ key, icon, mobileLabel }) => ({
-    key, icon, label: <span data-tour-id={MENU_TOUR_IDS[key]}>{mobileLabel}</span>,
+  ...primary.map(({ key, icon, desktopLabel, mobileLabel }) => ({
+    key, icon, label: <span data-tour-id={MENU_TOUR_IDS[key]}>{desktopLabel ?? mobileLabel}</span>,
   })),
   ...(sync.length ? [{ type: 'group' as const, key: 'sync', label: '数据同步',
     children: sync.map(({ key, icon, label }) => ({ key, icon, label })) }] : []),

@@ -34,11 +34,20 @@ const loadEmail: LazyPageLoader = () => import('./pages/Email');
 const loadParserCenter: LazyPageLoader = () => import('./pages/ParserCenter');
 const loadSettings: LazyPageLoader = () => import('./pages/Settings');
 const loadOffers: LazyPageLoader = () => import('./pages/Offers');
+const loadReturns: LazyPageLoader = () => import('./pages/returns/ReturnTracker');
 const loadNotice: LazyPageLoader = () => import('./pages/Notice');
 
 function SessionRedirect({ authenticated }: { authenticated: boolean }) {
   const location = useLocation();
   return <Navigate to={sessionDestination(location, authenticated)} replace />;
+}
+
+function UsePage() {
+  const location = useLocation();
+  if (new URLSearchParams(location.search).get('pane') === 'returns') {
+    return <Navigate to={sessionDestination(location, true)} replace />;
+  }
+  return <DeferredPage loader={loadOffers} />;
 }
 
 // 路由切换发生在 React transition 内时，新页面可能先挂起再重试。
@@ -226,7 +235,8 @@ export default function App() {
             <Route path="cards" element={<DeferredPage loader={loadCards} />} />
             <Route path="bills" element={<DeferredPage loader={loadBills} />} />
             <Route path="transactions" element={<DeferredPage loader={loadTransactions} />} />
-            <Route path="use" element={<DeferredPage loader={loadOffers} />} />
+            <Route path="use" element={<UsePage />} />
+            <Route path="returns" element={<DeferredPage loader={loadReturns} />} />
             <Route path="sources" element={<DeferredPage loader={loadOffers} />} />
             <Route path="offers" element={<DeferredPage loader={loadOffers} />} />
             <Route path="reminders" element={<Navigate to="/bills?view=today" replace />} />

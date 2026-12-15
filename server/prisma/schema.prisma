@@ -24,6 +24,44 @@ model AppSetting {
   value String
 }
 
+/// 独立对账，日期为上海日历日，金额均为人民币分。
+model ReturnPlan {
+  id          Int                @id @default(autoincrement())
+  fingerprint String             @unique @db.Char(64)
+  date        String             @db.Char(10)
+  description String             @db.VarChar(120)
+  source      String             @db.VarChar(80)
+  destination String             @db.VarChar(80)
+  amount      Int
+  expected    Int
+  due         String             @db.Char(10)
+  notify      Boolean            @default(true)
+  allocations ReturnAllocation[]
+
+  @@index([notify, due])
+}
+
+model ReturnReceipt {
+  id          Int                @id @default(autoincrement())
+  fingerprint String             @unique @db.Char(64)
+  date        String             @db.Char(10)
+  description String             @db.VarChar(120)
+  destination String             @db.VarChar(80)
+  amount      Int
+  allocations ReturnAllocation[]
+}
+
+model ReturnAllocation {
+  planId    Int
+  receiptId Int
+  amount    Int
+  plan      ReturnPlan    @relation(fields: [planId], references: [id], onDelete: Restrict)
+  receipt   ReturnReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+
+  @@id([receiptId, planId])
+  @@index([planId])
+}
+
 /**
  * 通知渠道实例。type 对应通知提供方注册表，config 使用环境密钥加密后由各提供方自行校验。
  * 每个接收目标独立配置；旧记录没有 deliveryKey 时保留原类型发送标识。

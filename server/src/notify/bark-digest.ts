@@ -16,6 +16,7 @@ export function barkDetail(event: Event) {
   const card = event.cardId ?? Math.abs(refId);
   const use = (id: number, month = periodOf(fireDate)) => '/use?month=' + month + (id ? '&cardId=' + id : '');
   const due = targetDate && ymd(targetDate) === ymd(fireDate);
+  if (type === 'return_due') return { category: due ? '今天应回款' : '回款逾期', action: '核对回款', path: '/returns?plan=' + refId };
   if (type === 'card_due' || type === 'card_statement' || type === 'annual_fee_apply') {
     const category = type === 'annual_fee_apply' ? '年费减免' : type === 'card_statement' ? '今日出账'
       : due ? '今天还款' : targetDate ? formatCn(targetDate) + '还款' : '还款';

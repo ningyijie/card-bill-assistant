@@ -5,6 +5,7 @@ import * as yauzl from 'yauzl';
 import { ApiError } from '../../lib/errors';
 import { listParsers } from '../../parsers/registry';
 import { parseScreenshotText } from './screenshot-parser';
+import { parseReturnScreenshot, type CapturePurpose } from '../returns/screenshot';
 
 export const SCREENSHOT_UPLOAD_LIMIT = 24 * 1024 * 1024;
 const FILE_LIMIT = 10;
@@ -128,7 +129,7 @@ export async function recognizeOfferScreenshot(data: Buffer): Promise<string> {
   try { return await recognizeImage(data); } finally { running--; }
 }
 
-async function recognizeBatch(capture: Capture, files: ImageFile[]) {
+async function recognizeBatch(capture: Capture, files: ImageFile[], purpose?: CapturePurpose) {
   const seen = new Map<string, number>();
   const bankNames = listParsers().map((parser) => parser.bankName).filter((name) => name.endsWith('银行'));
   for (const [index, file] of files.entries()) {
@@ -140,7 +141,7 @@ async function recognizeBatch(capture: Capture, files: ImageFile[]) {
       else {
         seen.set(hash, page.index);
         const text = await recognizeImage(file.data);
-        Object.assign(page, parseScreenshotText(text, bankNames));
+        Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames) : parseScreenshotText(text, bankNames));
         if (text.trim() === '') page.error = '未识别到文字，请手动补填或重新上传';
       }
     } catch (error) {
@@ -150,7 +151,7 @@ async function recognizeBatch(capture: Capture, files: ImageFile[]) {
   }
 }
 
-export function createScreenshotCapture(owner: number, files: ImageFile[]): string {
+export function createScreenshotCapture(owner: number, files: ImageFile[], purpose?: CapturePurpose): string {
   if (files.length === 0 || files.length > FILE_LIMIT) throw new ApiError(400, '每批请选择 1–10 张截图');
   if (running >= 2) throw new ApiError(429, '还有截图正在识别，请稍后再试');
   for (const [id, capture] of captures) {
@@ -161,7 +162,7 @@ export function createScreenshotCapture(owner: number, files: ImageFile[]): stri
   const capture: Capture = { owner, expiresAt: Date.now() + TTL_MS, status: 'processing', total: files.length, pages: [] };
   captures.set(id, capture);
   running++;
-  void recognizeBatch(capture, files).finally(() => {
+  void recognizeBatch(capture, files, purpose).finally(() => {
     capture.status = 'ready';
     capture.expiresAt = Date.now() + TTL_MS;
     running--;

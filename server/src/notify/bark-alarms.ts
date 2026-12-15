@@ -3,6 +3,7 @@ import { ymd } from '../lib/dates';
 
 export const alarmChoices = [
   { value: 'due', label: '信用卡还款日当天' },
+  { value: 'returns', label: '消费回款到期及逾期' },
   { value: 'custom', label: '自定义账单与提醒到期当天' },
   { value: 'up', label: '华夏 UP 金兑换' },
   { value: 'tourism', label: '浙商文旅卡领取返现' },
@@ -18,6 +19,7 @@ type Event = { type: string; fireDate: Date; targetDate?: Date | null };
 
 function alarmCategory(event: Event): Alarm | undefined {
   switch (event.type) {
+    case 'return_due': return 'returns';
     case 'card_due':
     case 'custom':
       if (!event.targetDate || ymd(event.targetDate) !== ymd(event.fireDate)) return;

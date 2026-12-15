@@ -1,0 +1,63 @@
+import { expect, test } from '@playwright/test';
+
+for (const width of [390, 1440]) test('回款跟踪，核对截图并收齐 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });
+  await page.setViewportSize({ width, height: width < 500 ? 844 : 980 });
+  const p = { id: 1, amount: 60000, expected: 60000, description: '订单 A', date: '2026-12-02', due: '2026-12-09', destination: '工行1234', source: '示例卡', notify: true };
+  const plans = [p, { ...p, id: 2, description: '订单 B', amount: 120000, expected: 119000, date: '2026-12-08', due: '2026-12-15' },
+    { ...p, id: 3, description: '订单 C', date: '2026-12-14', due: '2026-12-21' }];
+  const receipts = [{ id: 1, amount: 20000, description: '首笔', date: '2026-12-05', destination: p.destination, allocations: [{ planId: 1, amount: 20000 }] }];
+  await page.route('**/api/offers/catalog', route => route.fulfill({ json: { cards: [], offers: [], ollamaEnabled: false } }));
+  await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: { rows: [], savings: [], billRewardEntries: [], cardSavings: [] } }));
+  await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-15', plans, receipts } }));
+  await page.route('**/api/bill-images?purpose=receipts', route => route.fulfill({ json: { id: 'capture' } }));
+  await page.route('**/api/bill-images?purpose=plans', route => route.fulfill({ json: { id: 'spend' } }));
+  await page.route('**/api/bill-images/spend', route => route.fulfill({ json: { status: 'ready', pages: [
+    { index: 1, fields: {}, transactions: [{ date: '2026-12-12', description: '测试商户', amount: 123.45 }] },
+  ] } }));
+  await page.route('**/api/bill-images/capture', route => route.fulfill({ json: { status: 'ready', pages: [
+    { index: 1, fields: { tail: '1234' }, transactions: [{ date: '2026-12-15', description: '尾款', amount: 400 }] },
+  ] } }));
+  await page.route('**/api/returns/receipts', route => {
+    const [value] = route.request().postDataJSON();
+    expect(value.planIds).toEqual([1]);
+    expect(value.amount).toBe(40000);
+    receipts.push({ ...value, id: 2, allocations: [{ planId: 1, amount: value.amount }] });
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/use');
+  await expect(page.getByText('本期进度', { exact: true })).toBeVisible();
+  await expect(page.locator('.ant-segmented').getByText('回款跟踪')).toHaveCount(0);
+  const entry = width < 500 ? page.getByRole('button', { name: '回款', exact: true }) : page.getByRole('menuitem', { name: /回款跟踪/ });
+  await entry.click();
+  await expect(page).toHaveURL(/\/returns$/);
+  if (width < 500) await expect(entry).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('逾期 6 天')).toBeVisible();
+  await expect(page.getByText('¥2,190.00', { exact: true })).toBeVisible();
+  await expect(page.getByText('今日到期')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await page.screenshot({ path: info.outputPath('returns-' + width + '.png'), fullPage: true, animations: 'disabled' });
+  await page.getByRole('button', { name: '记消费' }).click();
+  await expect(page.getByLabel('默认回款天数')).toHaveValue('7');
+  await page.locator('input[type=file]').last().setInputFiles({ name: 'spend.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
+  await expect(page.getByPlaceholder('商户或订单简称')).toHaveValue('测试商户');
+  await expect(page.getByRole('dialog').locator('input[type=date]').last()).toHaveValue('2026-12-19');
+  await expect(page.getByRole('dialog').locator('.ant-input-number-input').last()).toHaveValue('123.45');
+  await page.screenshot({ path: info.outputPath('spend-' + width + '.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('button', { name: '记回款' }).click();
+  await page.locator('input[type=file]').last().setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
+  await expect(page.getByText('同卡同额，仅一笔匹配，请核对。')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('match-' + width + '.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '确认保存 1 笔' }).click();
+  await expect(page.getByText('¥1,790.00', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '已收齐', exact: true }).click();
+  await expect(page.getByText('订单 A', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '到期未收 1' }).click();
+  await expect(page.getByText('订单 B', { exact: true })).toBeVisible();
+  await expect(page.getByText('订单 A', { exact: true })).toHaveCount(0);
+  await page.goto('/use?pane=returns&plan=3');
+  await expect(page).toHaveURL(/\/returns\?plan=3$/);
+  await expect(page.locator('.return-focus')).toContainText('订单 C');
+});
