@@ -33,14 +33,14 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const [tab, setTab] = useState('all');
   const [page, setPage] = useState(1);
   const [month, setMonth] = useState('');
-  const [account, setAccount] = useState('');
+  const [account, setAccount] = useState<string | 0>('');
   if (!data) return error ? <Alert type="error" title={error} action={<Button onClick={refresh}>重试</Button>} /> : <Spin />;
   const plans = balances(data);
   const all = [...plans, ...data.receipts];
-  const destinations = [...new Set(all.map(r => r.destination))];
-  const accounts = [...new Set([...destinations, ...(data.rules ?? []).map(rule => rule.destination).filter(Boolean), ...cards])];
+  const destinations = [...new Set(all.map(r => r.destination).filter(Boolean))];
+  const accounts = [...new Set([...destinations, ...(data.rules ?? []).map(rule => rule.destination).filter(Boolean)])];
   const months = [...new Set(all.map(r => r.date.slice(0, 7)))].sort().reverse();
-  const scoped = (r: { destination: string; date: string }) => (!account || normal(r.destination) === normal(account)) && r.date.startsWith(month);
+  const scoped = (r: { destination: string; date: string }) => (account === 0 ? !r.destination : !account || normal(r.destination) === normal(account)) && r.date.startsWith(month);
   const receipts = data.receipts.filter(scoped);
   const pending = receipts.filter(r => !r.allocations.length);
   const selected = plans.filter(scoped);
@@ -53,7 +53,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const count = showReceipts ? listReceipts.length : visible.length;
   const first = (page - 1) * 12;
   const go = (key: string) => { setTab(key); setPage(1); };
-  const start = (kind: Kind) => setEditor({ kind, draft: blank(data.today, account) });
+  const start = (kind: Kind) => setEditor({ kind, draft: blank(data.today, account || '') });
   const editPlan = (p: Plan) => setEditor({ kind: 'plans', id: p.id, draft: { ...p } });
   const editReceipt = (r: Receipt) => setEditor({ kind: 'receipts', id: r.id, draft: {
     ...blank(r.date), ...r, planIds: r.allocations.length ? r.allocations.map(a => a.planId) : undefined,
@@ -69,7 +69,8 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
         <Select aria-label="回款统计月份" value={month} onChange={m => { setMonth(m); setPage(1); }}
           options={[{ value: '', label: '全部月份' }, ...months.map(value => ({ value, label: value }))]} />
         <Select aria-label="筛选收款卡" style={{ minWidth: 140, maxWidth: 210 }} value={account} onChange={a => { setAccount(a); setPage(1); }}
-          options={[{ value: '', label: '全部收款卡' }, ...destinations.map(value => ({ value, label: value }))]} />
+          options={[{ value: '', label: '全部收款卡' }, ...(all.some(r => !r.destination) ? [{ value: 0 as const, label: '未指定收款卡' }] : []),
+            ...destinations.map(value => ({ value, label: value }))]} />
       </Flex>
       <Flex gap={8} wrap>
         <Button onClick={() => start('plans')}>记消费</Button>
@@ -109,7 +110,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
         { key: 'pending', label: '待匹配 ' + pending.length },
       ].map(item => <Button key={item.key} aria-pressed={item.key === tab} type={item.key === tab ? 'primary' : 'text'}
         onClick={() => go(item.key)}>{item.label}</Button>)}</div>
-      {!count && <Empty description={all.length ? '当前范围暂无记录' : '从一笔消费开始，设置收款卡和预计回款日'}>
+      {!count && <Empty description={all.length ? '当前范围暂无记录' : '从一笔消费开始，设置预计回款日'}>
         {!all.length && <Button type="primary" onClick={() => start('plans')}>上传截图或手填消费</Button>}
       </Empty>}
       {!showReceipts && visible.slice(first, first + 12).map(p => <article key={p.id} className={'return-record' + (p.id === focus ? ' return-focus' : '')}>
@@ -120,7 +121,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
             {p.fromBill && <Tag>账单识别</Tag>}
           </Flex>
           <div className="monthly-secondary">{p.date} 消费 {money(p.amount)} {p.source && ' · ' + p.source}</div>
-          <div>{p.due} 应回至 {p.destination}{!!p.left && !p.notify && ' · 未开提醒'}</div>
+          <div>{p.due} 应回{p.destination ? '至 ' + p.destination : ' · 未指定收款卡'}{!!p.left && !p.notify && ' · 未开提醒'}</div>
         </div>
         <div>
           <strong className={p.overdue ? 'return-late' : ''}>{p.left ? '待收 ' + money(p.left) : '已收 ' + money(p.received)}</strong>
@@ -141,7 +142,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       {showReceipts && listReceipts.slice(first, first + 12).map(r => <article className="return-record" key={r.id}>
         <div>
           <strong>{r.description} · {money(r.amount)}</strong>
-          <div className="monthly-secondary">{r.date} 到账 · {r.destination}</div>
+          <div className="monthly-secondary">{r.date} 到账 · {r.destination || '未指定收款卡'}</div>
         </div>
         <div>{r.allocations.length ? r.allocations.map(a => {
           const plan = plans.find(p => p.id === a.planId);

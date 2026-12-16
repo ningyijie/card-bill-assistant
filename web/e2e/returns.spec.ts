@@ -102,4 +102,16 @@ for (const width of [390, 1440]) test('按标题设置回款日并启用账单�
   await expect(dialog.locator('input[type=date]').last()).toHaveValue('2026-12-31');
   await dialog.getByRole('button', { name: '按规则重算日期' }).click();
   await expect(dialog.locator('input[type=date]').last()).toHaveValue('2026-12-30');
+  const destination = dialog.getByRole('combobox', { name: /收款卡/ });
+  await destination.fill('');
+  await expect(destination).toHaveValue('');
+  await dialog.getByText('使用规则收款卡').click();
+  await expect(destination).toHaveValue('招行 1234');
+  await destination.fill('');
+  await dialog.locator('.ant-input-number-input').nth(1).fill('100');
+  const submitted = page.waitForRequest(req => req.url().endsWith('/api/returns/plans'));
+  await page.route('**/api/returns/plans', route => route.fulfill({ json: { ok: true } }));
+  await dialog.getByRole('button', { name: '确认保存 1 笔' }).click();
+  expect((await submitted).postDataJSON()[0]).toMatchObject({ destination: '', amount: 10000, due: '2026-12-30' });
+  await expect(dialog).toHaveCount(0);
 });

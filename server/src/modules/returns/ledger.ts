@@ -10,7 +10,7 @@ export const account = z.string().trim().max(80).refine(s => !/\d{12,}/.test(s.r
 const base = z.object({
   date: date.refine(d => d <= ymd(), '请填写已发生的交易日期'),
   amount: money,
-  destination: account.refine(Boolean, '请填写收款卡'),
+  destination: account.default(''),
   description: z.string().trim().min(1).max(120),
 });
 export const planInput = base.extend({
@@ -23,6 +23,11 @@ type Link = { amount: number };
 type Balance = Pick<PlanInput, 'date' | 'destination' | 'expected'> & { id: number; allocations: Link[] };
 
 export const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+// 未指定收款卡时允许手动关联，已明确指定的卡片必须一致。
+export function compatibleDestinations(values: string[]) {
+  return new Set(values.map(normalize).filter(Boolean)).size <= 1;
+}
+
 export function fingerprint(row: PlanInput | ReceiptInput) {
   // 修改预计金额、期限或关联关系不会生成另一笔流水。
   return createHash('sha256').update(JSON.stringify([
@@ -38,9 +43,12 @@ export function outstanding(p: Pick<Balance, 'expected' | 'allocations'>) {
 export function allocate(row: ReceiptInput, plans: Balance[]) {
   if (!row.planIds.length) return [];
   if (new Set(row.planIds).size !== row.planIds.length) throw new ApiError(400, '同一笔消费不能重复选择');
+  if (!compatibleDestinations([row.destination, ...plans.map(p => p.destination)])) {
+    throw new ApiError(400, '收款卡不同，不能合并匹配');
+  }
   const splits = row.planIds.map(planId => {
     const plan = plans.find(p => p.id === planId);
-    if (!plan || normalize(plan.destination) !== normalize(row.destination) || plan.date > row.date) {
+    if (!plan || plan.date > row.date) {
       throw new ApiError(400, '请核对收款卡和消费日期');
     }
     const left = outstanding(plan);
@@ -63,7 +71,7 @@ export function returnEvents(plans: (Balance & Pick<PlanInput, 'notify' | 'due' 
     return [{
       type: 'return_due', refId: plan.id, fireDate: now, targetDate,
       title: (days ? '回款逾期 ' + days + ' 天' : '今天应回款') + ' · 待收 ¥' + (left / 100).toFixed(2),
-      body: plan.date + ' ' + plan.description.slice(0, 32) + ' · ' + plan.destination +
+      body: plan.date + ' ' + plan.description.slice(0, 32) + (plan.destination ? ' · ' + plan.destination : '') +
         '\n应回 ¥' + (plan.expected / 100).toFixed(2) + '，已匹配 ¥' + ((plan.expected - left) / 100).toFixed(2) + '，请核对到账。',
     }];
   });

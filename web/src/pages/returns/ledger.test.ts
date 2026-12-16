@@ -64,3 +64,27 @@ it('订单尾号不作为消费卡，按标题规则计算回款日并保留识�
     value: { source: '', destination: '收款卡', amount: 2000, expected: 2000, due: '2026-12-17' } });
   expect(result.warnings).toEqual(['第 1 张 · 请核对实际付款日期', '第 2 张 · 未识别到有明确实付款的已完成订单']);
 });
+
+it('手动清空规则收款卡后可保存，编辑旧记录也保留空卡', () => {
+  const rules = [{ id: 1, keyword: '训练', days: 5, destination: '储蓄卡 1234', billFrom: null }];
+  const draft = { ...blank('2026-12-10'), amount: 300, description: '训练课' };
+  const create: Editor = { kind: 'plans', draft };
+  const [auto] = preview({ ...data, rules }, create, [draft], 10);
+  expect(auto.value.destination).toBe('储蓄卡 1234');
+  for (const r of [
+    preview({ ...data, rules }, create, [{ ...draft, destinationEdited: true }], 10)[0],
+    preview({ ...data, rules }, { ...create, id: 3 }, [draft], 10)[0],
+  ]) expect(r).toMatchObject({ error: '', value: { destination: '', due: '2026-12-15' } });
+});
+
+it('收款卡未指定时必须手选关联，明确指定不同卡的计划不可合并', () => {
+  const income = { ...row, destination: '' };
+  const [pending] = preview(data, editor, [income], 10);
+  expect(pending).toMatchObject({ error: '', auto: false, value: { planIds: [] } });
+  expect(pending.candidates).toHaveLength(2);
+  expect(preview(data, editor, [{ ...income, planIds: [1] }], 10)[0].error).toBe('');
+  expect(preview(data, editor, [{ ...income, planIds: [1, 2], amount: 78000 }], 10)[0].error).toContain('收款卡不同');
+  const unknown = { ...data, plans: [{ ...plan, destination: '' }] };
+  expect(preview(unknown, editor, [row], 10)[0].auto).toBe(false);
+  expect(preview(unknown, editor, [{ ...row, planIds: [1] }], 10)[0].error).toBe('');
+});

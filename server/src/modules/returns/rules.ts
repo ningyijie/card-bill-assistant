@@ -13,8 +13,7 @@ export const ruleInput = z.object({
   days: z.int().min(0).max(3650),
   destination: account.default(''),
   billFrom: z.string().refine(isValidYmd, '请填写有效的开始日期').nullable().default(null),
-}).refine(rule => !rule.billFrom || rule.destination, '自动登记账单时请指定收款卡')
-  .transform(rule => ({ ...rule, normalized: normalize(rule.keyword) }));
+}).transform(rule => ({ ...rule, normalized: normalize(rule.keyword) }));
 
 export const ruleOrder = { id: 'asc' } as const;
 

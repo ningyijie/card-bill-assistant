@@ -42,7 +42,7 @@ it('回款规则按规范化的标题去重，开启自动登记后才扫描账�
   expect(db.returnRule.create).toHaveBeenCalledWith({ data: { ...rule, normalized: saved.normalized, destination: '', billFrom: null } });
   db.returnRule.findUnique.mockResolvedValue(saved);
   expect((await send('/rules', { keyword: '星辰a', days: 9 })).status).toBe(409);
-  expect((await send('/rules/1', { ...rule, billFrom: plan.date }, 'PUT')).status).toBe(400);
+  expect((await send('/rules/1', { ...rule, billFrom: '2025-02-30' }, 'PUT')).status).toBe(400);
   expect(db.billTransaction.findMany).not.toHaveBeenCalled();
   const auto = { ...saved, billFrom: plan.date, destination: plan.destination };
   db.returnRule.findMany.mockResolvedValue([auto]);
@@ -51,6 +51,9 @@ it('回款规则按规范化的标题去重，开启自动登记后才扫描账�
   expect(db.billTransaction.findMany).toHaveBeenCalledTimes(1);
   expect(await (await send('/rules/scan', {})).json()).toEqual({ created: 0 });
   expect(db.billTransaction.findMany).toHaveBeenCalledTimes(2);
+  db.returnRule.findMany.mockResolvedValue([{ ...auto, destination: '' }]);
+  expect((await send('/rules/1', { ...rule, billFrom: plan.date }, 'PUT')).status).toBe(200);
+  expect(db.returnRule.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: expect.objectContaining({ destination: '' }) });
   expect((await fetch(url + '/rules/1', { method: 'DELETE' })).status).toBe(200);
   expect(db.returnRule.delete).toHaveBeenCalledWith({ where: { id: 1 } });
   expect(db.returnPlan.delete).not.toHaveBeenCalled();

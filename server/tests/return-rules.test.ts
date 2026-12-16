@@ -12,10 +12,13 @@ const row = { transactionDate: fromYmd('2025-12-28'), amount: 20.01, currency: '
   screenshot: true, billId: null, statementMailLogId: null };
 const bill = { ...row, description: '财付通（星辰app）', screenshot: false, billId: 9 };
 
-it('标题按最长匹配、忽略空格和全半角，自动登记必须有收款卡', () => {
+it('标题按最长匹配、忽略空格和全半角，自动登记可不填收款卡', () => {
   expect(matchTitle(row.description, [rule, detail])).toBe(detail);
   expect(matchTitle('另一个商户', [rule])).toBeUndefined();
-  expect(ruleInput.safeParse({ keyword: ' 星辰 ', days: 10, billFrom: '2025-10-01' }).success).toBe(false);
+  const noCard = ruleInput.parse({ keyword: ' 星辰 ', days: 10, billFrom: '2025-10-01' });
+  expect([...billCandidates([row], [{ id: 3, ...noCard }], '2026-01-02').values()]).toMatchObject([
+    { destination: '', due: '2026-01-07', notify: true },
+  ]);
   expect(ruleInput.safeParse({ keyword: '   ', days: 5 }).success).toBe(false);
   expect(ruleInput.safeParse({ keyword: '星辰', days: -1 }).success).toBe(false);
 });

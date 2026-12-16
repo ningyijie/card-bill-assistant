@@ -98,3 +98,18 @@ describe('回款截图', () => {
     }
   });
 });
+
+it('不指定收款卡也能记消费、提醒、手动核销，不能用空卡合并不同指定卡', () => {
+  const noCard = planInput.parse({ ...purchase, destination: undefined });
+  const income = receiptInput.parse({ ...receipt, destination: '  ' });
+  expect(noCard.destination).toBe('');
+  expect(income.destination).toBe('');
+  const unknown = { ...plan, destination: '' };
+  expect(returnEvents([unknown], fromYmd(plan.due))[0].body).toContain('商户甲\n应回');
+  for (const [r, p] of [[income, plan], [income, unknown], [receipt, unknown]] as const) {
+    expect(allocate(r, [p])).toEqual([{ planId: 10, amount: 8900 }]);
+  }
+  expect(() => allocate({ ...income, amount: 17800, planIds: [10, 11] }, [
+    plan, { ...plan, id: 11, destination: '另一张储蓄卡' },
+  ])).toThrow('收款卡不同');
+});

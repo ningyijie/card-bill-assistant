@@ -4,7 +4,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { ymd } from '../lib/dates';
 import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { prisma } from '../lib/prisma';
-import { allocate, fingerprint, normalize, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
+import { allocate, compatibleDestinations, fingerprint, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
 import { requireAuth } from './middleware';
 import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
 
@@ -39,7 +39,7 @@ async function savePlan(tx: Tx, row: PlanInput, id?: number) {
   if (!id) return tx.returnPlan.create({ data });
   const allocations = await tx.returnAllocation.findMany({ where: { planId: id }, include: { receipt: true } });
   if (outstanding({ expected: row.expected, allocations }) < 0 ||
-    allocations.some(a => a.receipt.date < row.date || normalize(a.receipt.destination) !== normalize(row.destination))) {
+    allocations.some(a => a.receipt.date < row.date || !compatibleDestinations([a.receipt.destination, row.destination]))) {
     throw new ApiError(409, '修改与已匹配回款冲突，请先在到账流水中解除匹配');
   }
   return tx.returnPlan.update({ where: { id }, data });

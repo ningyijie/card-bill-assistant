@@ -70,14 +70,17 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
   const plans = balances(data, receipts ? id : undefined);
   return rows.map(row => {
     const rule = !receipts ? matchTitle(row.description, data.rules) : undefined;
-    const destination = row.destinationEdited ? row.destination : row.destination || rule?.destination || '';
+    const destination = id || row.destinationEdited ? row.destination : row.destination || rule?.destination || '';
+    const account = normal(destination);
     const key = identity({ ...row, destination }, kind);
     const duplicate = seen.has(key);
     seen.add(key);
-    const candidates = receipts ? plans.filter(p => p.left > 0 && p.date <= row.date && normal(p.destination) === normal(row.destination))
+    const candidates = receipts ? plans.filter(p => p.left > 0 && p.date <= row.date &&
+      (!account || !p.destination || normal(p.destination) === account))
       .map(p => ({ ...p })) : [];
     const exact = candidates.filter(p => p.left === row.amount);
     const auto = !duplicate && row.planIds === undefined && exact.length === 1 &&
+      !!account && normal(exact[0].destination) === account &&
       !rows.some(other => other !== row && other.planIds === undefined && other.date >= exact[0].date &&
         normal(other.destination) === normal(row.destination) && other.amount === row.amount && identity(other, kind) !== key);
     const planIds = row.planIds ?? (auto ? [exact[0].id] : []);
@@ -86,10 +89,11 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     const due = dueOn(row, rule?.days ?? days);
     const expected = row.expected ?? row.amount;
     const error = !row.date || row.date > data.today ? '请核对交易日期'
-      : !destination.trim() ? '请填写收款卡' : !row.description.trim() ? '请填写交易摘要'
+      : !row.description.trim() ? '请填写交易摘要'
       : !row.amount ? '请填写交易金额'
       : !receipts && (!expected || !due || due < row.date) ? '请核对应回金额和日期'
       : selected.length !== planIds.length ? '所选消费已不可用，请重新匹配'
+      : selected.length > 1 && new Set(selected.map(p => normal(p.destination)).filter(Boolean)).size > 1 ? '收款卡不同，不能合并匹配'
       : selected.length > 1 && sum !== row.amount ? '合并回款需等于所选待收合计 ' + money(sum)
       : selected.length === 1 && sum < row.amount ? '回款超过所选待收，请核对金额或选择多笔' : '';
     if (!duplicate && !error) for (const p of plans) {

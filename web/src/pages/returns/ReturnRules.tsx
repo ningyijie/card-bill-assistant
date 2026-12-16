@@ -31,7 +31,7 @@ export function ReturnRules({ data, destinations, refresh, close }: {
         result = '账单识别完成，新增 ' + created + ' 笔消费';
       } else if (draft) {
         if (!draft.keyword.trim()) throw new Error('请填写标题关键词');
-        if (draft.billFrom !== null && (!draft.billFrom || !draft.destination.trim())) throw new Error('请填写收款卡和开始日期');
+        if (draft.billFrom === '') throw new Error('请填写开始日期');
         const { created } = draft.id ? await api.put<{ created: number }>(path + '/' + draft.id, draft)
           : await api.post<{ created: number }>(path, draft);
         result = '规则已保存' + (draft.billFrom ? '，从账单新增 ' + created + ' 笔消费' : '');
@@ -63,10 +63,11 @@ export function ReturnRules({ data, destinations, refresh, close }: {
           <InputNumber aria-label="规则天数" min={0} max={3650} precision={0} value={draft.days}
             onChange={days => change({ ...draft, days: days ?? defaultDays })} />
         </label>
-        <label>收款卡{draft.billFrom === null && '（可选）'}
-          <AutoComplete value={draft.destination} maxLength={80} placeholder="银行简称和尾号"
-            options={destinations.map(value => ({ value }))} onChange={destination => change({ ...draft, destination })} />
+        <label className="wide">默认收款卡（可选）
+          <AutoComplete allowClear value={draft.destination} maxLength={80} placeholder="手填储蓄卡简称，如 招行储蓄卡 1234"
+            options={destinations.map(value => ({ value }))} onChange={destination => change({ ...draft, destination: destination || '' })} />
         </label>
+        <div className="monthly-secondary wide">同类消费自动带出这张卡，可逐笔修改或清空。无需在卡片管理中建卡，请勿填写完整卡号。</div>
         <Checkbox className="wide" checked={draft.billFrom !== null}
           onChange={e => change({ ...draft, billFrom: e.target.checked ? data.today : null })}>从账单自动登记消费</Checkbox>
         {draft.billFrom !== null ? <>

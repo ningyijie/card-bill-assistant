@@ -70,7 +70,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
           const untouched = rows.length === 1 && rows[0] === editor.draft;
           const keep = rows.length === 1 && (untouched || (!rows[0].amount && !rows[0].description)) ? [] : rows;
           if (untouched && receipt && drafts.length === 1 && editor.draft.planIds?.length &&
-            drafts[0].destination === editor.draft.destination) drafts[0].planIds = editor.draft.planIds;
+            (!editor.draft.destination || drafts[0].destination === editor.draft.destination)) drafts[0].planIds = editor.draft.planIds;
           if (drafts.length + keep.length > 100) throw new Error('超过 100 笔，请分批上传或裁剪截图');
           setRows([...keep, ...drafts]);
           return;
@@ -101,9 +101,9 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
   }
 
   const accountInput = (i: number, key: 'source' | 'destination') => <AutoComplete
-    value={checked[i].value[key]} maxLength={80} placeholder={key === 'source' ? '可选，选择或输入' : '如 招行储蓄卡 1234'}
+    allowClear value={checked[i].value[key]} maxLength={80} placeholder={key === 'source' ? '可选，选择或输入' : '可手填储蓄卡简称'}
     options={(key === 'source' ? cards : destinations).map(value => ({ value }))}
-    onChange={v => update(i, key === 'source' ? { source: v } : { destination: v, destinationEdited: true, planIds: undefined })} />;
+    onChange={v => update(i, key === 'source' ? { source: v || '' } : { destination: v || '', destinationEdited: true })} />;
 
   return <Modal open width={680} title={(id ? '编辑' : '记录') + (receipt ? '回款' : '消费')}
     onCancel={() => { if (busy !== '正在保存') close(); }} mask={{ closable: false }}
@@ -139,28 +139,31 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
             <Button size="small" type="text" danger disabled={!!busy} onClick={() => setRows(rows.filter((_, n) => n !== i))}>移除</Button>
           </Flex>}
           <label>{receipt ? '到账日' : '消费日'}<Input type="date" max={data.today} value={row.date}
-            onChange={e => update(i, { date: e.target.value, planIds: undefined })} /></label>
-          <Amount label={receipt ? '到账金额' : '消费金额'} value={row.amount} onChange={amount => update(i, { amount, planIds: undefined })} />
+            onChange={e => update(i, { date: e.target.value })} /></label>
+          <Amount label={receipt ? '到账金额' : '消费金额'} value={row.amount} onChange={amount => update(i, { amount })} />
           <label className={receipt ? '' : 'wide'}>交易摘要<Input maxLength={120} value={row.description}
             placeholder={receipt ? '付款方或备注' : '商户或订单简称'} onChange={e => update(i, { description: e.target.value })} /></label>
           {!receipt && <label>消费卡{accountInput(i, 'source')}</label>}
-          <label>收款卡{accountInput(i, 'destination')}</label>
-          {rows.length > 1 && i === 0 && row.destination && <Button className="wide" onClick={() => setRows(rows.map(r => ({ ...r, destination: row.destination, planIds: undefined })))}>
+          <label>收款卡（可选）{accountInput(i, 'destination')}</label>
+          {rows.length > 1 && i === 0 && value.destination && <Button className="wide" onClick={() => setRows(rows.map(r => ({ ...r, destination: value.destination, destinationEdited: true })))}>
             所有记录使用此收款卡
           </Button>}
           {receipt ? <div className="wide return-matches">
             <span>关联消费（可合并多笔）</span>
             <Select mode="multiple" allowClear placeholder="暂不匹配，先保存到账流水" value={value.planIds}
-              notFoundContent="没有同卡且消费日不晚于到账日的待收记录"
+              notFoundContent="没有符合日期和收款卡条件的待收记录"
               onChange={planIds => update(i, { planIds })}
-              options={candidates.map(p => ({ value: p.id, label: p.date + ' ' + p.description + ' · 待收 ' + money(p.left) + ' · ' + p.due + ' 到期' }))} />
+              options={candidates.map(p => ({ value: p.id, label: p.date + ' ' + p.description + ' · ' + (p.destination || '未指定收款卡') + ' · 待收 ' + money(p.left) + ' · ' + p.due + ' 到期' }))} />
             <div className="monthly-secondary">{auto ? '同卡同额，仅一笔匹配，请核对。'
+              : !value.planIds.length && (!value.destination || exact.some(p => !p.destination)) ? '收款卡未指定，请手选消费或先保存为待匹配。'
               : !value.planIds.length ? (exact.length > 1 ? '多笔同额，请手选。' : '未匹配的流水不抵扣待收。')
               : selected.length === 1 && selected[0].left > row.amount ? '部分到账，仍待收 ' + money(selected[0].left - row.amount)
               : problem || '将结清所选消费'}</div>
           </div> : <>
             {rule && <Flex className="wide" align="center" wrap gap={6}>
               <span>匹配「{rule.keyword}」· 消费后 {rule.days} 天</span>
+              {rule.destination && value.destination !== rule.destination && <Button type="link" size="small"
+                onClick={() => update(i, { destination: rule.destination, destinationEdited: true })}>使用规则收款卡</Button>}
               {row.due && <Button type="link" size="small" onClick={() => update(i, { due: undefined })}>按规则重算日期</Button>}
             </Flex>}
             <label>预计回款日<Input type="date" min={row.date} value={value.due} onChange={e => update(i, { due: e.target.value || undefined })} /></label>
