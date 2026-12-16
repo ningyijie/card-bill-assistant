@@ -15,9 +15,9 @@ const rows = [
   { ...basic, offerId: 3, title: '其他权益' },
 ];
 
-function renderMonth() {
+function renderMonth(today = '2026-12-15') {
   render(<ConfigProvider theme={{ token: { motion: false } }}>
-    <MonthlyBenefits today="2026-12-15" cards={[]} offers={[]} describe={() => ''} showCardOffers={() => {}} />
+    <MonthlyBenefits today={today} cards={[]} offers={[]} describe={() => ''} showCardOffers={() => {}} />
   </ConfigProvider>);
 }
 
@@ -125,4 +125,51 @@ it('奖励剩余空间和单笔试算不当作待达标，切换实省不带入�
   expect(await screen.findByText(/¥243.00 超过参考上限/)).toBeTruthy();
   fireEvent.click(screen.getByText('本月实省'));
   expect(screen.queryByText(/357.00|243.00|32,857/)).toBeNull();
+});
+
+it('渠道核对可以补录、排除与恢复，正式账单不能被排除，变更后进度即时刷新', async () => {
+  const progress = { byCount: true, bank: null, estimate: 12, goal: 10, basis: 'calendar_month', startsOn: '2024-12-01', endsOn: '2024-12-31' };
+  const spendGoals = [{ ...progress, card, name: '消费返现', ruleId: 'test', remaining: 0 }];
+  let excluded = false;
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ added: 1, duplicates: 0 });
+  const update = vi.spyOn(api, 'put').mockImplementation(async (_, body) => { excluded = (body as { excluded: boolean }).excluded; });
+  vi.spyOn(api, 'get').mockImplementation(async () => {
+    const spend = excluded ? 9895 : 9899;
+    const row = { ...basic, offerId: 10, title: '文旅返现', linkedGoalId: 'test', progress,
+      cashback: { earned: spend / 100, rate: 1, cap: 100, headroom: 100 - spend / 100, spend },
+      reward: { kind: 'tourism', spend, spendRemaining: 10000 - spend, availableOn: '2025-01-10' },
+      review: { purchases: spend + 2.5, refunds: 2.5, suspects: excluded ? [] : [2], rows: [
+        { id: 1, day: '2024-12-13', amount: -2.5, description: '财付通-退款', provisional: false, counted: true },
+        { id: 2, day: '2024-12-13', amount: 4, description: '财付通-测试商户', provisional: true, excluded, counted: !excluded },
+      ] } };
+    return { rows: [row], spendGoals, savings: [], billRewardEntries: [], cardSavings: [] };
+  });
+  renderMonth('2024-12-15');
+  fireEvent.click(await screen.findByText(/核对流水 · 有疑似重复/));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('渠道净额 ¥9,899.00')).toBeTruthy();
+  expect(dialog.getByText(/退款已扣减/)).toBeTruthy();
+  fireEvent.click(dialog.getByText('补录一笔'));
+  expect(dialog.getByText('商户名称')).toBeTruthy();
+  fireEvent.focus(dialog.getByLabelText('交易日期'));
+  fireEvent.click(dialog.getByLabelText('交易日期'));
+  const day = await waitFor(() => {
+    const cell = document.querySelector('td[title="2024-12-11"] .ant-picker-cell-inner');
+    if (!cell) throw new Error('日期选择器未打开');
+    return cell;
+  });
+  fireEvent.click(day);
+  fireEvent.change(dialog.getByLabelText('商户名称'), { target: { value: '示例商户' } });
+  fireEvent.change(dialog.getByRole('spinbutton'), { target: { value: '9900' } });
+  fireEvent.click(dialog.getByText('保存未出账流水'));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/api/transactions/supplement',
+    { date: '2024-12-11', amount: 9900, description: '财付通-示例商户', cardId: 11 }));
+  fireEvent.click(dialog.getByText(/^排\s*除$/));
+  fireEvent.click(await screen.findByText(/^确\s*认$/));
+  expect(await dialog.findByText('渠道净额 ¥9,895.00')).toBeTruthy();
+  expect(update).toHaveBeenCalledWith('/api/transactions/2/exclusion', { cardId: 11, excluded: true });
+  fireEvent.click(dialog.getByText(/^恢\s*复$/));
+  fireEvent.click(await screen.findByText(/^确\s*认$/));
+  expect(await dialog.findByText('渠道净额 ¥9,899.00')).toBeTruthy();
+  expect(update).toHaveBeenLastCalledWith('/api/transactions/2/exclusion', { cardId: 11, excluded: false });
 });

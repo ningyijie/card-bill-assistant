@@ -799,6 +799,7 @@ export interface BillsSummary {
 }
 
 export interface TransactionRow {
+  screenshotExcluded?: boolean;
   rewardKind?: 'cashback' | 'card_credit';
   statementShared?: boolean;
   id: number;

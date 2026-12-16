@@ -2,11 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import type { Prisma } from '../generated/prisma/client';
-import { addDays, daysBetween, fromYmd, isValidYm, isValidYmd, today } from '../lib/dates';
+import { addDays, daysBetween, fromYmd, isValidYm, isValidYmd, today, ymd } from '../lib/dates';
 import { isOverdue, readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { transactionReward } from '../modules/bills/transaction-rewards';
 import { transactionMonthRange, visibleTransactionSources } from '../modules/bills/transaction-reward-summary';
 import { ApiError, asyncHandler, MAX_INT32, MAX_PAGE } from '../lib/errors';
+import { afterSpendImport } from '../modules/bills/after-spend-import';
+import { reviewUnbilledScreenshot, saveUnbilledScreenshot, unbilledScreenshotSchema } from '../modules/bills/screenshot-bills';
 import { requireAuth } from './middleware';
 
 const router = Router();
@@ -14,6 +16,22 @@ router.use(requireAuth);
 
 const queryPositiveInt = z.union([z.string().regex(/^\d+$/).transform(Number), z.number()])
   .pipe(z.number().int().positive().max(MAX_INT32));
+
+router.put('/:id/exclusion', asyncHandler(async (req, res) => {
+  const id = queryPositiveInt.parse(req.params.id);
+  const { cardId, excluded } = z.strictObject({ cardId: queryPositiveInt, excluded: z.boolean() }).parse(req.body);
+  await reviewUnbilledScreenshot(id, cardId, excluded);
+  res.json({ ok: true });
+  afterSpendImport();
+}));
+
+router.post('/supplement', asyncHandler(async (req, res) => {
+  const row = unbilledScreenshotSchema.shape.transactions.element.parse(req.body);
+  if (!row.amount || row.date > ymd(today())) throw new ApiError(400, '请核对交易金额和日期');
+  const result = await saveUnbilledScreenshot({ currency: 'CNY', transactions: [row] });
+  res.json(result);
+  if (result.added) afterSpendImport();
+}));
 
 const querySchema = z.object({
   page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
@@ -109,6 +127,7 @@ router.get(
       } } : {}),
       items: rows.map((row) => ({
         id: row.id,
+        ...(row.screenshotExcluded ? { screenshotExcluded: true } : {}),
         billId: row.billId,
         period: row.bill?.period ?? row.statementMailLog?.bills.find((bill) => bill.currency === row.currency)?.period ?? (row.statementMailLogId ? '账户共享' : '未出账'),
         unbilled: row.billId == null && row.statementMailLogId == null,

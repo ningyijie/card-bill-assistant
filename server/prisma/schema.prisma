@@ -396,6 +396,7 @@ model BillTransaction {
   originalAmount   Decimal?  @db.Decimal(12, 2)
   originalCurrency String?   @db.VarChar(8)
   screenshot       Boolean   @default(false)
+  screenshotExcluded Boolean @default(false)
   sequence         Int
 
   @@unique([billId, sequence])

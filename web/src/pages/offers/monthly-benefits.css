@@ -186,3 +186,10 @@
   .monthly-breakdown .monthly-sources > div { display: flex; align-items: baseline; justify-content: space-between; }
   .monthly-line { flex-wrap: wrap; }
 }
+
+.reward-review-row {
+  border-top: 1px solid var(--border);
+  padding-block-start: 10px;
+  overflow-wrap: anywhere;
+}
+.reward-review-row > div + div { margin-top: 4px; }

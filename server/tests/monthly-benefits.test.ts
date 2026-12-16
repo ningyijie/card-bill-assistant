@@ -348,3 +348,23 @@ it('不依赖优惠库，优先列出临近截止的账单月和自然月，缺�
     { priority: false, annualStatus: '连续消费估算已达标' },
   ]);
 });
+
+it('文旅卡历史截图能核对漏录、近似重叠和部分退款，排除可疑项后按净额封顶', async () => {
+  const entry = (id: number, amount: number, description: string, screenshotExcluded = false) => ({
+    id, amount, description, cardId: 12, transactionDate: fromYmd(day), screenshot: true, currency: 'CNY', screenshotExcluded,
+  });
+  const rows = [entry(1, 4, '财付通-示例商户充电桩'), entry(2, -2.5, '财付通-示例商户充电桩'),
+    entry(3, 4, '财付通-示例商户充电桌'), entry(4, -2.5, '财付通-示例商户充电核'),
+    entry(5, 9896, '财付通-其他消费'), entry(6, -100, '银联信用卡还款')];
+  db.billTransaction.findMany.mockResolvedValue(rows);
+  const before = (await loadMonthlyBenefits('2026-12', fromYmd(day))).rows[0];
+  expect(before.reward).toMatchObject({ spend: 9899, spendRemaining: 101 });
+  expect(before.review?.suspects.sort()).toEqual([1, 2, 3, 4]);
+  rows[2].screenshotExcluded = rows[3].screenshotExcluded = true;
+  rows.push(entry(7, 9900, '支付宝-测试商户'));
+  const after = (await loadMonthlyBenefits('2026-12', fromYmd(day))).rows[0];
+  expect(after.review).toMatchObject({ purchases: 19800, refunds: 2.5, suspects: [] });
+  expect(after.review?.rows.filter(r => r.counted)).toHaveLength(4);
+  expect(after.reward).toMatchObject({ spend: 19797.5, spendRemaining: 0 });
+  expect(after.cashback?.earned).toBe(100);
+});

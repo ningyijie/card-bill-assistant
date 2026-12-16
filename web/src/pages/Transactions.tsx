@@ -39,7 +39,7 @@ function isAnnualFeeTransaction(row: TransactionRow): boolean {
 }
 
 function transactionDescription(row: TransactionRow) {
-  return <>{row.statementShared && <Tag>账户共享明细</Tag>}{isAnnualFeeTransaction(row) && <Tag className="annual-fee-tag">年费</Tag>}
+  return <>{row.screenshotExcluded && <Tag>已排除统计</Tag>}{row.statementShared && <Tag>账户共享明细</Tag>}{isAnnualFeeTransaction(row) && <Tag className="annual-fee-tag">年费</Tag>}
     {row.rewardKind && <Tag color="green">{row.rewardKind === 'cashback' ? '返现' : '刷卡金'}</Tag>}{row.description}</>;
 }
 

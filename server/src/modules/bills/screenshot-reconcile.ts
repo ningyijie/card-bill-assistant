@@ -19,8 +19,13 @@ export function screenshotOverlapKey(row: TransactionIdentity): string {
   })}`;
 }
 
-export const unbilledScreenshotFilter = {
+export const allUnbilledScreenshots = {
   billId: null, statementMailLogId: null, dailyMailLogId: null, screenshot: true,
+} satisfies Prisma.BillTransactionWhereInput;
+
+// 已排除的截图仍保留原始去重键，重复上传不能重新计入。
+export const unbilledScreenshotFilter = {
+  ...allUnbilledScreenshots, screenshotExcluded: false,
 } satisfies Prisma.BillTransactionWhereInput;
 
 export const billedScreenshotMatchFilter = {

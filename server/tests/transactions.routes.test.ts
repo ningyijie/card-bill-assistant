@@ -7,10 +7,12 @@ import { fromYmd } from '../src/lib/dates';
 
 const prisma = vi.hoisted(() => ({
   billTransaction: { count: vi.fn(), findMany: vi.fn() },
+  $transaction: vi.fn(),
   bill: { findUnique: vi.fn() },
   appSetting: { findUnique: vi.fn() },
 }));
 
+vi.mock('../src/modules/bills/after-spend-import', () => ({ afterSpendImport: vi.fn() }));
 vi.mock('../src/lib/prisma', () => ({ prisma }));
 vi.mock('../src/routes/middleware', () => ({
   requireAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -33,6 +35,26 @@ describe('统一账单明细来源', () => {
       cards: [{ card: { id: 2, cardLast4: '2233', displayLast4: '2233' } }],
     });
   });
+  it('单笔补录采用截图去重，校验有符号金额、日期和卡片，排除需要布尔值', async () => {
+    const tx = { card: { findMany: vi.fn().mockResolvedValue([{ id: 7, bankName: '测试银行', cardLast4: '1234' }]) },
+      billTransaction: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn() } };
+    prisma.$transaction.mockImplementationOnce(fn => fn(tx));
+    await withServer('/api/transactions', transactionsRouter, async url => {
+      const submit = (body: object, path = '/supplement', method = 'POST') => fetch(url + '/api/transactions' + path,
+        { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const row = { cardId: 7, description: '支付宝-示例商户', amount: 9900, date: '2024-12-11' };
+      for (const invalid of [{ amount: 0 }, { amount: 1.234 }, { date: '2024-02-30' }, { cardId: 0 }]) {
+        expect((await submit({ ...row, ...invalid })).status).toBe(400);
+      }
+      expect((await submit({ cardId: 7, excluded: 'false' }, '/1/exclusion', 'PUT')).status).toBe(400);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(await (await submit(row)).json()).toEqual({ added: 1, duplicates: 0 });
+      expect(tx.billTransaction.createMany.mock.calls[0][0].data[0]).toMatchObject({
+        screenshot: true, currency: 'CNY', amount: 9900, cardId: 7, dateText: row.date,
+      });
+    });
+  });
+
   it('无明细的真实账单仍返回来源上下文，查询不附加交易月份', async () => {
     await withServer('/api/transactions', transactionsRouter, async url => {
       const response = await fetch(url + '/api/transactions?billId=11');

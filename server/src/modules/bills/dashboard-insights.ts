@@ -162,7 +162,7 @@ export async function dashboardInsights(now = today()) {
       where: {
         AND: [
           nonHiddenTxWhere,
-          { billId: null, statementMailLogId: null },
+          { billId: null, statementMailLogId: null, screenshotExcluded: false },
         ],
       },
       include: txInclude,

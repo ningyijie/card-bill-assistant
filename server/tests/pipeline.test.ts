@@ -11,7 +11,7 @@ import {
 import type { ParsedBill, ParsedTransaction } from '../src/parsers/types';
 import { isAccountBillParser } from '../src/parsers/registry';
 import { fromYmd } from '../src/lib/dates';
-import { saveScreenshotBill, saveUnbilledScreenshot } from '../src/modules/bills/screenshot-bills';
+import { reviewUnbilledScreenshot, saveScreenshotBill, saveUnbilledScreenshot } from '../src/modules/bills/screenshot-bills';
 
 // mock prisma：$transaction 直接把 tx 传给回调，不落真库
 const tx = vi.hoisted(() => ({
@@ -37,6 +37,7 @@ const tx = vi.hoisted(() => ({
   },
   billCard: { count: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
   billTransaction: {
+    findFirst: vi.fn(),
     deleteMany: vi.fn(),
     createMany: vi.fn(),
     findMany: vi.fn(),
@@ -260,6 +261,30 @@ describe('applyParsedBill 明细元数据落库', () => {
     expect(tx.bill.upsert.mock.calls[0][0].update).not.toHaveProperty('paidStatus');
   });
 
+  it('仅暂存截图可以排除和恢复，重新上传不复活，已匹配正式账单时禁止恢复', async () => {
+    const row = { id: 8, cardId: 7, transactionDate: fromYmd('2026-08-01'), description: '财付通-商户', currency: 'CNY',
+      amount: -2.5, billId: null, statementMailLogId: null, sequence: 0 };
+    tx.billTransaction.findFirst.mockResolvedValue(row);
+    tx.billTransaction.updateMany.mockResolvedValue({ count: 1 });
+    await reviewUnbilledScreenshot(8, 7, true);
+    expect(tx.billTransaction.updateMany).toHaveBeenCalledWith({ where: { id: 8, cardId: 7,
+      screenshot: true, screenshotExcluded: false, billId: null, dailyMailLogId: null, statementMailLogId: null },
+      data: { screenshotExcluded: true } });
+    tx.card.findMany.mockResolvedValue([{ id: 7, bankName: '测试银行', cardLast4: '1234' }]);
+    tx.billTransaction.findMany.mockResolvedValueOnce([{ ...row, screenshotExcluded: true }]);
+    expect(await saveUnbilledScreenshot({ currency: 'CNY', transactions: [
+      { cardId: 7, date: '2026-08-01', amount: -2.5, description: row.description },
+    ] })).toEqual({ added: 0, duplicates: 1 });
+    expect(tx.billTransaction.findMany.mock.calls.at(-1)?.[0].where.OR[0]).not.toHaveProperty('screenshotExcluded');
+    tx.billTransaction.findMany.mockResolvedValueOnce([{ ...row, billId: 10 }]);
+    await expect(reviewUnbilledScreenshot(8, 7, false)).rejects.toThrow('正式账单已包含');
+    tx.billTransaction.findMany.mockResolvedValueOnce([]);
+    await reviewUnbilledScreenshot(8, 7, false);
+    expect(tx.billTransaction.updateMany.mock.calls.at(-1)?.[0].data).toEqual({ screenshotExcluded: false });
+    tx.billTransaction.findFirst.mockResolvedValueOnce(null);
+    await expect(reviewUnbilledScreenshot(8, 1, true)).rejects.toThrow('已变化');
+  });
+
   it('未出账截图按卡去重，同一页的真实重复笔数保留，已导入的正式明细不再新增', async () => {
     const date = '2026-08-01';
     const row = { date, description: '财付通 - 示例商户', amount: 20, cardId: 7 };
@@ -290,7 +315,7 @@ describe('applyParsedBill 明细元数据落库', () => {
     await applyParsedBill(55, 'czbank2026', bill);
     await applyParsedBill(55, 'czbank2026', bill);
     expect(tx.billTransaction.deleteMany.mock.calls.filter(([input]) => input.where.screenshot === true))
-      .toEqual([[{ where: { id: { in: [21] }, billId: null, statementMailLogId: null, dailyMailLogId: null, screenshot: true } }]]);
+      .toEqual([[{ where: { id: { in: [21] }, billId: null, statementMailLogId: null, dailyMailLogId: null, screenshot: true, screenshotExcluded: false } }]]);
   });
 
   it('正式合并账单只存一份应还总额，录入时按明细各自归卡', async () => {

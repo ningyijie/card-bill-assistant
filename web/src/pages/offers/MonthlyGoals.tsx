@@ -7,6 +7,7 @@ import { CardSpendProgress } from '../cards/CardSpendProgress';
 import type { CardSpendRuleFields } from '../../api/types';
 import { CeilingStatus, RewardCeiling } from './RewardCeiling';
 import { SpendProgress, type Benefit, type Spend } from './MonthlyProgress';
+import { RewardReview } from './RewardReview';
 import { MonthlyRewardEstimate } from './MonthlyRewardEstimate';
 import type { SavingTarget } from './MonthlySavings';
 
@@ -87,6 +88,9 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
             : <SpendProgress spend={goal} closed={!current || !!annualStatus} countGate={linked.some((item) => !!item.reward)}>
               {linked.map((item) => <MonthlyRewardEstimate key={item.offerId} benefit={item} current={current} />)}
             </SpendProgress>}
+          {linked.map(item => item.review && <div key={item.offerId}>
+            <RewardReview benefit={item} month={goal.startsOn.slice(0, 7)} />
+          </div>)}
           {goal.lastTransactionOn && <span className="monthly-secondary">最近交易 {displayDate(goal.lastTransactionOn)}</span>}
           {otherBenefits.length > 0 && <span className="monthly-secondary">关联权益 · {otherBenefits.map((item) => item.title).join('、')}</span>}
           {annualStatus && <span className="monthly-met">年费条件 · {annualStatus}</span>}

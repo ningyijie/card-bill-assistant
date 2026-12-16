@@ -4,8 +4,9 @@ import { addDays, dayOf, fromYmd, lastDayOfMonth, monthParts, periodOf, today, y
 import { loadMonthlySpendTracks } from '../bills/card-spend-service';
 import { monthlySpendGoal, spendPeriodForMonth } from '../bills/monthly-spend';
 import { estimatedCents } from '../bills/card-spend-tracking';
-import { monthlyCashbackEstimate, monthlyReward, rewardProgram, type RewardTransaction } from './monthly-reward';
-import { unbilledScreenshotFilter } from '../bills/screenshot-reconcile';
+import { monthlyCashbackEstimate, monthlyReward, rewardProgram } from './monthly-reward';
+import { rewardReview, type ReviewEntry } from './reward-review';
+import { allUnbilledScreenshots } from '../bills/screenshot-reconcile';
 import { canLinkSaving, loadMonthlyBillRewards, loadNeighboringBillRewards } from '../bills/transaction-reward-summary';
 import { appliesToCard } from './compare';
 import { summarizeMonthlyBenefitSavings } from './monthly-benefit-savings';
@@ -43,17 +44,19 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
   const [transactions, progress, neighboringBillRewards] = await Promise.all([
     estimateIds.length ? prisma.billTransaction.findMany({
       where: { cardId: { in: estimateIds }, transactionDate: { gte: fromYmd(firstDay), lt: addDays(fromYmd(through), 1) },
-        OR: [{ billId: { not: null } }, { statementMailLog: { bills: { some: {} } } }, unbilledScreenshotFilter] },
-      select: { cardId: true, description: true, amount: true, transactionDate: true, currency: true },
+        OR: [{ billId: { not: null } }, { statementMailLog: { bills: { some: {} } } }, allUnbilledScreenshots] },
+      select: { id: true, cardId: true, description: true, amount: true, transactionDate: true, currency: true,
+        screenshot: true, screenshotExcluded: true, billId: true, statementMailLogId: true },
     }) : [],
     loadMonthlySpendTracks([...byId.keys()], now),
     loadNeighboringBillRewards(month, [...new Set([...byId.keys(), ...savings.map(({ cardId }) => cardId)])]),
   ]);
-  const transactionsByCard = new Map<number, RewardTransaction[]>();
+  const transactionsByCard = new Map<number, ReviewEntry[]>();
   for (const row of transactions) {
     if (row.cardId == null || !row.transactionDate) continue;
     const items = transactionsByCard.get(row.cardId) ?? [];
-    items.push({ amount: Number(row.amount), description: row.description, day: ymd(row.transactionDate), currency: row.currency });
+    items.push({ id: row.id, provisional: row.screenshot && row.billId == null && row.statementMailLogId == null,
+      excluded: row.screenshotExcluded, amount: Number(row.amount), description: row.description, day: ymd(row.transactionDate), currency: row.currency });
     transactionsByCard.set(row.cardId, items);
   }
   const progressByCard = new Map(progress.map((item) => [item.cardId, item]));
@@ -85,7 +88,8 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
     const period = linked && spendPeriodForMonth(linked, month, now);
     const target = linked && goalByRule.get(`${card.id}:${linked.rule.id}`);
     const goal = linked?.rule.metric === 'count' ? linked.rule.count : linked?.rule.amount;
-    const entries = transactionsByCard.get(card.id) ?? [];
+    const history = transactionsByCard.get(card.id) ?? [];
+    const entries = history.filter(row => !row.excluded);
     const cashback = monthlyCashbackEstimate(rule, entries);
     // 已有规则沿用银行确认的笔数。自动门槛不写入年费配置，领取提醒使用单独开关。
     const automatic = !!program && !rule.spendRuleId && !linked;
@@ -107,6 +111,7 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
       && (!state?.voucherEndsOn || state.voucherEndsOn >= through)));
     const spendPriority = available && (automatic ? month === periodOf(now) && current != null && !ready : !!target?.priority);
     return { offerId: offer.id, title: offer.rule.title, card, rule, cashback, reward, progress, automatic,
+      review: reward ? rewardReview(history, reward.kind, rule) : undefined,
       claimPending: !!reward && available && (previousClaim || state?.status !== 'claimed'),
       linkedGoalId: automatic ? `reward-${offer.id}` : target?.ruleId, spendPriority, hasMonthlyGoal: !!target,
       recommend: month === periodOf(now) && available && ready && cashback !== null && cashback.headroom !== 0,

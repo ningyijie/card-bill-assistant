@@ -7,13 +7,15 @@ import type { RewardOfferInput } from './rules';
 
 export type RewardTransaction = { amount: number; description: string; day: string; currency?: string };
 
-function channelCents(transactions: RewardTransaction[], channels: string[]) {
-  return transactions.flatMap((row) => {
-    const channel = paymentChannel(row.description);
-    if ((row.currency ?? 'CNY') !== 'CNY' || !channel || !channels.includes(channel)) return [];
-    const cents = estimatedCents(row);
-    return cents ? [cents] : [];
-  });
+const upChannels = ['wechat', 'alipay', 'unionpay'];
+
+export function rewardCents(row: RewardTransaction, rule?: RewardOfferInput) {
+  const channel = paymentChannel(row.description);
+  if ((row.currency ?? 'CNY') !== 'CNY' || !channel || !(rule?.channels ?? upChannels).includes(channel)) return 0;
+  if (rule && (!rule.estimateByChannel || rule.stores.length || rule.cities.length || rule.weekdays.length
+    || rule.startsAt || rule.endsAt || rule.threshold != null || (rule.startsOn && row.day < rule.startsOn)
+    || (rule.endsOn && row.day > rule.endsOn))) return 0;
+  return estimatedCents(row);
 }
 
 function total(cents: number[]) {
@@ -21,10 +23,8 @@ function total(cents: number[]) {
 }
 
 export function monthlyCashbackEstimate(rule: RewardOfferInput, transactions: RewardTransaction[]) {
-  if (rule.discount.type !== 'cashback' || !rule.estimateByChannel || !rule.channels.length
-    || rule.stores.length || rule.cities.length || rule.weekdays.length || rule.startsAt || rule.endsAt || rule.threshold != null) return null;
-  const cents = channelCents(transactions.filter(({ day }) => (!rule.startsOn || day >= rule.startsOn)
-    && (!rule.endsOn || day <= rule.endsOn)), rule.channels);
+  if (rule.discount.type !== 'cashback') return null;
+  const cents = transactions.map(row => rewardCents(row, rule)).filter(Boolean);
   if (!cents.length) return null;
   const spend = total(cents);
   const { rate, cap } = rule.discount;
@@ -71,7 +71,7 @@ export function monthlyReward(program: NonNullable<ReturnType<typeof rewardProgr
     return { kind: program, availableOn: ymd(addDays(lastDate, 10)), spend,
       spendRemaining: spend === null || targetCents === null ? null : Math.max(0, targetCents - Math.round(spend * 100)) / 100 };
   }
-  const cents = channelCents(transactions, ['wechat', 'alipay', 'unionpay']);
+  const cents = transactions.map(row => rewardCents(row)).filter(Boolean);
   const tier = upTier(card);
   const tiers = tier ? [upEstimate(tier, cents)] : [upEstimate('金卡', cents), upEstimate('白金卡', cents)];
   return { kind: program, availableOn: ymd(addDays(lastDate, 2)), spend: cents.length ? total(cents) / 100 : null, tiers };

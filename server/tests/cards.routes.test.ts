@@ -303,7 +303,7 @@ describe('PUT /api/cards/:id 保存后归组检查', () => {
     });
     expect(prisma.billTransaction.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ cardId: 2, OR: expect.arrayContaining([
-        { billId: null, statementMailLogId: null, dailyMailLogId: null, screenshot: true },
+        { billId: null, statementMailLogId: null, dailyMailLogId: null, screenshot: true, screenshotExcluded: false },
       ]) }),
     }));
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);

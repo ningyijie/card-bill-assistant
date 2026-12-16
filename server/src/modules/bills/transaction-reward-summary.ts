@@ -86,7 +86,7 @@ export function transactionMonthRange(month: string) {
 
 export async function loadMonthlyBillRewards(month: string) {
   const rows = await prisma.billTransaction.findMany({
-    where: { ...visibleTransactionSources, transactionDate: transactionMonthRange(month) },
+    where: { ...visibleTransactionSources, screenshotExcluded: false, transactionDate: transactionMonthRange(month) },
     select: columns,
   });
   return summarizeBillRewards(rows);
@@ -98,7 +98,7 @@ export async function loadNeighboringBillRewards(month: string, cardIds: number[
   const previousEnd = addDays(current.gte, -1);
   const next = monthParts(current.lt);
   const rows = await prisma.billTransaction.findMany({
-    where: { AND: [visibleTransactionSources, { OR: [
+    where: { screenshotExcluded: false, AND: [visibleTransactionSources, { OR: [
       { transactionDate: { gte: addDays(previousEnd, 1 - dayOf(previousEnd)), lt: current.gte } },
       { transactionDate: { gte: current.lt, lt: addDays(current.lt, lastDayOfMonth(next.year, next.month)) } },
     ] }],

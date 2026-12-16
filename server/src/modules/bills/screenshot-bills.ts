@@ -5,7 +5,7 @@ import { prisma } from '../../lib/prisma';
 import { detectAnnualFeeAmount } from '../../parsers/_util';
 import { normalizeTransactionDate, withTransactionRetry } from '../../parsers/pipeline';
 import { combineScreenshotTransactions } from './screenshot-parser';
-import { billedScreenshotMatchFilter, reconcileUnbilledScreenshots, screenshotOverlapKey, unbilledScreenshotFilter } from './screenshot-reconcile';
+import { billedScreenshotMatchFilter, reconcileUnbilledScreenshots, screenshotOverlapKey, allUnbilledScreenshots } from './screenshot-reconcile';
 
 const amountSchema = z.number().min(-99_999_999.99).max(99_999_999.99)
   .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 0.00001, '金额最多两位小数');
@@ -48,7 +48,7 @@ export async function saveUnbilledScreenshot(input: z.infer<typeof unbilledScree
       where: {
         cardId: { in: cardIds }, currency,
         transactionDate: { in: [...new Set(rows.map((row) => row.dateText))].map(fromYmd) },
-        OR: [unbilledScreenshotFilter, ...billedScreenshotMatchFilter.OR],
+        OR: [allUnbilledScreenshots, ...billedScreenshotMatchFilter.OR],
       },
       select: { billId: true, statementMailLogId: true, cardId: true, currency: true, transactionDate: true,
         description: true, amount: true, sequence: true },
@@ -162,5 +162,25 @@ export async function saveScreenshotBill(input: ScreenshotBill) {
       data: { hasDetails: allRows.length > 0, annualFeeAmount: detectAnnualFeeAmount(allRows) },
     });
     return { id: bill.id, status: existing ? 'merged' as const : 'created' as const, duplicateTransactions: transactions.length - additions.length };
+  }, { isolationLevel: 'Serializable' }));
+}
+
+// 排除只作用于未出账补录，保留原始行和同键序号。正式账单接管后不允许恢复成第二笔。
+export async function reviewUnbilledScreenshot(id: number, cardId: number, excluded: boolean) {
+  return withTransactionRetry(() => prisma.$transaction(async (tx) => {
+    const where = { id, cardId, ...allUnbilledScreenshots, screenshotExcluded: !excluded };
+    const row = await tx.billTransaction.findFirst({ where });
+    if (!row) throw new ApiError(409, '这笔未出账流水已变化，请刷新后核对');
+    if (!excluded) {
+      const billed = await tx.billTransaction.findMany({ where: {
+        cardId, currency: row.currency, transactionDate: row.transactionDate, ...billedScreenshotMatchFilter,
+      } });
+      const key = screenshotOverlapKey(row);
+      if (billed.filter(item => screenshotOverlapKey(item) === key).length > row.sequence) {
+        throw new ApiError(409, '正式账单已包含这笔交易，无需恢复');
+      }
+    }
+    const result = await tx.billTransaction.updateMany({ where, data: { screenshotExcluded: excluded } });
+    if (result.count !== 1) throw new ApiError(409, '记录已变化，请刷新后核对');
   }, { isolationLevel: 'Serializable' }));
 }
