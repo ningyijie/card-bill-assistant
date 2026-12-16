@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, AutoComplete, Button, Checkbox, Flex, Input, InputNumber, Modal, Select } from 'antd';
 import { api } from '../../api/client';
-import { blank, money, preview, readDrafts, type Capture, type Draft, type Editor, type Ledger } from './ledger';
+import { blank, defaultDays, money, preview, readDrafts, type Capture, type Draft, type Editor, type Ledger } from './ledger';
 
-const daysKey = 'returns.defaultDays';
+const daysKey = 'returns.defaultDays.v2';
 function initialDays() {
   try {
-    const days = Number(localStorage.getItem(daysKey) ?? 7);
+    const old = localStorage.getItem('returns.defaultDays');
+    const days = Number(localStorage.getItem(daysKey) ?? (old && old !== '7' ? old : defaultDays));
     if (Number.isInteger(days) && days >= 0 && days <= 3650) return days;
   } catch { /* 隐私模式仍可录入 */ }
-  return 7;
+  return defaultDays;
 }
 const reason = (e: unknown) => e instanceof Error ? e.message : '请稍后重试';
 
@@ -96,9 +97,9 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
   }
 
   const accountInput = (i: number, key: 'source' | 'destination') => <AutoComplete
-    value={rows[i][key]} maxLength={80} placeholder={key === 'source' ? '可选，选择或输入' : '如 招行储蓄卡 1234'}
+    value={checked[i].value[key]} maxLength={80} placeholder={key === 'source' ? '可选，选择或输入' : '如 招行储蓄卡 1234'}
     options={(key === 'source' ? cards : destinations).map(value => ({ value }))}
-    onChange={v => update(i, key === 'source' ? { source: v } : { destination: v, planIds: undefined })} />;
+    onChange={v => update(i, key === 'source' ? { source: v } : { destination: v, destinationEdited: true, planIds: undefined })} />;
 
   return <Modal open width={680} title={(id ? '编辑' : '记录') + (receipt ? '回款' : '消费')}
     onCancel={() => { if (busy !== '正在保存') close(); }} mask={{ closable: false }}
@@ -117,11 +118,11 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
           </Flex>}
         </Flex>
         <div className="monthly-secondary">小管家本地识别，每批最多 10 张。请核对日期、方向和卡尾，确认后仅记入回款跟踪。
-          {!receipt && '默认全额回款，本设备记住天数。'}</div>
+          {!receipt && '默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
       </>}
       {warnings.map(text => <Alert key={text} type="warning" title={text} />)}
       {rows.map((row, i) => {
-        const { duplicate, value, candidates, auto, exact, selected, error: problem } = checked[i];
+        const { duplicate, value, candidates, auto, exact, selected, rule, error: problem } = checked[i];
         return <div key={i} className="return-draft">
           {rows.length > 1 && <Flex justify="space-between" className="wide" align="center">
             <strong>第 {i + 1} 笔</strong>
@@ -148,6 +149,10 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
               : selected.length === 1 && selected[0].left > row.amount ? '部分到账，仍待收 ' + money(selected[0].left - row.amount)
               : problem || '将结清所选消费'}</div>
           </div> : <>
+            {rule && <Flex className="wide" align="center" wrap gap={6}>
+              <span>匹配「{rule.keyword}」· 消费后 {rule.days} 天</span>
+              {row.due && <Button type="link" size="small" onClick={() => update(i, { due: undefined })}>按规则重算日期</Button>}
+            </Flex>}
             <label>预计回款日<Input type="date" min={row.date} value={value.due} onChange={e => update(i, { due: e.target.value || undefined })} /></label>
             <Amount label="应回金额" value={value.expected} onChange={expected => update(i, { expected })} />
             <Checkbox className="wide" checked={row.notify} onChange={e => update(i, { notify: e.target.checked })}>

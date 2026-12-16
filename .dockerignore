@@ -22,3 +22,4 @@ server/data/
 .ui-fixture/
 
 server/scripts/ui-fixture.ts
+**/*.onnx

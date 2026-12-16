@@ -61,6 +61,21 @@ it('只按可识别渠道计算1%，扣减退款并限制在标准月上限内',
   expect(monthlyCashbackEstimate(cashback, [retail[3]])).toBeNull();
 });
 
+it('渠道负数按原符号累加，保留部分退款，不把其他入账当作退款', () => {
+  const entries = [
+    { amount: 4, description: '财付通-充电桩', day },
+    { amount: -2.50, description: '财付通-充电桩', day },
+    { amount: 120, description: '支付宝（便利店）', day },
+    { amount: -10, description: '支付宝（便利店）', day },
+    { amount: -50, description: '微信支付-信用卡还款', day },
+    { amount: -6, description: '微信支付-刷卡金', day },
+    { amount: -2, description: '财付通-立减金', day },
+    { amount: -3, description: '支付宝-现金返还', day },
+    { amount: -40, description: '支付宝-转账', day },
+  ];
+  expect(monthlyCashbackEstimate(cashback, entries)).toMatchObject({ spend: 111.50, earned: 1.12 });
+});
+
 it('使用卡片已有的自然月门槛，实省统计仅累计已经记录的金额', async () => {
   const summary = await loadMonthlyBenefits('2026-12', fromYmd(day));
   expect(summary.total).toBe(20);

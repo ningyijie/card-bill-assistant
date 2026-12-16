@@ -9,6 +9,7 @@ import { api } from '../../api/client';
 import { useResource } from '../../lib/useResource';
 import { balances, blank, money, normal, totals, type Editor, type Kind, type Ledger, type Plan, type Receipt } from './ledger';
 import { ReturnEditor } from './ReturnEditor';
+import { ReturnRules } from './ReturnRules';
 import './returns.css';
 
 export default function ReturnsPage() {
@@ -28,6 +29,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const { data, error, loading, refresh } = useResource<Ledger>('/api/returns');
   const { message } = App.useApp();
   const [editor, setEditor] = useState<Editor>();
+  const [showRules, setShowRules] = useState(false);
   const [tab, setTab] = useState('all');
   const [page, setPage] = useState(1);
   const [month, setMonth] = useState('');
@@ -36,6 +38,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const plans = balances(data);
   const all = [...plans, ...data.receipts];
   const destinations = [...new Set(all.map(r => r.destination))];
+  const accounts = [...new Set([...destinations, ...(data.rules ?? []).map(rule => rule.destination).filter(Boolean), ...cards])];
   const months = [...new Set(all.map(r => r.date.slice(0, 7)))].sort().reverse();
   const scoped = (r: { destination: string; date: string }) => (!account || normal(r.destination) === normal(account)) && r.date.startsWith(month);
   const receipts = data.receipts.filter(scoped);
@@ -68,9 +71,10 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
         <Select aria-label="筛选收款卡" style={{ minWidth: 140, maxWidth: 210 }} value={account} onChange={a => { setAccount(a); setPage(1); }}
           options={[{ value: '', label: '全部收款卡' }, ...destinations.map(value => ({ value, label: value }))]} />
       </Flex>
-      <Flex gap={8}>
+      <Flex gap={8} wrap>
         <Button onClick={() => start('plans')}>记消费</Button>
         <Button type="primary" onClick={() => start('receipts')}>记回款</Button>
+        <Button onClick={() => setShowRules(true)}>回款规则</Button>
         <Button loading={loading} onClick={refresh}>刷新</Button>
       </Flex>
     </Flex>
@@ -113,6 +117,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
           <Flex gap={8} align="center" wrap>
             <Tag color={p.overdue ? 'error' : p.dueToday ? 'warning' : !p.left ? 'success' : 'processing'}>{p.status}</Tag>
             <strong>{p.description}</strong>
+            {p.fromBill && <Tag>账单识别</Tag>}
           </Flex>
           <div className="monthly-secondary">{p.date} 消费 {money(p.amount)} {p.source && ' · ' + p.source}</div>
           <div>{p.due} 应回至 {p.destination}{!!p.left && !p.notify && ' · 未开提醒'}</div>
@@ -146,7 +151,8 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       </article>)}
       {count > 12 && <Pagination simple current={page} onChange={setPage} total={count} pageSize={12} showSizeChanger={false} />}
     </section>
-    {editor && <ReturnEditor editor={editor} data={data} cards={cards} destinations={[...new Set([...destinations, ...cards])]}
+    {showRules && <ReturnRules data={data} destinations={accounts} refresh={refresh} close={() => setShowRules(false)} />}
+    {editor && <ReturnEditor editor={editor} data={data} cards={cards} destinations={accounts}
       close={() => setEditor(undefined)} saved={() => {
         setEditor(undefined); setMonth(''); setAccount(''); go(editor.kind === 'receipts' ? 'receipts' : 'all'); void refresh();
       }} />}

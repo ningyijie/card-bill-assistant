@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { addDays, fromYmd, lastDayOfMonth, periodOf, ymd } from '../../lib/dates';
+import { paymentChannel } from './payment-channel';
+import { transactionReward } from './transaction-rewards';
 
 const monthSchema = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/, '请选择有效月份');
 export const spendDateSchema = z.iso.date().refine((value) => value >= '1000-01-01', '请选择有效日期');
@@ -128,7 +130,10 @@ export function spendPeriods(
 /** 常见非消费项目不计入估算。银行对渠道和计积分的判定以人工确认金额为准。 */
 export function estimatedCents(transaction: Pick<SpendTransaction, 'amount' | 'description'>): number {
   if (/年费|还款|还本|溢缴款|利息|违约金|罚息|滞纳金|手续费|取现|预借现金|转账|分期|积分兑换|刷卡金|返现|预授权/.test(transaction.description)) return 0;
-  if (transaction.amount > 0 || /退款|退货|撤销|冲正/.test(transaction.description)) {
+  // 渠道退款可能只有原商户名和负号。保留两条流水，金额相抵，笔数只计正向消费。
+  if (transaction.amount < 0 && (transactionReward(transaction.description, transaction.amount)
+    || /红包|奖励金|补贴|积分抵扣|优惠金/.test(transaction.description))) return 0;
+  if (transaction.amount > 0 || /退款|退货|撤销|冲正/.test(transaction.description) || paymentChannel(transaction.description)) {
     return Math.round(transaction.amount * 100);
   }
   return 0;

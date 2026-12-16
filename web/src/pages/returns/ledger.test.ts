@@ -1,6 +1,21 @@
 import { expect, it } from 'vitest';
 import { balances, blank, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
 
+it('一张截图多条交易按标题分别套用天数和收款卡，保留单笔手改，回款流水不套用', () => {
+  const rules = [
+    { id: 1, keyword: '星辰', days: 5, destination: '收款卡甲', billFrom: null },
+    { id: 2, keyword: '星辰 App', days: 15, destination: '收款卡乙', billFrom: null },
+  ];
+  const draft = { ...blank('2026-12-10'), amount: 300, description: '星辰消费' };
+  const rows = preview({ ...data, rules }, { kind: 'plans', draft }, [
+    draft, { ...draft, description: '支付 星辰ＡＰＰ' }, { ...draft, description: '其他商户' },
+    { ...draft, due: '2026-12-11', destination: '自定义卡' },
+  ], 10);
+  expect(rows.map(r => r.value.due)).toEqual(['2026-12-15', '2026-12-25', '2026-12-20', '2026-12-11']);
+  expect(rows.map(r => r.value.destination)).toEqual(['收款卡甲', '收款卡乙', '', '自定义卡']);
+  expect(preview({ ...data, rules }, editor, [draft], 10)[0].value.destination).toBe('');
+});
+
 const plan = { ...blank('2026-12-01', '工行1234'), id: 1, amount: 50000, expected: 49000, description: '甲', due: '2026-12-10' };
 const data: Ledger = { today: '2026-12-15', plans: [plan, { ...plan, id: 2, destination: '建行' }],
   receipts: [{ id: 1, date: '2026-12-12', amount: 20000, destination: plan.destination, description: '首笔', allocations: [{ planId: 1, amount: 20000 }] }] };

@@ -7,7 +7,7 @@ import { estimatedCents } from '../bills/card-spend-tracking';
 import { unbilledScreenshotFilter } from '../bills/screenshot-reconcile';
 import { cardIssuerKey } from './card-product-name';
 import { findCardProduct } from './card-product-sources';
-import { channelText, paymentChannel } from './monthly-reward';
+import { channelText, paymentChannel } from '../bills/payment-channel';
 import { readCardProfile } from './rules';
 
 const huaxiaChannels = ['微信', '支付宝', '美团', '京东', '苏宁易购', '抖音', '拼多多', '唯品会', '携程', '华彩生活'] as const;

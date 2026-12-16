@@ -6,7 +6,7 @@ import { prisma } from '../../lib/prisma';
 
 const money = z.int().positive().max(MAX_INT32);
 const date = z.string().refine(isValidYmd, '请填写有效日期');
-const account = z.string().trim().max(80).refine(s => !/\d{12,}/.test(s.replace(/[\s-]/g, '')), '请使用卡片简称和尾号，无需完整卡号');
+export const account = z.string().trim().max(80).refine(s => !/\d{12,}/.test(s.replace(/[\s-]/g, '')), '请使用卡片简称和尾号，无需完整卡号');
 const base = z.object({
   date: date.refine(d => d <= ymd(), '请填写已发生的交易日期'),
   amount: money,

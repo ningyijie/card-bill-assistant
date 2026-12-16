@@ -18,6 +18,10 @@ const sendNotificationChannelBatch = vi.hoisted(() => vi.fn());
 const collectOfferReminderEvents = vi.hoisted(() => vi.fn());
 const collectMonthlyBenefitReminder = vi.hoisted(() => vi.fn());
 const collectPointReminders = vi.hoisted(() => vi.fn());
+const syncReturnBills = vi.hoisted(() => vi.fn());
+const collectReturnReminders = vi.hoisted(() => vi.fn(async () => []));
+vi.mock('../src/modules/returns/rules', () => ({ syncReturnBills }));
+vi.mock('../src/modules/returns/ledger', () => ({ collectReturnReminders }));
 
 vi.mock('../src/lib/prisma', () => ({ prisma }));
 vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts }));
@@ -58,6 +62,12 @@ describe('runDailyReminderJob 通用通知渠道', () => {
     prisma.notifyLog.updateMany.mockResolvedValue({ count: 1 });
     prisma.notifyLog.deleteMany.mockResolvedValue({ count: 0 });
     sendNotificationChannelBatch.mockResolvedValue({ ok: true });
+  });
+
+  it('每日同步邮件后先识别账单，再读取到期回款', async () => {
+    await runDailyReminderJob();
+    expect(syncAllEnabledAccounts).toHaveBeenCalledBefore(syncReturnBills);
+    expect(syncReturnBills).toHaveBeenCalledBefore(collectReturnReminders);
   });
 
   it('渠道积分导入检查和每日任务共用 Bark 去重记录，封顶后不倒发预警', async () => {

@@ -37,8 +37,25 @@ model ReturnPlan {
   due         String             @db.Char(10)
   notify      Boolean            @default(true)
   allocations ReturnAllocation[]
+  billMatch   ReturnBillMatch?
 
   @@index([notify, due])
+}
+
+model ReturnRule {
+  id          Int     @id @default(autoincrement())
+  keyword     String  @db.VarChar(80)
+  normalized  String  @unique @db.VarChar(320)
+  days        Int
+  destination String  @db.VarChar(80)
+  billFrom    String? @db.Char(10)
+}
+
+/// 账单重解析后交易 ID 可能改变。保留已处理标记，避免用户删除后重新生成。
+model ReturnBillMatch {
+  key     String      @id @db.Char(64)
+  planId  Int?        @unique
+  plan    ReturnPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
 }
 
 model ReturnReceipt {

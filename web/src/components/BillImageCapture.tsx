@@ -18,6 +18,7 @@ interface CapturePage {
   transactions: Transaction[];
   unbilled?: true;
   duplicateOf?: number;
+  warning?: string;
   error?: string;
 }
 interface Capture { status: 'processing' | 'ready'; total: number; pages: CapturePage[] }
@@ -272,9 +273,9 @@ function DraftReview({ id, draft, pages, cards }: {
 function CaptureReview({ capture, id, cards }: { capture: Capture; id: string; cards: CardRow[] }) {
   const [drafts] = useState(() => createDrafts(capture.pages, cards));
   return <Flex vertical gap={12}>
-    {capture.pages.filter((page) => page.error || page.duplicateOf !== undefined).map((page) => (
-      <Alert key={page.index} type={page.error ? 'warning' : 'info'}
-        title={`第 ${page.index} 张 · ${page.error ?? `和第 ${page.duplicateOf} 张相同，已跳过`}`} />
+    {capture.pages.filter((page) => page.error || page.warning || page.duplicateOf !== undefined).map((page) => (
+      <Alert key={page.index} type={page.error || page.warning ? 'warning' : 'info'}
+        title={`第 ${page.index} 张 · ${page.error ?? page.warning ?? `和第 ${page.duplicateOf} 张相同，已跳过`}`} />
     ))}
     {drafts.map((draft) => <DraftReview key={draft.key} id={id} draft={draft} pages={capture.pages} cards={cards} />)}
   </Flex>;
@@ -360,7 +361,7 @@ export default function BillImageCapture({ id, cards, onCapture, onClose }: {
         }} />
         {!id && <>
           <Button type="primary" loading={sending} onClick={() => input.current?.click()}>选择截图</Button>
-          <Typography.Text type="secondary">每批支持 10 张 PNG 或 JPEG，合计不超过 24 MB。</Typography.Text>
+          <Typography.Text type="secondary">截图在本机服务端识别，核对后才入账。每批支持 10 张 PNG 或 JPEG，合计不超过 24 MB。</Typography.Text>
           <Collapse size="small" items={[{ key: 'shortcut', label: 'iPhone 快捷指令', children: <Flex vertical gap={8}>
             <Typography.Text>在快捷指令中启用分享菜单并接收图像。将所选截图制作成 ZIP 后，用「获取 URL 内容」发送 POST，请求正文选「文件」。</Typography.Text>
             <Input readOnly value={window.location.origin + '/api/bill-images/shortcut'} aria-label="快捷指令上传地址" onFocus={(event) => event.currentTarget.select()} />

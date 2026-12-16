@@ -12,6 +12,7 @@ import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { collectMonthlyBenefitReminder } from '../modules/offers/monthly-benefits';
 import { collectPointReminders } from '../modules/offers/channel-points';
 import { collectReturnReminders } from '../modules/returns/ledger';
+import { syncReturnBills } from '../modules/returns/rules';
 import { barkBatches } from '../notify/bark-alarms';
 import { barkDetail, purgeBarkDigests } from '../notify/bark-digest';
 import type { NotificationMessage } from '../notify/types';
@@ -52,6 +53,8 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
 
   await runOccurrenceJob(new Date(), { force: true });
+  if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
+  await syncReturnBills();
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
   const [{ now, cardEvents, customEvents }, annualFeeEvents, spendEvents, offerEvents, monthlyBenefitEvents, pointEvents, returnDue] = await Promise.all([
     collectTodayEvents(),

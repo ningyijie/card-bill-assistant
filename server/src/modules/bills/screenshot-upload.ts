@@ -17,6 +17,7 @@ interface CapturePage extends ReturnType<typeof parseScreenshotText> {
   name: string;
   duplicateOf?: number;
   error?: string;
+  warning?: string;
 }
 interface Capture {
   owner: number;
@@ -107,13 +108,11 @@ function imagePixels(data: Buffer): number {
   return 0;
 }
 
-function recognizeImage(data: Buffer): Promise<string> {
-  const pixels = imagePixels(data);
-  if (!pixels) throw new ApiError(400, '请使用 PNG 或 JPEG 截图');
-  if (pixels > MAX_PIXELS) throw new ApiError(400, '截图像素过多，请裁剪或分成几张上传');
+function runOcr(data: Buffer, command: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('tesseract', ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '6'], {
-      timeout: 30_000, maxBuffer: 1024 * 1024, env: { ...process.env, OMP_THREAD_LIMIT: '1' },
+    const child = execFile(command, args, {
+      timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
+      env: { PATH: process.env.PATH, LANG: 'C.UTF-8', OMP_THREAD_LIMIT: '1' },
     }, (error, stdout) => {
       if (!error) resolve(stdout);
       else reject(new ApiError(422, error.code === 'ENOENT' ? '服务端未安装截图识别组件' : '没能识别这张截图，请检查清晰度或手动补填'));
@@ -123,10 +122,29 @@ function recognizeImage(data: Buffer): Promise<string> {
   });
 }
 
+// 两个上传批次可以同时排队，但整台 NAS 只启动一个识别子进程。每张图结束即释放模型。
+let ocrQueue = Promise.resolve();
+function recognizeImage(data: Buffer) {
+  const pixels = imagePixels(data);
+  if (!pixels) throw new ApiError(400, '请使用 PNG 或 JPEG 截图');
+  if (pixels > MAX_PIXELS) throw new ApiError(400, '截图像素过多，请裁剪或分成几张上传');
+  const task = ocrQueue.then(async () => {
+    const python = process.env.SCREENSHOT_OCR_PYTHON;
+    if (python) {
+      const text = await runOcr(data, python, ['-I', 'ocr/recognize.py']).catch(() => '');
+      if (text.trim()) return { text, fallback: false };
+    }
+    const text = await runOcr(data, 'tesseract', ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '6']);
+    return { text, fallback: Boolean(python) };
+  });
+  ocrQueue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
 export async function recognizeOfferScreenshot(data: Buffer): Promise<string> {
   if (running >= 2) throw new ApiError(429, '还有截图正在识别，请稍后再试');
   running++;
-  try { return await recognizeImage(data); } finally { running--; }
+  try { return (await recognizeImage(data)).text; } finally { running--; }
 }
 
 async function recognizeBatch(capture: Capture, files: ImageFile[], purpose?: CapturePurpose) {
@@ -140,8 +158,9 @@ async function recognizeBatch(capture: Capture, files: ImageFile[], purpose?: Ca
       if (previous !== undefined) page.duplicateOf = previous;
       else {
         seen.set(hash, page.index);
-        const text = await recognizeImage(file.data);
+        const { text, fallback } = await recognizeImage(file.data);
         Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames) : parseScreenshotText(text, bankNames));
+        if (fallback) page.warning = ['已使用备用识别，请核对金额和正负号。', page.warning].filter(Boolean).join(' ');
         if (text.trim() === '') page.error = '未识别到文字，请手动补填或重新上传';
       }
     } catch (error) {

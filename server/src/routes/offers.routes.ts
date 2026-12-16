@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma';
 import { ApiError, asyncHandler } from '../lib/errors';
 import { isValidYm, periodOf, today } from '../lib/dates';
 import { spendAmountSchema } from '../modules/bills/card-spend-tracking';
+import { screenshotDiscount } from '../modules/offers/screenshot-discount';
 import { recognizeOfferScreenshot } from '../modules/bills/screenshot-upload';
 import { extractOfferIntent, ollamaEnabled, resolveMerchantWithOllama } from '../modules/offers/intent';
 import { cardProfileSchema, idSchema, offerQuerySchema, offerRecordSchema, offerWriteSchema, readCardProfile, readOfferRule } from '../modules/offers/rules';
@@ -197,13 +198,7 @@ router.post('/screenshot-draft', express.raw({ type: ['image/png', 'image/jpeg']
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new ApiError(400, '请选择 PNG 或 JPEG 活动截图');
   const sourceText = (await recognizeOfferScreenshot(req.body)).trim().slice(0, 8000);
   if (!sourceText) throw new ApiError(422, '没有识别到活动文字');
-  const text = sourceText.normalize('NFKC').replace(/\s+/g, '');
-  const fixed = text.match(/满(\d+(?:\.\d{1,2})?)元?(?:立减|减)(\d+(?:\.\d{1,2})?)元/);
-  const random = text.match(/满(\d+(?:\.\d{1,2})?)元?随机(?:立)?减最高(\d+(?:\.\d{1,2})?)元/);
-  res.json({ sourceText, ...(fixed || random ? {
-    threshold: Number((fixed ?? random)![1]),
-    discount: random ? { type: 'random', max: Number(random[2]) } : { type: 'fixed', amount: Number(fixed![2]) },
-  } : {}) });
+  res.json({ sourceText, ...screenshotDiscount(sourceText) });
 }));
 
 router.put('/cards/:cardId/profile', asyncHandler(async (req, res) => {

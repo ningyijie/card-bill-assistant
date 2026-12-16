@@ -13,6 +13,16 @@ function transaction(amount: number, date: string, statementPeriod: string, over
 }
 
 describe('消费达标跟踪', () => {
+  it('同商户支付和部分退分别入账，按正负抵扣，笔数只计支付', () => {
+    const countRule = { ...calendarRule, metric: 'count' as const, count: 10 };
+    const entries = [4, -2.5].map(amount => transaction(amount, '2026-01-13', '2026-01', { description: '财付通 - 示例充电桩' }));
+    const [statement, calendar, count] = buildSpendProgress([statementRule, calendarRule, countRule],
+      entries, [], now, 25, new Map());
+    expect(statement.periods[0].estimatedAmount).toBe(1.5);
+    expect(calendar.periods[0].estimatedAmount).toBe(1.5);
+    expect(count.periods[0].estimatedCount).toBe(1);
+  });
+
   it('同一交易分别按实际账单期和交易日统计，排除费用与其他币种', () => {
     const [statement, calendar] = buildSpendProgress([statementRule, calendarRule], [
       transaction(5000, '2026-01-27', '2026-02'),

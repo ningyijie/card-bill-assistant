@@ -36,3 +36,5 @@ server/data/
 
 .ui-fixture/
 test-results/
+/server/ocr/*.onnx
+/server/ocr/__pycache__/

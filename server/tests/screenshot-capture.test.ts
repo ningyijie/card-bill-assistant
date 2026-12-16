@@ -59,6 +59,28 @@ describe('截图识别', () => {
     ]);
   });
 
+  it('长商户名换行仍归属原渠道，支付和同商户部分退款分别保留且不跨卡拼接', () => {
+    const result = parseScreenshotText([
+      '未出账单',
+      '财付通-充电桩 -2.50', '2026-12-13 尾号1111',
+      '财付通-充电桩 4.00', '2026-12-13 尾号1111',
+      '支付宝-示例科技有限 9,900.00', '公司', '2026-12-11 尾号1111',
+      '支付宝-示例信息科技有', '限公司 2,100.00', '2026-12-04 尾号2222',
+      '财付通-其他商户 12.00', '购物 22.00', '2026-12-03 尾号2222',
+      '支付宝-另一家有 23.00', '限公', '2026-12-02 尾号2222',
+      '银联信用卡还 -100.00', '款-0000****1111', '2026-12-02 尾号2222',
+    ].join('\n'));
+    expect(result.transactions).toEqual([
+      { date: '2026-12-13', description: '财付通-充电桩', amount: -2.5, tail: '1111' },
+      { date: '2026-12-13', description: '财付通-充电桩', amount: 4, tail: '1111' },
+      { date: '2026-12-11', description: '支付宝-示例科技有限公司', amount: 9900, tail: '1111' },
+      { date: '2026-12-04', description: '支付宝-示例信息科技有限公司', amount: 2100, tail: '2222' },
+      { date: '2026-12-03', description: '购物', amount: 22, tail: '2222' },
+      { date: '2026-12-02', description: '支付宝-另一家有限公', amount: 23, tail: '2222' },
+      { date: '2026-12-02', description: '银联信用卡还款', amount: -100, tail: '2222' },
+    ]);
+  });
+
   it('千位逗号被 OCR 读成点时按完整金额识别，无法判断时不截取金额前缀', () => {
     expect(parseScreenshotText('本期应还金额 人民币 1.203.85').fields.amount).toBe(1203.85);
     expect(parseScreenshotText('本期应还金额 人民币 1.20.85').fields.amount).toBeUndefined();
@@ -83,6 +105,17 @@ describe('截图识别', () => {
     const cafe = { date: '2026-11-14', description: '咖啡 店', amount: 10 };
     const store = { ...cafe, description: '便利店' };
     expect(combineScreenshotTransactions([[cafe, cafe], [{ ...cafe, description: '咖啡店' }, store]])).toEqual([cafe, cafe, store]);
+  });
+
+  it('明细与截图标注笔数不符时提示核对，保留可见行和遮挡的还款', () => {
+    const rows = [
+      '未出账单', '银联信用卡还 -300.00', '款-0000… …1111', '2026-12-01 尾号1111',
+      '支付宝-超市 80.00', '2026-12-02 尾号2222',
+    ].join('\n');
+    const page = parseScreenshotText('交易笔数：3笔 总支出金额：90.00\n' + rows);
+    expect(page.warning).toContain('标注交易 3 笔，本张识别 2 笔');
+    expect(page.transactions[0]).toMatchObject({ description: '银联信用卡还款', amount: -300, tail: '1111' });
+    expect(parseScreenshotText('交易笔数 2笔\n' + rows).warning).toBeUndefined();
   });
 
   it('网页多选上传保留同一个请求里的所有图片', async () => {
@@ -116,5 +149,32 @@ describe('截图识别', () => {
       { index: 3, error: '请使用 PNG 或 JPEG 截图' },
     ]);
     expect(recognize).toHaveBeenCalledTimes(1);
+  });
+
+  it('优先离线识别，两批串行处理，空白识别才回退并提示核对', async () => {
+    vi.stubEnv('SCREENSHOT_OCR_PYTHON', '/opt/ocr/bin/python');
+    const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000a0000000a', 'hex');
+    let active = 0, peak = 0, attempts = 0;
+    recognize.mockReset().mockImplementation((bin, _args, _options, done) => ({
+      stdin: { on: () => undefined, end: () => {
+        peak = Math.max(peak, ++active);
+        setTimeout(() => {
+          active--;
+          done(null, bin === 'tesseract' || attempts++ === 0 ? sample : '  ');
+        }, 1);
+      } },
+    }));
+    try {
+      const ids = [1, 2].map(owner => createScreenshotCapture(owner, [{ name: 'a.png', data: png }]));
+      const captures = () => ids.map((id, i) => getScreenshotCapture(i + 1, id));
+      await vi.waitFor(() => expect(captures().every(c => c.status === 'ready')).toBe(true));
+      expect(peak).toBe(1);
+      expect(recognize.mock.calls.map(call => call[0])).toEqual(['/opt/ocr/bin/python', '/opt/ocr/bin/python', 'tesseract']);
+      expect(captures()[0].pages[0].warning).toBeUndefined();
+      expect(captures()[1].pages[0].warning).toContain('备用识别');
+      expect(captures()[1].pages[0].transactions).toHaveLength(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

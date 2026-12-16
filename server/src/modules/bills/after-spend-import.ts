@@ -8,9 +8,11 @@ export function afterSpendImport() {
   void (async () => {
     try {
       const { checkRewardCeilings } = await import('../../jobs/scheduler');
+      const { syncReturnBills } = await import('../returns/rules');
+      const { isUpgradeBusinessBlocked } = await import('../upgrades/upgrade.runtime');
       while (pending) {
         pending = false;
-        await checkRewardCeilings();
+        if (!isUpgradeBusinessBlocked()) await Promise.all([syncReturnBills(), checkRewardCeilings()]);
       }
     } catch {
       console.error('[job] 奖励上限检查失败，稍后由每日提醒重试');

@@ -24,3 +24,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Local screenshot recognition
+
+The NAS image uses the PP-OCRv5 Chinese mobile detection and recognition models
+from [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), distributed in ONNX
+format by [RapidOCR](https://www.modelscope.cn/models/RapidAI/RapidOCR)
+under Apache-2.0. See the model hashes in `server/ocr/models.sha256` and the
+license in `server/ocr/LICENSE-Apache-2.0` (under `/app/ocr` in the image).
+ONNX Runtime (MIT), OpenCV (Apache-2.0) and NumPy (BSD) are installed with
+their distribution license files in the image.

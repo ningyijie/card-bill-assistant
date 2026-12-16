@@ -7,13 +7,37 @@ COPY web/ ./
 COPY server/skins/modern/1.0.0/skin.json /build/server/skins/modern/1.0.0/skin.json
 RUN npm run build
 
-# ===== 阶段 2：服务端 + 前端产物 =====
-FROM node:24-alpine
+# ONNX Runtime 的 Linux wheels 使用 glibc。构建时校验并打包模型，用户端只读本地文件。
+FROM node:24-bookworm-slim AS runtime-base
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM runtime-base AS ocr-build
+WORKDIR /models
+COPY server/ocr/requirements.txt server/ocr/models.sha256 ./
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv curl \
+    && python3 -m venv /opt/ocr \
+    && /opt/ocr/bin/pip install --no-cache-dir --only-binary=:all: -r requirements.txt
+RUN set -eu; for part in det rec; do \
+      curl -fsSL --retry 3 --connect-timeout 15 --max-time 150 \
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/$part/ch_PP-OCRv5_${part}_mobile.onnx" \
+        -o "$part.onnx"; \
+    done; sha256sum -c models.sha256
+
+FROM runtime-base
 WORKDIR /app
 ENV NODE_ENV=production TZ=Asia/Shanghai WEB_DIST_DIR=/app/web/dist SKIN_STORAGE_DIR=/app/data/skins
-RUN apk add --no-cache chromium tesseract-ocr tesseract-ocr-data-chi_sim tesseract-ocr-data-eng \
-    && ln -s "$(command -v chromium || command -v chromium-browser)" /usr/local/bin/wechat-article-chromium
-ENV WECHAT_ARTICLE_CHROMIUM=/usr/local/bin/wechat-article-chromium
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      chromium chromium-sandbox tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng openssl tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/bin/chromium /usr/local/bin/wechat-article-chromium
+ENV WECHAT_ARTICLE_CHROMIUM=/usr/local/bin/wechat-article-chromium SCREENSHOT_OCR_PYTHON=/opt/ocr/bin/python
+COPY --from=ocr-build /opt/ocr /opt/ocr
+COPY --from=ocr-build /models/*.onnx /app/ocr/
+COPY server/ocr/ /app/ocr/
+USER node
+RUN /opt/ocr/bin/python -I ocr/smoke.py
+USER root
 
 # 先装依赖（利用层缓存）
 COPY server/package.json server/package-lock.json ./

@@ -7,17 +7,29 @@ interface Entry {
 }
 export interface Plan extends Entry {
   source: string; expected: number; due: string; notify: boolean;
+  fromBill?: boolean;
 }
 export interface Receipt extends Entry {
   allocations: { planId: number; amount: number }[];
 }
-export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[] }
+export const defaultDays = 10;
+export interface ReturnRule { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
+export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[] }
 export type Draft = Omit<Entry, 'id'> & {
-  source: string; expected?: number; due?: string; notify: boolean; planIds?: number[];
+  source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean;
 };
 export type Editor = { kind: Kind; id?: number; draft: Draft };
 export const money = (value: number) => formatMoney(value / 100);
 export const normal = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+export function matchTitle(description: string, rules: ReturnRule[] = []) {
+  const title = normal(description);
+  let best: ReturnRule | undefined;
+  for (const rule of rules) {
+    const key = normal(rule.keyword);
+    if (key && title.includes(key) && (!best || key.length > normal(best.keyword).length)) best = rule;
+  }
+  return best;
+}
 export const dueOn = (row: Draft, days: number) => row.due ?? (row.date ? dayjs(row.date).add(days, 'day').format('YYYY-MM-DD') : '');
 export const blank = (date: string, destination = ''): Draft => ({ date, description: '', amount: 0, destination, source: '', notify: true });
 
@@ -57,7 +69,9 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
   const seen = new Set(data[kind].filter(row => row.id !== id).map(row => identity(row, kind)));
   const plans = balances(data, receipts ? id : undefined);
   return rows.map(row => {
-    const key = identity(row, kind);
+    const rule = !receipts ? matchTitle(row.description, data.rules) : undefined;
+    const destination = row.destinationEdited ? row.destination : row.destination || rule?.destination || '';
+    const key = identity({ ...row, destination }, kind);
     const duplicate = seen.has(key);
     seen.add(key);
     const candidates = receipts ? plans.filter(p => p.left > 0 && p.date <= row.date && normal(p.destination) === normal(row.destination))
@@ -69,10 +83,10 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     const planIds = row.planIds ?? (auto ? [exact[0].id] : []);
     const selected = candidates.filter(p => planIds.includes(p.id));
     const sum = selected.reduce((n, p) => n + p.left, 0);
-    const due = dueOn(row, days);
+    const due = dueOn(row, rule?.days ?? days);
     const expected = row.expected ?? row.amount;
     const error = !row.date || row.date > data.today ? '请核对交易日期'
-      : !row.destination.trim() ? '请填写收款卡' : !row.description.trim() ? '请填写交易摘要'
+      : !destination.trim() ? '请填写收款卡' : !row.description.trim() ? '请填写交易摘要'
       : !row.amount ? '请填写交易金额'
       : !receipts && (!expected || !due || due < row.date) ? '请核对应回金额和日期'
       : selected.length !== planIds.length ? '所选消费已不可用，请重新匹配'
@@ -81,14 +95,14 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     if (!duplicate && !error) for (const p of plans) {
       if (planIds.includes(p.id)) p.left -= selected.length === 1 ? row.amount : p.left;
     }
-    return { duplicate, error, auto, candidates, exact, selected, value: { ...row, expected, due, planIds } };
+    return { duplicate, error, auto, candidates, exact, selected, rule, value: { ...row, destination, expected, due, planIds } };
   });
 }
 
 export interface Capture {
   status: 'processing' | 'ready';
   pages: {
-    index: number; error?: string; duplicateOf?: number;
+    index: number; error?: string; warning?: string; duplicateOf?: number;
     fields: { tail?: string; bankName?: string };
     transactions: { date: string; description: string; amount: number; tail?: string }[];
   }[];
@@ -99,6 +113,7 @@ export function readDrafts(capture: Capture, kind: Kind, accounts: string[], des
   const drafts = capture.pages.flatMap(page => {
     if (page.duplicateOf) warnings.push('第 ' + page.index + ' 张与第 ' + page.duplicateOf + ' 张相同，已跳过');
     else if (!page.transactions.length) warnings.push('第 ' + page.index + ' 张' + (page.error || '未识别到对应人民币流水，请手填或裁剪后重试'));
+    else if (page.warning) warnings.push('第 ' + page.index + ' 张 · ' + page.warning);
     return page.transactions.map(row => {
       const tail = row.tail || page.fields.tail;
       const matches = tail ? accounts.filter(name => name.includes(tail) && (!page.fields.bankName || name.includes(page.fields.bankName))) : [];

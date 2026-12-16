@@ -6,16 +6,18 @@ import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { prisma } from '../lib/prisma';
 import { allocate, fingerprint, normalize, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
 import { requireAuth } from './middleware';
+import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
 
 const router = Router();
 router.use(requireAuth);
 
 router.get('/', asyncHandler(async (_req, res) => {
-  const [plans, receipts] = await prisma.$transaction([
-    prisma.returnPlan.findMany({ omit: { fingerprint: true }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
+  const [plans, receipts, rules] = await prisma.$transaction([
+    prisma.returnPlan.findMany({ omit: { fingerprint: true }, include: { billMatch: { select: { planId: true } } }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
     prisma.returnReceipt.findMany({ omit: { fingerprint: true }, include: { allocations: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
+    prisma.returnRule.findMany({ orderBy: ruleOrder, omit: { normalized: true } }),
   ]);
-  res.json({ plans, receipts, today: ymd() });
+  res.json({ plans: plans.map(({ billMatch, ...p }) => ({ ...p, fromBill: !!billMatch })), receipts, rules, today: ymd() });
 }));
 
 type Tx = Prisma.TransactionClient;
@@ -52,6 +54,32 @@ async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
   const receipt = id ? await tx.returnReceipt.update({ where: { id }, data }) : await tx.returnReceipt.create({ data });
   if (links.length) await tx.returnAllocation.createMany({ data: links.map(link => ({ ...link, receiptId: receipt.id })) });
 }
+
+const saveRule = asyncHandler(async (req, res) => {
+  const id = req.params.id == null ? undefined : parsePositiveInt(req.params.id);
+  const data = ruleInput.parse(req.body);
+  let created = 0;
+  await write(async tx => {
+    const same = await tx.returnRule.findUnique({ where: { normalized: data.normalized } });
+    if (same && same.id !== id) throw new ApiError(409, '已有相同的标题关键词，请修改原规则');
+    if (id) await tx.returnRule.update({ where: { id }, data });
+    else await tx.returnRule.create({ data });
+    if (data.billFrom) created = await registerBillPlans(tx);
+  });
+  res.json({ created });
+});
+router.post('/rules', saveRule);
+router.put('/rules/:id', saveRule);
+router.delete('/rules/:id', asyncHandler(async (req, res) => {
+  const id = parsePositiveInt(req.params.id);
+  await write(async tx => { await tx.returnRule.delete({ where: { id } }); });
+  res.json({ ok: true });
+}));
+router.post('/rules/scan', asyncHandler(async (_req, res) => {
+  let created = 0;
+  await write(async tx => { created = await registerBillPlans(tx); });
+  res.json({ created });
+}));
 
 const kind = z.enum(['plans', 'receipts']);
 router.post('/:kind', asyncHandler(async (req, res) => {

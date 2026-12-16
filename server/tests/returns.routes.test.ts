@@ -5,6 +5,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import router from '../src/routes/returns.routes';
 
 const db = vi.hoisted(() => ({
+  returnRule: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  billTransaction: { findMany: vi.fn() },
   returnPlan: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   returnReceipt: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
   returnAllocation: { createMany: vi.fn(), count: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
@@ -32,6 +34,27 @@ const send = (path: string, payload: unknown, method = 'POST') =>
   fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 const plan = { date: '2025-01-01', amount: 9900, destination: '工行1234', description: '消费', expected: 9800, due: '2025-01-08' };
 const receipt = { date: '2025-01-08', amount: 5000, destination: plan.destination, description: '到账', planIds: [1] };
+
+it('回款规则按规范化的标题去重，开启自动登记后才扫描账单', async () => {
+  const rule = { keyword: '星辰 Ａ', days: 15 };
+  const saved = { ...rule, id: 1, normalized: '星辰a' };
+  expect((await send('/rules', rule)).status).toBe(200);
+  expect(db.returnRule.create).toHaveBeenCalledWith({ data: { ...rule, normalized: saved.normalized, destination: '', billFrom: null } });
+  db.returnRule.findUnique.mockResolvedValue(saved);
+  expect((await send('/rules', { keyword: '星辰a', days: 9 })).status).toBe(409);
+  expect((await send('/rules/1', { ...rule, billFrom: plan.date }, 'PUT')).status).toBe(400);
+  expect(db.billTransaction.findMany).not.toHaveBeenCalled();
+  const auto = { ...saved, billFrom: plan.date, destination: plan.destination };
+  db.returnRule.findMany.mockResolvedValue([auto]);
+  db.billTransaction.findMany.mockResolvedValue([]);
+  expect(await (await send('/rules/1', auto, 'PUT')).json()).toEqual({ created: 0 });
+  expect(db.billTransaction.findMany).toHaveBeenCalledTimes(1);
+  expect(await (await send('/rules/scan', {})).json()).toEqual({ created: 0 });
+  expect(db.billTransaction.findMany).toHaveBeenCalledTimes(2);
+  expect((await fetch(url + '/rules/1', { method: 'DELETE' })).status).toBe(200);
+  expect(db.returnRule.delete).toHaveBeenCalledWith({ where: { id: 1 } });
+  expect(db.returnPlan.delete).not.toHaveBeenCalled();
+});
 
 it('计划保存及重传冲突', async () => {
   expect((await send('/plans', [plan])).status).toBe(201);

@@ -1,4 +1,5 @@
 import { fromYmd, isValidYmd } from '../../lib/dates';
+import { paymentChannel } from './payment-channel';
 
 export interface ScreenshotTransaction {
   date: string;
@@ -78,7 +79,7 @@ function parseAccountFlow(lines: string[]): ScreenshotTransaction[] {
 }
 
 export function parseScreenshotText(raw: string, bankNames: readonly string[] = []): {
-  fields: ScreenshotFields; transactions: ScreenshotTransaction[]; unbilled?: true;
+  fields: ScreenshotFields; transactions: ScreenshotTransaction[]; unbilled?: true; warning?: string;
 } {
   const text = raw.replace(/^\s*[\u2460-\u24ff][^\S\n]*/gmu, '').normalize('NFKC')
     .replace(/([\p{Script=Han}])[^\S\n]+(?=[\p{Script=Han}])/gu, '$1')
@@ -132,7 +133,22 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
   for (const [index, line] of lines.entries()) {
     if (transactions.length >= 200) break;
     const metadata = line.match(metadataLine);
-    const merchant = metadata ? lines[index - 1]?.match(merchantLine) : undefined;
+    let merchant = metadata ? lines[index - 1]?.match(merchantLine) : undefined;
+    // 长商户名的公司后缀可能换行，金额可能在第一行或第二行。限定渠道、公司后缀和唯一金额，避免跨笔拼接。
+    if (metadata && index >= 2 && (paymentChannel(lines[index - 2]) || /^银联信用卡还\s/.test(lines[index - 2]))) {
+      const first = lines[index - 2].match(merchantLine);
+      const prefix = first?.[1] ?? lines[index - 2];
+      const suffix = merchant?.[1] ?? lines[index - 1];
+      const amountText = first ? (merchant ? null : first[2]) : merchant?.[2];
+      const name = prefix + suffix;
+      if (amountText && /^[\p{Script=Han}]{1,10}$/u.test(suffix)
+        && /(?:有限公[司]?|股份公司|集团公司)$/.test(name)) {
+        merchant = (name + ' ' + amountText).match(merchantLine);
+      } else if (amountText && prefix === '银联信用卡还' && /^款(?:[-—\s]*\d{1,4}[*•·.]+\d{1,4})?$/.test(suffix.replace(/\s/g, ''))) {
+        // 只保留还款类型，避免把换行的付款卡信息误作商户。
+        merchant = ('银联信用卡还款 ' + amountText).match(merchantLine);
+      }
+    }
     if (metadata && merchant && !summaryLabel.test(merchant[1]) && !dateValue(merchant[1])) {
       const date = dateValue(metadata[1]);
       if (date) transactions.push({ date, description: merchant[1].slice(0, 512), amount: moneyValue(merchant[2]), tail: metadata[5] });
@@ -147,6 +163,7 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
     }
   }
   const amount = amountAfter('本期应还(?:总额|金额|款项)?|本期账单金额|应还总额|(?<!最低)应还金额|账单总额|Total Amount Due|(?<!Minimum )Amount Due');
+  const expected = unique([...text.matchAll(/交易笔数\s*:?\s*(\d{1,5})\s*笔/g)].map(m => Number(m[1])));
   const unbilled = /未出[账帐]单/.test(text) && !statementDate && !dueDate && amount === undefined;
   return {
     fields: {
@@ -156,6 +173,8 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
     },
     transactions,
     ...(unbilled ? { unbilled: true as const } : {}),
+    ...(expected !== undefined && expected !== transactions.length
+      ? { warning: `截图标注交易 ${expected} 笔，本张识别 ${transactions.length} 笔。请对照原图核对，必要时补充截图。` } : {}),
   };
 }
 
