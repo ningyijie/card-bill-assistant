@@ -78,8 +78,55 @@ function parseAccountFlow(lines: string[]): ScreenshotTransaction[] {
   return rows;
 }
 
+// 账单列表左右两栏不一定共用基线。仅合并相邻、独占一行的字段，不能跨商户找日期。
+const arrow = `(?:[>›〉》❯»])?`;
+const dateOnly = new RegExp(`^${datePattern}\\s*${arrow}$`);
+const tailOnly = new RegExp(`^${tailPattern}\\s*${arrow}$`);
+const tailFirst = new RegExp(`^(${tailPattern})\\s*(${datePattern})\\s*${arrow}$`);
+const amountOnlyLine = new RegExp(`^${moneyPattern}\\s*${arrow}$`);
+const merchantLine = new RegExp(`^(.+?)\\s+${moneyPattern}\\s*${arrow}$`);
+const metadataLine = new RegExp(`^(${datePattern})\\s*${tailPattern}\\s*${arrow}$`);
+
+function statementLines(raw: string[]) {
+  const lines: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const line = raw[i];
+    const next = raw[i + 1] ?? '';
+    const reversed = line.match(tailFirst);
+    if (reversed) {
+      lines.push(reversed[3] + ' ' + reversed[1]);
+    } else if ((dateOnly.test(line) && tailOnly.test(next)) || (tailOnly.test(line) && dateOnly.test(next))) {
+      const [date, tail] = dateOnly.test(line) ? [line, next] : [next, line];
+      lines.push(date.match(new RegExp(datePattern))![0] + ' 尾号' + tail.match(tailOnly)![1]);
+      i++;
+    } else if ((paymentChannel(line) || line === '银联信用卡还') && !merchantLine.test(line)
+      && !/\d[.,]\d/.test(line) && amountOnlyLine.test(next)) {
+      lines.push(line + ' ' + next);
+      i++;
+    } else {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+// 总支出是整张截图所列各卡的正向支出，不能与扣除退款后的待还款金额比较。
+function spendCents(rows: ScreenshotTransaction[]) {
+  return rows.reduce((sum, row) => row.amount > 0 ? sum + Math.round(row.amount * 100) : sum, 0);
+}
+
+function reviewWarning(rows: ScreenshotTransaction[], expected?: number, total?: number, retried = false) {
+  const delta = total === undefined ? 0 : Math.round(total * 100) - spendCents(rows);
+  const count = expected !== undefined && (retried || expected !== rows.length)
+    ? '截图标注交易 ' + expected + ' 笔，本张识别 ' + rows.length + ' 笔。' : '';
+  if (!count && !delta) return {};
+  const gap = delta ? '本张各卡支出合计比截图总支出' + (delta > 0 ? '少' : '多') + ' ' + (Math.abs(delta) / 100).toFixed(2) + ' 元。' : '';
+  return { warning: (retried ? '已二次识别，' : '') + count + gap + '请对照原图和已有流水核对，避免重复补录。' };
+}
+
 export function parseScreenshotText(raw: string, bankNames: readonly string[] = []): {
-  fields: ScreenshotFields; transactions: ScreenshotTransaction[]; unbilled?: true; warning?: string;
+  fields: ScreenshotFields; transactions: ScreenshotTransaction[]; unbilled?: true; warning?: string; expectedCount?: number;
+  expectedSpend?: number;
 } {
   const text = raw.replace(/^\s*[\u2460-\u24ff][^\S\n]*/gmu, '').normalize('NFKC')
     .replace(/([\p{Script=Han}])[^\S\n]+(?=[\p{Script=Han}])/gu, '$1')
@@ -124,12 +171,11 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
   const currency = unique(currencies.filter(([, pattern]) => pattern.test(text)).map(([code]) => code));
   const transactions: ScreenshotTransaction[] = [];
   const transactionLine = new RegExp(`^\\s*(${datePattern}|(?:0?[1-9]|1[0-2])[-/.](?:[0-2]?\\d|3[01]))\\s+(.+?)\\s+${moneyPattern}\\s*(?:CNY|RMB|USD|HKD|元)?(?:\\s+${tailPattern})?\\s*$`, 'i');
-  const merchantLine = new RegExp(`^(.+?)\\s+${moneyPattern}\\s*(?:[>›])?$`);
-  const metadataLine = new RegExp(`^(${datePattern})\\s+${tailPattern}\\s*(?:[>›])?$`);
   const summaryLabel = /还款日|账单日|出账日|到期日|应还金额|最低还款/;
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-  const flow = parseAccountFlow(lines);
+  const rawLines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const flow = parseAccountFlow(rawLines);
   if (flow.length) return { fields: { bankName, currency }, transactions: flow, unbilled: true };
+  const lines = statementLines(rawLines);
   for (const [index, line] of lines.entries()) {
     if (transactions.length >= 200) break;
     const metadata = line.match(metadataLine);
@@ -165,6 +211,8 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
   const amount = amountAfter('本期应还(?:总额|金额|款项)?|本期账单金额|应还总额|(?<!最低)应还金额|账单总额|Total Amount Due|(?<!Minimum )Amount Due');
   const expected = unique([...text.matchAll(/交易笔数\s*:?\s*(\d{1,5})\s*笔/g)].map(m => Number(m[1])));
   const unbilled = /未出[账帐]单/.test(text) && !statementDate && !dueDate && amount === undefined;
+  const total = unbilled && expected !== undefined && (!currency || currency === 'CNY')
+    ? amountAfter('总支出金额(?:\\(元\\))?') : undefined;
   return {
     fields: {
       bankName, tail, period, statementDate, currency, dueDate,
@@ -173,9 +221,35 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
     },
     transactions,
     ...(unbilled ? { unbilled: true as const } : {}),
-    ...(expected !== undefined && expected !== transactions.length
-      ? { warning: `截图标注交易 ${expected} 笔，本张识别 ${transactions.length} 笔。请对照原图核对，必要时补充截图。` } : {}),
+    ...(expected !== undefined ? { expectedCount: expected } : {}),
+    ...(total !== undefined ? { expectedSpend: total } : {}),
+    ...reviewWarning(transactions, expected, total),
   };
+}
+
+// 二次识别只补缺，不把两次 OCR 的商户错字当成两笔。所有原记录必须按原顺序完整匹配。
+export function retryScreenshotRows(first: ReturnType<typeof parseScreenshotText>, second: ReturnType<typeof parseScreenshotText>) {
+  const expected = first.expectedCount;
+  if (!first.unbilled || !second.unbilled || !expected || (second.expectedCount != null && second.expectedCount !== expected)
+    || second.transactions.length <= first.transactions.length || second.transactions.length > expected
+    || (first.fields.currency && second.fields.currency && first.fields.currency !== second.fields.currency)) return null;
+  const total = first.expectedSpend ?? second.expectedSpend;
+  if (total !== undefined && ((second.expectedSpend !== undefined && second.expectedSpend !== total)
+    || spendCents(second.transactions) > Math.round(total * 100))) return null;
+  const rows: ScreenshotTransaction[] = [];
+  let i = 0;
+  for (const row of second.transactions) {
+    if (!row.tail || !dateValue(row.date)) return null;
+    const previous = first.transactions[i];
+    if (previous && row.date === previous.date && row.tail === previous.tail && row.amount === previous.amount) {
+      rows.push(previous);
+      i++;
+    } else {
+      rows.push(row);
+    }
+  }
+  if (i !== first.transactions.length) return null;
+  return { transactions: rows, ...reviewWarning(rows, expected, total, true) };
 }
 
 export function screenshotTransactionKey(transaction: ScreenshotTransaction): string {

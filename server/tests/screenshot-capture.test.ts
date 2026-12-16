@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
-import { combineScreenshotTransactions, parseScreenshotText } from '../src/modules/bills/screenshot-parser';
+import { combineScreenshotTransactions, parseScreenshotText, retryScreenshotRows } from '../src/modules/bills/screenshot-parser';
 import { createScreenshotCapture, getScreenshotCapture, readScreenshotUpload } from '../src/modules/bills/screenshot-upload';
 
 const recognize = vi.hoisted(() => vi.fn());
@@ -79,6 +79,70 @@ describe('截图识别', () => {
       { date: '2026-12-02', description: '支付宝-另一家有限公', amount: 23, tail: '2222' },
       { date: '2026-12-02', description: '银联信用卡还款', amount: -100, tail: '2222' },
     ]);
+  });
+
+  it('金额、日期、尾号独立分行和反序时恢复长商户与大额交易，不跨卡借用字段', () => {
+    const page = parseScreenshotText([
+      '未出账单', '交易笔数：5笔',
+      '财付通-测试商户', '9,327.21 〉', '2026-12-14', '尾号1111',
+      '财付通-充电桩 -2.50', '尾号1111 2026-12-13',
+      '支付宝-示例网络科技有限 9,900.00', '公司', '尾号1111', '2026-12-11',
+      '银联信用卡还', '-3,000.00', '款-0000****1111', '尾号2222', '2026-12-03',
+      '财付通-残缺消费 123.45', '2026-12-02', '支付宝-另一笔 5.00', '2026-12-01 尾号2222',
+    ].join('\n'));
+    expect(page.transactions).toEqual([
+      { date: '2026-12-14', description: '财付通-测试商户', amount: 9327.21, tail: '1111' },
+      { date: '2026-12-13', description: '财付通-充电桩', amount: -2.5, tail: '1111' },
+      { date: '2026-12-11', description: '支付宝-示例网络科技有限公司', amount: 9900, tail: '1111' },
+      { date: '2026-12-03', description: '银联信用卡还款', amount: -3000, tail: '2222' },
+      { date: '2026-12-01', description: '支付宝-另一笔', amount: 5, tail: '2222' },
+    ]);
+  });
+
+  it('按截图各卡正向支出核对差额，不把退款、还款或待还款当作总支出', () => {
+    const header = '未出账单\n当前总欠款 100.50\n交易笔数：5笔 总支出金额（元）：103.00\n';
+    const partial = header + '财付通-示例 20.10\n2026-12-13 尾号1111\n财付通-示例 -2.50\n2026-12-13 尾号1111\n';
+    const more = partial + '支付宝-测试 29.90\n2026-12-12 尾号2222\n银联信用卡还款 -800.00\n2026-12-11 尾号2222';
+    const first = parseScreenshotText(partial);
+    const next = parseScreenshotText(more);
+    expect(next.warning).toContain('少 53.00 元');
+    expect(retryScreenshotRows(first, next)?.warning).toContain('少 53.00 元');
+    expect(retryScreenshotRows(first, parseScreenshotText(more.replace('103.00', '104.00')))).toBeNull();
+    const extra = more + '\n财付通-测试 53.01\n2026-12-10 尾号1111';
+    expect(parseScreenshotText(extra).warning).toContain('多 0.01 元');
+    expect(retryScreenshotRows(first, parseScreenshotText(extra))).toBeNull();
+    expect(parseScreenshotText(extra.replace('53.01', '53.00')).warning).toBeUndefined();
+  });
+
+  it('离线二次识别只补漏，保留第一轮商户与同额笔数，卡尾、方向和笔数矛盾不合并', () => {
+    const header = '未出账单\n交易笔数：4笔\n';
+    const common = '财付通-测试商户 4.00\n2026-12-13 尾号1111\n'.repeat(2);
+    const first = parseScreenshotText(header + common);
+    const more = header + '财付通-超市 20.00\n2026-12-14 尾号1111\n' + common.replaceAll('商户', '商店');
+    const result = retryScreenshotRows(first, parseScreenshotText(more));
+    expect(result?.transactions).toEqual([expect.objectContaining({ amount: 20 }), ...first.transactions]);
+    for (const bad of [more.replace('4.00', '-4.00'), more.replaceAll('1111', '2222'), more.replace('4笔', '3笔')]) {
+      expect(retryScreenshotRows(first, parseScreenshotText(bad))).toBeNull();
+    }
+  });
+
+  it('未出账长截图明显缺行时仅串行补读一次，并显示补读后的笔数', async () => {
+    vi.stubEnv('SCREENSHOT_OCR_PYTHON', '/opt/ocr/bin/python');
+    const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000a0000000a', 'hex');
+    const header = '未出账单\n交易笔数：3笔\n';
+    const common = '财付通-超市 12.00\n2026-12-13 尾号1111\n';
+    recognize.mockReset().mockImplementation((_bin, args, _opts, done) => ({
+      stdin: { on: () => undefined, end: () => queueMicrotask(() => done(null,
+        header + (args.includes('--compact') ? '支付宝-商户 9,900.00\n尾号1111\n2026-12-14\n' : '') + common)) },
+    }));
+    try {
+      const id = createScreenshotCapture(3, [{ name: 'statement.png', data: png }]);
+      await vi.waitFor(() => expect(getScreenshotCapture(3, id).status).toBe('ready'));
+      expect(recognize).toHaveBeenCalledTimes(2);
+      const page = getScreenshotCapture(3, id).pages[0];
+      expect(page.transactions.map(t => t.amount)).toEqual([9900, 12]);
+      expect(page.warning).toContain('标注交易 3 笔，本张识别 2 笔');
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('千位逗号被 OCR 读成点时按完整金额识别，无法判断时不截取金额前缀', () => {

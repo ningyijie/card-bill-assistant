@@ -69,13 +69,16 @@ def read_lines(boxes):
         yield " ".join(item[2] for item in sorted(row))
 
 
-def recognize(data):
+def recognize(data, compact=False):
     image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("invalid image")
     h, w = image.shape[:2]
     # Limit detector memory independently of the height of scroll screenshots.
+    # A second, smaller pass can keep right-aligned amounts and tails on their own rows.
     scale = min(1.75, 960 / w, 9600 / h)
+    if compact:
+        scale = min(scale * .86, 576 / w)
     width, height = [max(32, round(n * scale / 32) * 32) for n in (w, h)]
     image = cv2.resize(image, (width, height), interpolation=cv2.INTER_CUBIC)
     det, rec = session("det"), session("rec")
@@ -106,4 +109,4 @@ def recognize(data):
 
 
 if __name__ == "__main__":
-    print(recognize(sys.stdin.buffer.read()))
+    print(recognize(sys.stdin.buffer.read(), compact="--compact" in sys.argv))

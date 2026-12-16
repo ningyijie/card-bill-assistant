@@ -48,3 +48,19 @@ it('截图卡尾优先，未知日期保留待核对，不拿今天代填', () =
     transactions: [{ date: '12-10', description: '截图', amount: 0.29 }] }] }, 'receipts', ['工行1234'], '另一张卡');
   expect(result.drafts[0]).toMatchObject({ date: '', destination: '工行1234', amount: 29 });
 });
+
+it('订单尾号不作为消费卡，按标题规则计算回款日并保留识别核对提示', () => {
+  const result = readDrafts({ status: 'ready', pages: [
+    { index: 1, fields: {}, warning: '请核对实际付款日期', transactions: [
+      { date: '2026-12-10', description: '训练包 · 订单尾号001234', amount: 20 },
+      { date: '2026-12-10', description: '训练包 · 订单尾号005678', amount: 20 },
+    ] },
+    { index: 2, fields: {}, warning: '未识别到有明确实付款的已完成订单', transactions: [] },
+  ] }, 'plans', ['银行1234'], '');
+  const rules = [{ id: 1, keyword: '训练包', days: 7, destination: '收款卡', billFrom: null }];
+  const rows = preview({ ...data, rules }, { kind: 'plans', draft: blank(data.today) }, result.drafts, 10);
+  expect(rows).toHaveLength(2);
+  for (const current of rows) expect(current).toMatchObject({ duplicate: false, error: '',
+    value: { source: '', destination: '收款卡', amount: 2000, expected: 2000, due: '2026-12-17' } });
+  expect(result.warnings).toEqual(['第 1 张 · 请核对实际付款日期', '第 2 张 · 未识别到有明确实付款的已完成订单']);
+});

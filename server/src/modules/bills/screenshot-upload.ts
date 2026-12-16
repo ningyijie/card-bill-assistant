@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import * as yauzl from 'yauzl';
 import { ApiError } from '../../lib/errors';
 import { listParsers } from '../../parsers/registry';
-import { parseScreenshotText } from './screenshot-parser';
+import { parseScreenshotText, retryScreenshotRows } from './screenshot-parser';
 import { parseReturnScreenshot, type CapturePurpose } from '../returns/screenshot';
 
 export const SCREENSHOT_UPLOAD_LIMIT = 24 * 1024 * 1024;
@@ -124,16 +124,17 @@ function runOcr(data: Buffer, command: string, args: string[]): Promise<string> 
 
 // 两个上传批次可以同时排队，但整台 NAS 只启动一个识别子进程。每张图结束即释放模型。
 let ocrQueue = Promise.resolve();
-function recognizeImage(data: Buffer) {
+function recognizeImage(data: Buffer, compact = false) {
   const pixels = imagePixels(data);
   if (!pixels) throw new ApiError(400, '请使用 PNG 或 JPEG 截图');
   if (pixels > MAX_PIXELS) throw new ApiError(400, '截图像素过多，请裁剪或分成几张上传');
   const task = ocrQueue.then(async () => {
     const python = process.env.SCREENSHOT_OCR_PYTHON;
     if (python) {
-      const text = await runOcr(data, python, ['-I', 'ocr/recognize.py']).catch(() => '');
+      const text = await runOcr(data, python, ['-I', 'ocr/recognize.py', ...(compact ? ['--compact'] : [])]).catch(() => '');
       if (text.trim()) return { text, fallback: false };
     }
+    if (compact) return { text: '', fallback: false };
     const text = await runOcr(data, 'tesseract', ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '6']);
     return { text, fallback: Boolean(python) };
   });
@@ -160,6 +161,16 @@ async function recognizeBatch(capture: Capture, files: ImageFile[], purpose?: Ca
         seen.set(hash, page.index);
         const { text, fallback } = await recognizeImage(file.data);
         Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames) : parseScreenshotText(text, bankNames));
+        // 已出现明显漏行时才串行复读，不增加并发模型数。复读失败保留首轮预览。
+        if (!purpose && page.unbilled && page.expectedCount && process.env.SCREENSHOT_OCR_PYTHON
+          && page.expectedCount > page.transactions.length && (page.expectedCount - page.transactions.length > 1
+            || (text.match(/尾\s*号/g)?.length ?? 0) > page.transactions.length)) {
+          const retry = await recognizeImage(file.data, true);
+          if (retry.text.trim()) {
+            const repaired = retryScreenshotRows(page, parseScreenshotText(retry.text, bankNames));
+            if (repaired) Object.assign(page, repaired);
+          }
+        }
         if (fallback) page.warning = ['已使用备用识别，请核对金额和正负号。', page.warning].filter(Boolean).join(' ');
         if (text.trim() === '') page.error = '未识别到文字，请手动补填或重新上传';
       }

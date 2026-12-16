@@ -37,6 +37,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const checked = preview(data, editor, rows, days);
   const valid = checked.filter(r => !r.duplicate);
+  const hasAmount = valid.some(r => r.value.amount > 0);
   const update = (index: number, patch: Partial<Draft>) => {
     setError('');
     setRows(current => current.map((row, i) => i === index ? { ...row, ...patch } : row));
@@ -59,16 +60,19 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
         const result = await api.get<Capture>('/api/bill-images/' + encodeURIComponent(capture.id));
         if (result.status === 'ready') {
           const { drafts, warnings } = readDrafts(result, kind, receipt ? destinations : cards, rows[0].destination);
-          setWarnings(warnings);
-          if (drafts.length) {
-            // 从「登记到账」进入时的预填金额是占位，截图应替换它，不能额外记一笔。
-            const untouched = rows.length === 1 && rows[0] === editor.draft;
-            const keep = rows.length === 1 && (untouched || (!rows[0].amount && !rows[0].description)) ? [] : rows;
-            if (untouched && receipt && drafts.length === 1 && editor.draft.planIds?.length &&
-              drafts[0].destination === editor.draft.destination) drafts[0].planIds = editor.draft.planIds;
-            if (drafts.length + keep.length > 100) throw new Error('超过 100 笔，请分批上传或裁剪截图');
-            setRows([...keep, ...drafts]);
+          if (!drafts.length) {
+            setError('本次未识别到' + (receipt ? '回款' : '消费') + '。' + (warnings[0] || '请重新上传或手动填写。'));
+            setWarnings(warnings.slice(1));
+            return;
           }
+          setWarnings(warnings);
+          // 从「登记到账」进入时的预填金额是占位，截图应替换它，不能额外记一笔。
+          const untouched = rows.length === 1 && rows[0] === editor.draft;
+          const keep = rows.length === 1 && (untouched || (!rows[0].amount && !rows[0].description)) ? [] : rows;
+          if (untouched && receipt && drafts.length === 1 && editor.draft.planIds?.length &&
+            drafts[0].destination === editor.draft.destination) drafts[0].planIds = editor.draft.planIds;
+          if (drafts.length + keep.length > 100) throw new Error('超过 100 笔，请分批上传或裁剪截图');
+          setRows([...keep, ...drafts]);
           return;
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -78,7 +82,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
   }
 
   async function save() {
-    if (busy || !valid.length) return;
+    if (busy || !hasAmount) return;
     const problem = checked.findIndex(r => !r.duplicate && r.error);
     if (problem >= 0) return setError('第 ' + (problem + 1) + ' 笔，请核对。' + checked[problem].error);
     setError('');
@@ -103,9 +107,15 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
 
   return <Modal open width={680} title={(id ? '编辑' : '记录') + (receipt ? '回款' : '消费')}
     onCancel={() => { if (busy !== '正在保存') close(); }} mask={{ closable: false }}
-    onOk={save} okText={id ? '保存' : '确认保存 ' + valid.length + ' 笔'} okButtonProps={{ disabled: !!busy || !valid.length }}
+    onOk={save} okText={id || !hasAmount ? '保存' : '确认保存 ' + valid.length + ' 笔'} okButtonProps={{ disabled: !!busy || !hasAmount }}
     cancelText="取消" styles={{ body: { maxHeight: '68dvh', overflowY: 'auto' } }}
-    footer={buttons => <>{error && <Alert type="error" title={error} style={{ marginBottom: 10, textAlign: 'left' }} />}{buttons}</>}>
+    footer={buttons => <>
+      {error ? <Alert type="error" title={error} style={{ marginBottom: 10, textAlign: 'left' }} />
+        : valid.length > 1 && hasAmount && <div className="monthly-secondary" style={{ marginBottom: 8 }}>
+          {receipt ? '到账' : '消费'}合计 {money(valid.reduce((sum, row) => sum + row.value.amount, 0))}
+        </div>}
+      {buttons}
+    </>}>
     <div className="return-form">
       {!id && <>
         <Flex wrap align="center" gap={10}>
@@ -118,7 +128,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
           </Flex>}
         </Flex>
         <div className="monthly-secondary">小管家本地识别，每批最多 10 张。请核对日期、方向和卡尾，确认后仅记入回款跟踪。
-          {!receipt && '默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
+          {!receipt && '支持预售订单列表，按已完成订单的实付款逐笔识别。默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
       </>}
       {warnings.map(text => <Alert key={text} type="warning" title={text} />)}
       {rows.map((row, i) => {

@@ -45,6 +45,41 @@ describe('回款对账', () => {
 });
 
 describe('回款截图', () => {
+  it('预售订单列表逐笔读取实付款，不累计单价，不把编号当卡号或回款', () => {
+    const list = [
+      '预售订单', '全部 已完成 已退款',
+      '已完成 订单编号：2026010200000001P0', '训练包|定制|原...', '商品图 ￥900.0 ×2', '共2件商品 实付款：￥1,420.0',
+      '已完成', '订单编号：2026010200000002PO', '训练包|定制|原.', '￥1420.0 x1', '共1件商品实付款：', '￥1420.0',
+      '已完成 订单编号：2026010200000003PO', '训练包', '付款时间：2026年1月3日 09:20', '共1件商品 实付款：￥70.01',
+      '已完成 订单编号：2026010200000001PO', '训练包', '共2件商品 实付款：￥1420.0',
+    ].join('\n');
+    const result = parseReturnScreenshot(list, 'plans');
+    expect(result.fields.tail).toBeUndefined();
+    expect(result.transactions).toEqual([
+      { date: '2026-01-02', description: '训练包|定制 · 订单尾号000001', amount: 1420 },
+      { date: '2026-01-02', description: '训练包|定制 · 订单尾号000002', amount: 1420 },
+      { date: '2026-01-03', description: '训练包 · 订单尾号000003', amount: 70.01 },
+    ]);
+    expect(result.warning).toContain('订单编号前八位');
+    expect(result.warning).toContain('跳过 1 条');
+    expect(parseReturnScreenshot(list, 'receipts').transactions).toEqual([]);
+  });
+
+  it('预售订单跳过退款、未付和实付不明的订单，编号日期不合法时留空', () => {
+    const list = [
+      '预售订单', '已完成 订单编号：2026023000000001PO', '商品甲', '共1件商品实付款：￥200.0',
+      '已退款', '订单编号：2026010200000002PO', '商品乙', '共1件商品实付款：￥80.0',
+      '待支付 订单编号：2026010200000003PO', '商品丙', '共1件商品实付款：￥90.0',
+      '已完成 订单编号：2026010200000004PO', '商品丁', '￥75.0 ×1',
+      '已完成 订单编号：2026010200000005PO', '商品戊', '实付款：￥60.00', '实付款：￥65.00',
+      '已完成 订单编号：2026010200000006PO', '商品己', '实付款：￥50.00', '部分退款',
+    ].join('\n');
+    const result = parseReturnScreenshot(list, 'plans');
+    expect(result.transactions).toEqual([{ date: '', description: '商品甲 · 订单尾号000001', amount: 200 }]);
+    expect(result.warning).toContain('请补填');
+    expect(parseReturnScreenshot('预售订单\n已退款 订单编号：2026010200000007PO\n￥85.0', 'plans').transactions).toEqual([]);
+  });
+
   it('根据方向区分单笔支付和入账，忽略余额和手续费', () => {
     const text = '已到账\n+￥1,200.01\n付款人：测试甲\n收款账户 工行(1234)\n交易时间 2025年1月2日 12:00\n余额 2500.99\n手续费 0.01';
     expect(parseReturnScreenshot(text, 'receipts').transactions).toEqual([{ amount: 1200.01, description: '测试甲', date: '2025-01-02', tail: '1234' }]);

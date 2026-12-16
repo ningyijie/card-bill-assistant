@@ -112,7 +112,7 @@ export function readDrafts(capture: Capture, kind: Kind, accounts: string[], des
   const warnings: string[] = [];
   const drafts = capture.pages.flatMap(page => {
     if (page.duplicateOf) warnings.push('第 ' + page.index + ' 张与第 ' + page.duplicateOf + ' 张相同，已跳过');
-    else if (!page.transactions.length) warnings.push('第 ' + page.index + ' 张' + (page.error || '未识别到对应人民币流水，请手填或裁剪后重试'));
+    else if (!page.transactions.length) warnings.push('第 ' + page.index + ' 张 · ' + (page.error || page.warning || '未识别到对应人民币流水，请手填或裁剪后重试'));
     else if (page.warning) warnings.push('第 ' + page.index + ' 张 · ' + page.warning);
     return page.transactions.map(row => {
       const tail = row.tail || page.fields.tail;
