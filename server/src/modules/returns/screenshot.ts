@@ -1,4 +1,5 @@
 import { isValidYmd } from '../../lib/dates';
+import { debitStatement } from './debit-statement';
 import { parseScreenshotText, type ScreenshotFields, type ScreenshotTransaction } from '../bills/screenshot-parser';
 
 export type CapturePurpose = 'plans' | 'receipts';
@@ -67,11 +68,13 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
   if ((fields.currency && fields.currency !== 'CNY') || /美元|港币|USD|HKD|\$|€/.test(text)) return result;
   const orders = orderDrafts(text, purpose);
   if (orders) return orders;
+  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+  const statement = incoming && debitStatement(lines, mask);
+  if (statement) return statement;
   if (/失败|处理中|待到账|待支付|已撤销/.test(text) && transactions.length <= 1) return result;
 
   const bill = /信用卡|未出账单|本期应还|账单日/.test(text);
   const flow = /收支(?:明细)?/.test(text) && /信用卡\s*(?:尾号\s*)?\d{4}/.test(text);
-  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
   const positiveLines = lines.filter(line => /\+\s*\d/.test(line));
   for (const row of transactions) {
     if (/余额|手续费|应还|失败|处理中|待到账/.test(row.description)) continue;
@@ -80,9 +83,9 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
     // 无符号、无方向的普通明细沿用上传时选择的类型，留给用户核对。
     let isIncoming = incoming;
     if (flow) isIncoming = row.amount < 0;
+    else if (!bill && row.amount < 0) isIncoming = false;
     else if (credit || debit) isIncoming = credit;
     else if (bill) isIncoming = row.amount < 0;
-    else if (row.amount < 0) isIncoming = false;
     else if (positiveLines.some(line => line.includes(row.description))) isIncoming = true;
     if (row.amount && incoming === isIncoming) rows.push({ ...row, description: mask(row.description), amount: Math.abs(row.amount) });
   }

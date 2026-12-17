@@ -16,11 +16,14 @@ const base = z.object({
 export const planInput = base.extend({
   source: account.default(''), expected: money, due: date, notify: z.boolean().default(true),
 }).refine(p => p.due >= p.date, '回款日不能早于消费日');
-export const receiptInput = base.extend({ planIds: z.array(z.int().positive().max(MAX_INT32)).max(100).default([]) });
+export const receiptInput = base.extend({
+  planIds: z.array(z.int().positive().max(MAX_INT32)).max(100).default([]),
+  matchDays: z.int().min(0).max(30).optional(),
+});
 export type PlanInput = z.infer<typeof planInput>;
 export type ReceiptInput = z.infer<typeof receiptInput>;
 type Link = { amount: number };
-type Balance = Pick<PlanInput, 'date' | 'destination' | 'expected'> & { id: number; allocations: Link[] };
+type Balance = Pick<PlanInput, 'date' | 'destination' | 'expected'> & { id: number; allocations: Link[]; due?: string };
 
 export const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
 // 未指定收款卡时允许手动关联，已明确指定的卡片必须一致。
@@ -41,6 +44,7 @@ export function outstanding(p: Pick<Balance, 'expected' | 'allocations'>) {
 }
 
 export function allocate(row: ReceiptInput, plans: Balance[]) {
+  if (row.matchDays !== undefined && row.planIds.length !== 1) throw new ApiError(400, '每条匹配流水需对应一笔消费');
   if (!row.planIds.length) return [];
   if (new Set(row.planIds).size !== row.planIds.length) throw new ApiError(400, '同一笔消费不能重复选择');
   if (!compatibleDestinations([row.destination, ...plans.map(p => p.destination)])) {
@@ -53,6 +57,10 @@ export function allocate(row: ReceiptInput, plans: Balance[]) {
     }
     const left = outstanding(plan);
     if (left <= 0) throw new ApiError(409, '所选消费已收齐，请重新核对');
+    if (row.matchDays !== undefined && (!plan.due || left !== row.amount ||
+      Math.abs(daysBetween(fromYmd(plan.due), fromYmd(row.date))) > row.matchDays)) {
+      throw new ApiError(409, '待收金额或日期已变化，请刷新后重新匹配');
+    }
     return { planId, amount: row.planIds.length === 1 ? Math.min(row.amount, left) : left };
   });
   if (splits.reduce((n, a) => n + a.amount, 0) !== row.amount) {

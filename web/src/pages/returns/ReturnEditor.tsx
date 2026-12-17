@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, AutoComplete, Button, Checkbox, Flex, Input, InputNumber, Modal, Select } from 'antd';
 import { api } from '../../api/client';
-import { blank, defaultDays, money, preview, readDrafts, type Capture, type Draft, type Editor, type Ledger } from './ledger';
+import { blank, defaultDays, money, preview, type Draft, type Editor, type Ledger } from './ledger';
+import { captureDrafts } from './capture';
+import { StatementImport, type StatementBatch } from './StatementImport';
 
 const daysKey = 'returns.defaultDays.v2';
 function initialDays() {
@@ -29,6 +31,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
   const receipt = kind === 'receipts';
   const [days, setDays] = useState(initialDays);
   const [rows, setRows] = useState<Draft[]>([editor.draft]);
+  const [batch, setBatch] = useState<StatementBatch | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -45,39 +48,32 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
 
   async function upload(files: File[]) {
     if (!files.length || busy) return;
-    if (files.length > 10 || files.reduce((sum, file) => sum + file.size, 0) >= 24 * 1024 * 1024) {
-      setError('每批最多 10 张，总大小须小于 24 MB');
-      return;
-    }
     setBusy('正在识别截图');
     setError('');
     setWarnings([]);
     try {
-      const form = new FormData();
-      for (const file of files) form.append('images', file);
-      const capture = await api.uploadForm<{ id: string }>('/api/bill-images?purpose=' + kind, form);
-      for (let attempt = 0; active.current && attempt < 340; attempt++) {
-        const result = await api.get<Capture>('/api/bill-images/' + encodeURIComponent(capture.id));
-        if (result.status === 'ready') {
-          const { drafts, warnings } = readDrafts(result, kind, receipt ? destinations : cards, rows[0].destination);
-          if (!drafts.length) {
-            setError('本次未识别到' + (receipt ? '回款' : '消费') + '。' + (warnings[0] || '请重新上传或手动填写。'));
-            setWarnings(warnings.slice(1));
-            return;
-          }
-          setWarnings(warnings);
-          // 从「登记到账」进入时的预填金额是占位，截图应替换它，不能额外记一笔。
-          const untouched = rows.length === 1 && rows[0] === editor.draft;
-          const keep = rows.length === 1 && (untouched || (!rows[0].amount && !rows[0].description)) ? [] : rows;
-          if (untouched && receipt && drafts.length === 1 && editor.draft.planIds?.length &&
-            (!editor.draft.destination || drafts[0].destination === editor.draft.destination)) drafts[0].planIds = editor.draft.planIds;
-          if (drafts.length + keep.length > 100) throw new Error('超过 100 笔，请分批上传或裁剪截图');
-          setRows([...keep, ...drafts]);
-          return;
-        }
-        await new Promise(resolve => setTimeout(resolve, 1000));
+      const result = await captureDrafts(files, kind, receipt ? destinations : cards, receipt ? '' : rows[0].destination, active);
+      if (!active.current) return;
+      const { drafts, warnings } = result;
+      const untouched = rows.length === 1 && rows[0] === editor.draft;
+      if (receipt && drafts.length && (drafts.length > 1 || files.length > 1) &&
+          (untouched || (rows.length === 1 && !rows[0].amount && !rows[0].description))) {
+        setBatch(result);
+        return;
       }
-      if (active.current) setError('识别超时，请分批重试');
+      if (receipt) for (const row of drafts) row.destination ||= rows[0].destination;
+      if (!drafts.length) {
+        setError('本次未识别到' + (receipt ? '回款' : '消费') + '。' + (warnings[0] || '请重新上传或手动填写。'));
+        setWarnings(warnings.slice(1));
+        return;
+      }
+      setWarnings(warnings);
+      // 从「登记到账」进入时的预填金额是占位，截图应替换它，不能额外记一笔。
+      const keep = rows.length === 1 && (untouched || (!rows[0].amount && !rows[0].description)) ? [] : rows;
+      if (untouched && receipt && drafts.length === 1 && editor.draft.planIds?.length &&
+        (!editor.draft.destination || drafts[0].destination === editor.draft.destination)) drafts[0].planIds = editor.draft.planIds;
+      if (drafts.length + keep.length > 100) throw new Error('超过 100 笔，请分批上传或裁剪截图');
+      setRows([...keep, ...drafts]);
     } catch (e) { setError(reason(e)); } finally { setBusy(''); }
   }
 
@@ -105,6 +101,9 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
     options={(key === 'source' ? cards : destinations).map(value => ({ value }))}
     onChange={v => update(i, key === 'source' ? { source: v || '' } : { destination: v || '', destinationEdited: true })} />;
 
+  if (batch) return <StatementImport data={data} destinations={destinations} initial={batch} account={rows[0].destination}
+    close={close} saved={saved} manual={drafts => { setRows(drafts); setWarnings([]); setError(''); setBatch(null); }} />;
+
   return <Modal open width={680} title={(id ? '编辑' : '记录') + (receipt ? '回款' : '消费')}
     onCancel={() => { if (busy !== '正在保存') close(); }} mask={{ closable: false }}
     onOk={save} okText={id || !hasAmount ? '保存' : '确认保存 ' + valid.length + ' 笔'} okButtonProps={{ disabled: !!busy || !hasAmount }}
@@ -123,6 +122,8 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
             void upload(Array.from(e.target.files || [])); e.target.value = '';
           }} />
           <Button onClick={() => fileRef.current?.click()} loading={!!busy}>{busy || (receipt ? '上传回款截图' : '上传消费截图')}</Button>
+          {receipt && !rows[0].amount && !rows[0].description && rows.length === 1 &&
+            <Button disabled={!!busy} onClick={() => setBatch({ drafts: [], warnings: [] })}>匹配储蓄卡流水</Button>}
           {!receipt && <Flex align="center" gap={6}>消费后
             <InputNumber aria-label="默认回款天数" min={0} max={3650} precision={0} value={days} onChange={n => setDays(n ?? 0)} /> 天回款
           </Flex>}

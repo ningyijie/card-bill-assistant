@@ -113,3 +113,27 @@ it('不指定收款卡也能记消费、提醒、手动核销，不能用空卡�
     plan, { ...plan, id: 11, destination: '另一张储蓄卡' },
   ])).toThrow('收款卡不同');
 });
+
+describe('储蓄卡流水截图', () => {
+  it('按日期分组，过滤支出、余额、合计、失败及负数转入，不拿付款卡当收款卡', () => {
+    const r = parseReturnScreenshot('账户明细\n储蓄卡 尾号1234\n2025年1月\n本月收入 +999.00\n16日\n跨行转入 +¥1,200.01\n付款方 借记卡尾号8888\n余额 3,000.00\n微信支付 -50.00\n转入 -80.00\n15日\n网银来账\n+ 89.00\n借记卡123412:01\n转账失败 +100.00', 'receipts');
+    expect(r.fields.tail).toBe('1234');
+    expect(r.transactions).toEqual([
+      { date: '2025-01-16', description: '跨行转入', amount: 1200.01, tail: '1234' },
+      { date: '2025-01-15', description: '网银来账 12:01', amount: 89, tail: '1234' },
+    ]);
+  });
+  it('识别行首日期，保留不同时间，截断日期和非法日期不能自动沿用', () => {
+    const r = parseReturnScreenshot('交易明细\n转账 +80.00\n2025-01-10 08:30 跨行转入 +89.00\n2025/01/10 11:30 跨行转入 +89.00\n2025年2月30日\n转入 +70.00\n支出 80.00', 'receipts');
+    expect(r.transactions.map(t => t.date)).toEqual(['', '2025-01-10', '2025-01-10', '']);
+    expect(r.transactions[1].description).not.toBe(r.transactions[2].description);
+    expect(r.warning).toContain('日期');
+  });
+  it('保存时重新检查待收余额和日期，手工登记仍可部分核销', () => {
+    const batch = receiptInput.parse({ ...receipt, matchDays: 1 });
+    expect(allocate(batch, [plan])).toEqual([{ planId: 10, amount: 8900 }]);
+    expect(() => allocate({ ...batch, matchDays: 0 }, [plan])).toThrow(/日期/);
+    expect(() => allocate(batch, [{ ...plan, allocations: [] }])).toThrow(/待收/);
+    expect(allocate(receipt, [{ ...plan, allocations: [] }])).toHaveLength(1);
+  });
+});

@@ -31,3 +31,39 @@ it('消费截图识别为空时在底部提示，重新上传后展示笔数和�
   expect(screen.queryByText(/本次未识别到消费/)).toBeNull();
   expect(save).not.toHaveBeenCalled();
 });
+
+it('批量上传储蓄卡截图，重叠和无关流水不提交，确认前不写入', async () => {
+  const date = '2026-01-10';
+  const account = '招行1234';
+  const plan = { ...blank('2026-01-01', account), id: 2, amount: 25000, expected: 25000, due: date, description: '消费乙' };
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id: 'bank' });
+  const pay = { date, amount: 250, description: '测试转入' };
+  vi.spyOn(api, 'get').mockResolvedValue({ status: 'ready', pages: [
+    { index: 1, fields: { tail: '1234' }, transactions: [pay] },
+    { index: 2, fields: { tail: '1234' }, transactions: [pay, { ...pay, amount: 15, description: '无关记录' }] },
+  ] });
+  render(<App><ReturnEditor editor={{ kind: 'receipts', draft: blank(date) }}
+    data={{ today: date, plans: [plan], receipts: [] }} cards={[]} destinations={[account]}
+    close={vi.fn()} saved={vi.fn()} /></App>);
+  fireEvent.click(screen.getByText('匹配储蓄卡流水'));
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: ['a', 'b'].map(s => new File([s], s + '.jpg', { type: 'image/jpeg' })) },
+  });
+  expect(await screen.findByText(/跳过重复 1 笔，未匹配 1 笔/)).toBeTruthy();
+  expect(screen.queryByText('无关记录')).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('核对全部入账'));
+  const dates = document.querySelectorAll<HTMLInputElement>('input[type=date]');
+  expect(dates).toHaveLength(3);
+  fireEvent.change(dates[2], { target: { value: '2026-01-09' } });
+  fireEvent.click(screen.getByText('返回匹配结果'));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('清空选择'));
+  expect(screen.getByText('确认匹配 0 笔').closest('button')?.disabled).toBe(true);
+  fireEvent.click(screen.getByText('仅选推荐'));
+  fireEvent.click(screen.getByText('确认匹配 1 笔'));
+  expect(save).toHaveBeenCalledWith('/api/returns/receipts', [
+    { ...pay, destination: account, amount: 25000, planIds: [2], matchDays: 7 },
+  ]);
+});

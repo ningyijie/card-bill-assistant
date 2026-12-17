@@ -47,6 +47,21 @@ for (const width of [390, 1440]) test('回款跟踪，核对截图并收齐 ' + 
   await page.screenshot({ path: info.outputPath('spend-' + width + '.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '取消' }).click();
   await page.getByRole('button', { name: '记回款' }).click();
+  await page.getByRole('button', { name: '匹配储蓄卡流水' }).click();
+  const batch = page.getByRole('dialog');
+  await batch.locator('input[type=file]').setInputFiles(['a.png', 'b.png'].map(name => ({
+    name, mimeType: 'image/png', buffer: Buffer.from(name),
+  })));
+  await expect(batch.getByText('确认匹配 1 笔')).toBeVisible();
+  await expect(batch.getByText(/晚到 6 天/).first()).toBeVisible();
+  await batch.getByLabel('匹配天数').fill('3');
+  await expect(batch.getByText('确认匹配 0 笔')).toBeVisible();
+  await batch.getByLabel('匹配天数').fill('7');
+  await expect(batch.getByText('确认匹配 1 笔')).toBeVisible();
+  expect(await batch.locator('.ant-modal-body').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: info.outputPath('statement-' + width + '.png'), animations: 'disabled' });
+  await batch.getByRole('button', { name: /取\s*消/ }).click();
+  await page.getByRole('button', { name: '记回款' }).click();
   await page.locator('input[type=file]').last().setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
   await expect(page.getByText('同卡同额，仅一笔匹配，请核对。')).toBeVisible();
   await page.screenshot({ path: info.outputPath('match-' + width + '.png'), animations: 'disabled' });

@@ -13,10 +13,15 @@ export interface Receipt extends Entry {
   allocations: { planId: number; amount: number }[];
 }
 export const defaultDays = 10;
+export const defaultWindow = 7;
+export function dayOffset(date: string, due: string) {
+  return (Date.parse(date + 'T00:00:00Z') - Date.parse(due + 'T00:00:00Z')) / 86400000;
+}
+export const reviewIncome = (s: string) => /工资|薪酬|结息|利息|理财|赎回|退款|退货|冲正|撤销|红包|返现|贷款发放|代发/.test(normal(s));
 export interface ReturnRule { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
 export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[] }
 export type Draft = Omit<Entry, 'id'> & {
-  source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean;
+  source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean; screenshot?: number;
 };
 export type Editor = { kind: Kind; id?: number; draft: Draft };
 export const money = (value: number) => formatMoney(value / 100);
@@ -57,7 +62,7 @@ export function totals(rows: ReturnType<typeof balances>) {
   }), { spent: 0, expected: 0, received: 0, left: 0, overdue: 0, due: 0 });
 }
 
-function identity(row: Omit<Entry, 'id'>, kind: Kind) {
+export function identity(row: Omit<Entry, 'id'>, kind: Kind) {
   return JSON.stringify([row.date, row.amount, normal(row.destination), normal(row.description),
     kind === 'plans' && 'source' in row ? normal(String(row.source)) : '']);
 }
@@ -80,7 +85,8 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
       .map(p => ({ ...p })) : [];
     const exact = candidates.filter(p => p.left === row.amount);
     const auto = !duplicate && row.planIds === undefined && exact.length === 1 &&
-      !!account && normal(exact[0].destination) === account &&
+      !!account && normal(exact[0].destination) === account && !reviewIncome(row.description) &&
+      Math.abs(dayOffset(row.date, exact[0].due)) <= defaultWindow &&
       !rows.some(other => other !== row && other.planIds === undefined && other.date >= exact[0].date &&
         normal(other.destination) === normal(row.destination) && other.amount === row.amount && identity(other, kind) !== key);
     const planIds = row.planIds ?? (auto ? [exact[0].id] : []);
@@ -124,7 +130,7 @@ export function readDrafts(capture: Capture, kind: Kind, accounts: string[], des
       const label = matches.length === 1 ? matches[0] : tail ? (page.fields.bankName || '尾号') + tail : '';
       const date = /^\d{4}-\d\d-\d\d$/.test(row.date) ? row.date : '';
       return { ...blank(date, kind === 'receipts' ? label || destination : destination),
-        source: kind === 'plans' ? label : '', amount: Math.round(row.amount * 100), description: row.description };
+        source: kind === 'plans' ? label : '', screenshot: page.index, amount: Math.round(row.amount * 100), description: row.description };
     });
   });
   return { drafts, warnings };
