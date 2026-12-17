@@ -26,7 +26,7 @@ for (const skinId of ['modern', 'warm-ledger']) for (const mode of ['light', 'da
     await expect(about).not.toContainText('账单修复结果');
     expect(resultReads).toEqual([]);
     const project = await about.getByRole('link', { name: 'GitHub 项目', exact: true }).boundingBox();
-    const update = await about.getByRole('link', { name: '检查更新', exact: true }).boundingBox();
+    const update = await about.getByRole('link', { name: '上游版本', exact: true }).boundingBox();
     expect(project!.width).toBe(update!.width);
     if (mobile) {
       expect(project!.y).toBe(update!.y);
@@ -36,7 +36,7 @@ for (const skinId of ['modern', 'warm-ledger']) for (const mode of ['light', 'da
       expect(update!.y).toBeGreaterThan(project!.y + project!.height);
     }
     await expect(page.locator('.settings-grid:visible > :last-child')).toHaveClass('settings-about');
-    await expect(page.getByRole('link', { name: '检查更新', exact: true })).toHaveAttribute('href', 'https://github.com/kukushouhou/card-bill-assistant/releases');
+    await expect(page.getByRole('link', { name: '上游版本', exact: true })).toHaveAttribute('href', 'https://github.com/kukushouhou/card-bill-assistant/releases');
     if (!mobile) await expect(page.locator('.desktop-app-brand .app-version-suffix')).toHaveText(`v${version}`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     expect(overflow).toBe(false);
@@ -47,3 +47,24 @@ for (const skinId of ['modern', 'warm-ledger']) for (const mode of ['light', 'da
     }
   });
 }
+
+for (const width of [390, 1440]) test('NAS 检查更新后必须再次确认 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { installed: true, authed: true, reset: true, upgrade: null } });
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 980 });
+  let checked = false;
+  let installs = 0;
+  await page.route('**/api/nas-update**', route => {
+    if (route.request().url().endsWith('/install')) installs++;
+    if (route.request().url().endsWith('/check')) checked = true;
+    return route.fulfill({ json: { enabled: true, daily: true, busy: false, phase: checked ? 'ready' : 'idle',
+      release: checked ? { version: '0.9.4-0.7', compatible: true, available: true, notes: '示例更新说明' } : undefined } });
+  });
+  await page.goto('/settings?section=about');
+  await page.getByRole('button', { name: '检查更新' }).click();
+  await expect(page.getByText('示例更新说明')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('nas-' + width + '.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '立即更新' }).click();
+  await page.getByRole('button', { name: '暂不更新' }).click();
+  expect(installs).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+});

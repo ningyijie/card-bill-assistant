@@ -45,6 +45,9 @@ jobs:
           echo "ref=$versioned_image" >> "$GITHUB_OUTPUT"
           echo "branch_ref=$branch_image" >> "$GITHUB_OUTPUT"
           echo "build=$build_image" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./server/package.json').version + '-' + require('./server/nas-version.json').revision")" >> "$GITHUB_OUTPUT"
+          echo "schema=$(git rev-parse HEAD:server/prisma/migrations)" >> "$GITHUB_OUTPUT"
+          echo "notes=$(node -p "require('./server/nas-version.json').notes || ''")" >> "$GITHUB_OUTPUT"
       - name: Build and push NAS image
         if: steps.image.outputs.build == 'true'
         uses: docker/build-push-action@v6
@@ -53,7 +56,18 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.image.outputs.ref }}
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            io.card-bill.nas.version=${{ steps.image.outputs.version }}
+            io.card-bill.nas.schema=${{ steps.image.outputs.schema }}
+            io.card-bill.nas.notes=${{ steps.image.outputs.notes }}
+      - name: Verify NAS backup, replacement and recovery on disposable MySQL
+        if: steps.image.outputs.build == 'true'
+        timeout-minutes: 10
+        env:
+          NAS_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          VERSIONED_IMAGE: ${{ steps.image.outputs.ref }}
+        run: bash scripts/nas-update-smoke.sh "$VERSIONED_IMAGE"
       - name: Publish the NAS update tag
         if: steps.image.outputs.build == 'true'
         env:

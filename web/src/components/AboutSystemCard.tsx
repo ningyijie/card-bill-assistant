@@ -1,6 +1,7 @@
 import { Button, Card, Typography } from 'antd';
 import { ExportOutlined, GithubOutlined, InfoCircleOutlined, QuestionCircleOutlined, SafetyOutlined } from '../skins/icons';
 import { useAppName, useAppVersion } from '../appName';
+import NasUpdate from './NasUpdate';
 
 const projectUrl = 'https://github.com/kukushouhou/card-bill-assistant';
 
@@ -16,9 +17,10 @@ export default function AboutSystemCard() {
         </div>
         <div className="settings-about-actions">
           <Button icon={<GithubOutlined aria-hidden="true" />} href={projectUrl} target="_blank" rel="noopener noreferrer">GitHub 项目</Button>
-          <Button icon={<ExportOutlined aria-hidden="true" />} href={`${projectUrl}/releases`} target="_blank" rel="noopener noreferrer">检查更新</Button>
+          <Button icon={<ExportOutlined aria-hidden="true" />} href={`${projectUrl}/releases`} target="_blank" rel="noopener noreferrer">上游版本</Button>
         </div>
       </div>
+      {version?.includes('-') && <NasUpdate version={version} />}
       <div className="settings-about-notes">
         <p><InfoCircleOutlined className="settings-about-notice" aria-hidden="true" /><span>本系统不会代扣还款，请以银行账单为准。</span></p>
         <p><SafetyOutlined className="settings-about-security" aria-hidden="true" /><span>卡信息加密保存，PIN 不留存，请妥善保管。</span></p>

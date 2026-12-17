@@ -1,0 +1,105 @@
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Flex, Modal, Switch, Typography } from 'antd';
+import { api } from '../api/client';
+
+const path = '/api/nas-update';
+const phases: Record<string, string> = {
+  idle: '尚未检查', preparing: '核对部署配置', checking: '正在检查阿里云镜像', pulling: '正在下载并校验镜像',
+  backup: '正在备份数据库', switching: '正在切换应用，页面可能短暂断开', verifying: '正在检查新版运行状态',
+  failed: '本次操作未完成', reverted: '新版启动失败，已请求启动原容器', manual: '请在绿联 Docker 检查容器状态', done: '升级成功',
+};
+type State = {
+  enabled: boolean; phase: string; daily: boolean; checked?: number; busy: boolean; bytes?: number;
+  target?: string; error?: string; cleanup?: boolean;
+  release?: { version: string; notes: string; digest: string; available: boolean; compatible: boolean };
+  history?: { at: number; version: string; phase: string; backup?: string }[];
+};
+const time = (ts: number) => new Date(ts).toLocaleString('zh-CN', { hour12: false });
+const reason = (e: unknown) => e instanceof Error ? e.message : '连接失败，请稍后重试';
+
+export default function NasUpdate({ version }: { version: string }) {
+  const [state, setState] = useState<State>();
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const waiting = useRef(false);
+  useEffect(() => {
+    let active = true;
+    let timer: number;
+    let failures = 0;
+    async function poll() {
+      try {
+        const next = await api.get<State>(path);
+        if (!active) return;
+        setState(next);
+        setError('');
+        failures = 0;
+        if (next.phase === 'done' && next.target && version !== next.target) {
+          const info = await api.get<{ version: string }>('/api/app');
+          if (active && info.version === next.target) { window.location.reload(); return; }
+        }
+        if (!next.busy) { waiting.current = false; return; }
+      } catch (e) {
+        if (!active) return;
+        if (!waiting.current || ++failures > 100) { setError(reason(e)); return; }
+        setError('正在等待小管家重启，恢复后将自动刷新。');
+      }
+      if (active) timer = window.setTimeout(poll, 2000);
+    }
+    if (!sending) void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [sending, version]);
+
+  async function submit(action: 'check' | 'install' | 'daily') {
+    if (sending || state?.busy) return;
+    setConfirm(false);
+    setSending(true);
+    setError('');
+    try {
+      if (action === 'daily') await api.put(path + '/daily', { enabled: !state?.daily });
+      else {
+        waiting.current = true;
+        setState(await api.post<State>(path + '/' + action, action === 'install' ? { confirm: true, digest: state?.release?.digest } : {}));
+      }
+    } catch (e) { waiting.current = false; setError(reason(e)); }
+    finally { setSending(false); }
+  }
+  const release = state?.release;
+  const busy = sending || state?.busy || state?.phase === 'manual';
+  return <section aria-label="系统更新" style={{ marginBlock: 16 }}>
+    <Flex vertical gap={10}>
+      <Flex wrap gap={8} align="center" justify="space-between">
+        <strong>系统更新 · NAS 定制版</strong>
+        {state?.enabled && <Flex align="center" gap={6}>每日检查并通过已启用的 Bark 提醒
+          <Switch aria-label="每日检查更新" disabled={busy} checked={state.daily} onChange={() => submit('daily')} /></Flex>}
+      </Flex>
+      {state && !state.enabled && <Alert type="info" title="尚未连接更新服务" description="首次启用请在绿联 Docker 为此项目配置 updater 和共享控制卷。已配置时，请检查更新容器是否正常运行。" />}
+      {state?.enabled && <>
+        <Typography.Text type="secondary">阿里云 ACR · {state.checked ? '上次检查 ' + time(state.checked) : '尚未检查'} · 仅手动安装</Typography.Text>
+        {state.phase !== 'idle' && <Alert showIcon type={state.error || state.phase === 'reverted' ? 'warning' : state.busy ? 'info' : 'success'}
+          title={state.phase === 'ready' ? release?.available ? '发现新版本 v' + release.version : '当前已是最新版本' :
+            (phases[state.phase] || state.phase) + (state.phase === 'pulling' && state.bytes ? ' · 已下载 ' + Math.round(state.bytes / 1048576) + ' MB' : '')}
+          description={state.error || (state.cleanup ? '旧容器未能自动清理，请检查绿联 Docker。' : undefined)} />}
+        {release?.available && !state.busy && <>
+          <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{release.notes}</div>
+          {!release.compatible && <Alert type="warning" title="涉及基础版本或数据库迁移，请备份后通过绿联 Docker 升级。" />}
+        </>}
+        <Flex wrap gap={8}>
+          <Button disabled={busy} onClick={() => submit('check')}>检查更新</Button>
+          {release?.available && release.compatible && !state.busy && <Button type="primary" disabled={busy}
+            onClick={() => setConfirm(true)}>立即更新</Button>}
+        </Flex>
+        {!!state.history?.length && <details><summary>更新历史</summary>
+          {state.history.map(row => <p key={row.at}>{time(row.at)} · v{row.version} · {phases[row.phase]}
+            {row.backup && <br />}{row.backup && '备份文件 ' + row.backup}</p>)}
+        </details>}
+      </>}
+      {error && <Alert type="warning" title={error} action={<Button onClick={() => window.location.reload()}>刷新状态</Button>} />}
+    </Flex>
+    <Modal open={confirm} title={'确认升级至 v' + release?.version + '？'} okText="确认升级" cancelText="暂不更新"
+      onCancel={() => setConfirm(false)} onOk={() => submit('install')} okButtonProps={{ disabled: !!busy }}>
+      <p>请先保存正在编辑的内容。系统会校验镜像并备份数据库，再短暂重启小管家。MySQL 将保持运行。</p>
+      <p>新版启动失败时将尝试恢复原容器。备份保留最近 3 份，不自动覆盖数据库。</p>
+    </Modal>
+  </section>;
+}

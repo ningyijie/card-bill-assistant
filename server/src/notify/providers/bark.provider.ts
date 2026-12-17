@@ -197,6 +197,7 @@ export const barkProvider: NotificationProvider = {
     let url: string | undefined;
     if (parsed.detailOrigin) {
       if (messages[0].preview) url = parsed.detailOrigin + '/notice/test';
+      else if (messages.length === 1 && messages[0].detail?.path === '/settings?section=about') url = parsed.detailOrigin + '/settings?section=about';
       else if (messages.every(message => message.detail)) {
         try {
           const { saveBarkDigest } = await import('../bark-digest');

@@ -1,0 +1,25 @@
+# NAS 页面升级
+
+适用于阿里云 ACR 公开仓库的 linux/amd64 定制镜像，基础服务名为 app 和 db。本功能需要 Docker Engine、默认 Compose 网络和项目原有的 MySQL 8.4 标准配置。首次在原项目中更新，不要新建数据库卷。保持原 MySQL 密码、加密密钥、端口、数据库连接和皮肤卷不变。先保留独立备份。
+
+1. 在 app 原有 volumes 下增加一项 `- update-control:/app/data/update:ro`。
+2. 在 services 下增加以下服务，将 image 替换成与 app 完全相同的阿里云地址，使用 nas-custom 标签。
+3. 在顶层 volumes 中添加 update-control 和 update-state 两个命名卷。首次需将 app 与 updater 一起更新到支持页面升级的镜像。
+
+```yaml
+  updater:
+    image: ${NAS_IMAGE:?请使用 app 的 ACR 完整镜像名和 nas-custom 标签}
+    user: "0:0"
+    command: ["node", "nas-update/main.mjs"]
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - update-control:/app/data/update
+      - update-state:/var/lib/nas-updater
+```
+
+只有 updater 访问高权限 Docker 套接字。它不暴露端口，app 通过只读共享卷上的本地套接字发起检查或确认固定摘要。不信任镜像时不要授权。请勿将 Docker 套接字挂载至 app，不要将共享卷提供给其他应用。取消此能力可以移除 updater 服务和 app 的控制卷挂载，保留数据卷。
+
+设置 → 关于系统 → 系统更新。每日检查与原提醒时刻一致，启用 Bark 时每个渠道每个镜像摘要提醒一次。配置了明细访问地址才能从 Bark 跳转。只有手动确认才会升级。基础版本或迁移目录变化时仍需在绿联升级。更新器自身需要升级时也由原 Compose 项目更新。
+
+更新前通过 db 内置的 mysqldump 导出数据库，保存在 update-state 卷的 backup-时间戳.sql.gz 文件，轮换保留 3 份。这些文件含敏感数据，请限制访问。备份不包含皮肤、Compose 配置和密钥。数据库备份失败时停止升级。新版未通过健康检查时尝试恢复旧容器，不会导入备份覆盖数据库。异常断电后更新器根据本地记录尝试恢复。若提示手动检查，先停止 updater，核对原容器和带 -nas-previous 后缀的容器，保留数据库卷与备份，不要同时运行两个 app。

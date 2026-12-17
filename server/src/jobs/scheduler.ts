@@ -255,6 +255,7 @@ export async function runSchedulerTick(now: Date = new Date()): Promise<void> {
     }
     await Promise.all([
       runDailyReminderJob(),
+      import('../routes/nas-update.routes').then(m => m.checkNasDaily()).catch(() => console.error('[job] NAS 版本检查未完成')),
       refreshEnabledOfferSources().catch(() => console.error('[job] 本次活动来源同步失败')),
       refreshOfficialCards().catch(() => console.error('[job] 本次卡片官网资料同步失败')),
       refreshCommunityDaily(false, now).catch(() => console.error('[job] 本次社区优惠同步失败')),

@@ -30,6 +30,7 @@ import offersRoutes from './routes/offers.routes';
 import skinsRoutes from './routes/skins.routes';
 import { activeSkin } from './modules/skins/service';
 import upgradesRoutes from './routes/upgrades.routes';
+import nasUpdateRoutes from './routes/nas-update.routes';
 import { initializeUpgradeState, resumeUpgradeExecution } from './modules/upgrades/upgrade.service';
 import { getUpgradeRuntimeState, isUpgradeBusinessBlocked, upgradeBusinessGate } from './modules/upgrades/upgrade.runtime';
 
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
   app.use('/api/upgrades', upgradesRoutes);
   app.use('/api/skins', skinsRoutes);
   app.use('/api', upgradeBusinessGate);
+  app.use('/api/nas-update', nasUpdateRoutes);
   app.use('/api/cards', cardsRoutes);
   app.use('/api/bills', billsRoutes);
   app.use('/api/bill-images', billImagesRoutes);
