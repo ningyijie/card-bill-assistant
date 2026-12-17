@@ -11,6 +11,7 @@ cat > compose.yml <<'YAML'
 services:
   db:
     image: mysql:8.4
+    command: ["--lower-case-table-names=1"]
     environment:
       MYSQL_ROOT_PASSWORD: temporary-root
       MYSQL_USER: reminder
@@ -50,7 +51,14 @@ volumes:
   state:
 YAML
 export COMPOSE_PROJECT_NAME="nasprobe${GITHUB_RUN_ID}"
-trap 'docker compose down -v --remove-orphans' EXIT
+cleanup() {
+  if [[ $? -ne 0 ]]; then
+    docker compose ps -a
+    docker compose logs --tail 45 app updater
+  fi
+  docker compose down -v --remove-orphans
+}
+trap cleanup EXIT
 docker compose up -d
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 "http://127.0.0.1:3010/api/app"
 docker compose exec -T app node --input-type=module <<'JS'
