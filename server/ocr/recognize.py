@@ -69,7 +69,7 @@ def read_lines(boxes):
         yield " ".join(item[2] for item in sorted(row))
 
 
-def recognize(data, compact=False):
+def recognize(data, compact=False, plans=False):
     image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("invalid image")
@@ -77,6 +77,10 @@ def recognize(data, compact=False):
     # Limit detector memory independently of the height of scroll screenshots.
     # A second, smaller pass can keep right-aligned amounts and tails on their own rows.
     scale = min(1.75, 960 / w, 9600 / h)
+    # Shared long screenshots can be only a few pixels per digit. Enlarge the
+    # narrow preview for expense capture only, within the existing tile budget.
+    if plans and w < 384 and h >= 3 * w:
+        scale = min(8, 768 / w, 9600 / h)
     if compact:
         scale = min(scale * .86, 576 / w)
     width, height = [max(32, round(n * scale / 32) * 32) for n in (w, h)]
@@ -109,4 +113,4 @@ def recognize(data, compact=False):
 
 
 if __name__ == "__main__":
-    print(recognize(sys.stdin.buffer.read(), compact="--compact" in sys.argv))
+    print(recognize(sys.stdin.buffer.read(), compact="--compact" in sys.argv, plans="--plans" in sys.argv))

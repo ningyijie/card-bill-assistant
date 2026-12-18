@@ -7,6 +7,32 @@ import { ReturnEditor } from './ReturnEditor';
 
 afterEach(() => vi.restoreAllMocks());
 
+it('被遮挡的末单单价需要主动确认，未确认不计合计或保存，核对后应回金额随实付更新', async () => {
+  const date = '2026-01-01';
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id: 'orders' });
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  vi.spyOn(api, 'get').mockResolvedValue({ status: 'ready', pages: [{ index: 1, fields: {}, transactions: [
+    { date, description: '商品甲', amount: 30 },
+    { date, description: '商品乙', amount: 0, unitPrice: 11880 },
+  ] }] });
+  render(<App><ReturnEditor editor={{ kind: 'plans', draft: blank(date) }}
+    data={{ today: date, plans: [], receipts: [] }} cards={[]} destinations={[]}
+    close={vi.fn()} saved={vi.fn()} /></App>);
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['test'], 'orders.jpg', { type: 'image/jpeg' })] },
+  });
+  expect(await screen.findByText('核对第 2 笔实付')).toBeTruthy();
+  expect(screen.getByText('消费合计 ¥30.00')).toBeTruthy();
+  expect(screen.queryByText('确认保存 2 笔')).toBeNull();
+  fireEvent.click(screen.getByText('按单价填入 ¥11,880.00'));
+  expect(screen.getByText('消费合计 ¥11,910.00')).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('确认保存 2 笔'));
+  expect(save).toHaveBeenCalledWith('/api/returns/plans', [
+    expect.objectContaining({ amount: 3000 }), expect.objectContaining({ amount: 1188000, expected: 1188000 }),
+  ]);
+});
+
 it('消费截图识别为空时在底部提示，重新上传后展示笔数和实付合计，确认前不写入', async () => {
   const date = '2026-01-01';
   const upload = vi.spyOn(api, 'uploadForm').mockResolvedValue({ id: 'test' });

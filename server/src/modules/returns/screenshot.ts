@@ -8,6 +8,37 @@ function mask(value: string) {
   return value.replace(/(?:\d[ -]?){12,}/g, s => '尾号' + s.replace(/\D/g, '').slice(-4)).slice(0, 120);
 }
 
+type OrderDraft = ScreenshotTransaction & { unitPrice?: number };
+type ReturnCapture = Omit<ReturnType<typeof parseScreenshotText>, 'transactions'> & { transactions: OrderDraft[] };
+const excludedOrder = /退款|撤销|待支付|待付款|失败|已取消|处理中|交易关闭/;
+
+function orderAmount(value: string) {
+  const amount = Number(value.replace(/,/g, ''));
+  return amount > 0 && amount < 21474836.48 ? amount : undefined;
+}
+
+// 悬浮按钮可能挡住末单实付。仅在能定位唯一单件商品时提供单价建议，不按单价入账。
+function singleItemPrice(block: string) {
+  if (/共\s*(?!1\s*件)\d+\s*件|优惠|抵扣|折扣|减免/.test(block)) return;
+  const goods = block.split(/共\s*1\s*件商品|实付/, 1)[0];
+  const items = [...goods.matchAll(/(?:^|\s)¥?[ \t]*(\d{1,8}(?:,\d{3})*\.\d{1,2})\s*[×xX*]\s*(\d+)[ \t]*$/gm)];
+  if (items.length) return items.length === 1 && items[0][2] === '1' ? orderAmount(items[0][1]) : undefined;
+  // 数量在最右侧，有时单独一列漏读，此时要求有明确的「共1件商品」。
+  if (!/共\s*1\s*件商品/.test(block) || /[×xX*]\s*\d/.test(goods)) return;
+  const prices = [...goods.matchAll(/¥\s*(\d{1,8}(?:,\d{3})*\.\d{1,2})[ \t]*$/gm)];
+  if (prices.length === 1) return orderAmount(prices[0][1]);
+}
+
+// 极窄长图可能连订单编号也读不清。只在末尾两行仍有相互印证的金额片段时
+// 提供一个无日期、无实付的候选，不推测订单状态、编号或其他订单的金额。
+function obscuredLastPrice(lines: string[]) {
+  const end = lines.filter(line => !/^[-\s]*END[-\s]*$/i.test(line)).slice(-2);
+  const price = end[0]?.match(/^[¥Y]?\s*(\d{3,7})\.\d{1,2}$/);
+  const fragment = end[1]?.match(/^[¥Y]\s*(\d{3,7})$/)?.[1];
+  if (!price || !fragment || !(price[1].endsWith(fragment) || price[1].startsWith(fragment))) return;
+  return orderAmount(price[0].replace(/^[¥Y]/, ''));
+}
+
 // 订单列表一单可能同时显示商品单价、件数和实付款。按编号分段，只取本单的实付合计。
 function orderDrafts(text: string, purpose: CapturePurpose) {
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
@@ -20,22 +51,35 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
   });
   const list = /共\s*\d+\s*件商品/.test(text) || headers.some(h => h.status === '已完成' && /实付/.test(text));
   if (!/预售订单/.test(text) && !(headers.length && list)) return;
-  const transactions: ScreenshotTransaction[] = [];
+  const transactions: OrderDraft[] = [];
   const fields: ScreenshotFields = { currency: 'CNY' };
   if (purpose === 'receipts') return { fields, transactions, warning: '订单列表仅用于记消费，请上传实际到账流水。' };
+  if (!headers.length && !excludedOrder.test(text.replace(/全部\s*已完成\s*已退款/, ''))) {
+    const unitPrice = obscuredLastPrice(lines);
+    if (unitPrice) return {
+      fields, transactions: [{ date: '', description: '预售订单', amount: 0, unitPrice }],
+      warning: '图片模糊，仅找到末笔候选。请核对订单是否已完成、消费日和实付款，其他订单请分段上传清晰截图。',
+    };
+  }
   let inferred = false;
-  const seen = new Set<string>();
+  const byId = new Map<string, OrderDraft>();
   for (const [i, header] of headers.entries()) {
     if (header.status !== '已完成') continue;
     const body = lines.slice(header.index + 1, headers[i + 1]?.start);
     const id = (header.id || body.shift() || '').replace(/\s/g, '').toUpperCase().replace(/P0$/, 'PO');
-    if (!/^[A-Z0-9-]{8,48}$/.test(id) || seen.has(id)) continue;
-    const block = body.join('\n');
-    if (/退款|撤销|待支付|失败|已取消|处理中/.test(block)) continue;
-    const payments = [...block.matchAll(/实付(?:款|金额)?\s*:?\s*(?:¥|人民币|CNY)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*元?[ \t]*$/gm)];
-    if (payments.length !== 1 || block.match(/实付/g)?.length !== 1) continue;
-    const amount = Number(payments[0][1].replace(/,/g, ''));
-    if (!(amount > 0 && amount < 21474836.48)) continue;
+    if (!/^[A-Z0-9-]{8,48}$/.test(id) || byId.get(id)?.amount) continue;
+    const block = body.join('\n').replace(/[- \t]*END[- \t]*$/i, '').trimEnd();
+    if (excludedOrder.test(block)) continue;
+    const price = singleItemPrice(block);
+    if ((block.match(/实付/g)?.length ?? 0) > 1) continue;
+    const value = block.match(/实付(?:款|金额)?\s*:?\s*(?:¥|人民币|CNY)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*元?[ \t]*[↑⬆⇧]?[ \t]*$/m)?.[1];
+    const amount = value ? orderAmount(value) : undefined;
+    if (value && !amount) continue;
+    // 例如 ¥11880.0 被挡后可能读成完整的整数 ¥1188。保留清晰的折后实付。
+    const digits = value?.replace(/,/g, '');
+    const review = !amount || (price && price !== amount && digits && !digits.includes('.') &&
+      (String(price).startsWith(digits) || String(price).endsWith(digits) || amount > price));
+    if (review && (!price || (!/实付|共\s*1\s*件商品/.test(block) && i !== headers.length - 1))) continue;
     const paid = block.match(/(?:付款|支付)(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/);
     const parts = paid ?? id.match(/^(20\d{2})(\d{2})(\d{2})\d{4,}/);
     const day = parts ? [parts[1], parts[2].padStart(2, '0'), parts[3].padStart(2, '0')].join('-') : '';
@@ -46,10 +90,13 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
       first.replace(/\|[^|]*\.+$/, '').replace(/\.+$/, '').trim();
     // 保留短尾号，区别同日、同名且同价的订单，不把订单编号识别为银行卡。
     const suffix = id.replace(/PO$/, '').slice(-6);
-    transactions.push({ date, amount, description: mask(title || '订单消费').slice(0, 100) + ' · 订单尾号' + suffix });
-    seen.add(id);
+    const description = mask(title || '订单消费').slice(0, 100) + ' · 订单尾号' + suffix;
+    byId.set(id, review ? { date, description, amount: 0, unitPrice: price } : { date, description, amount });
   }
+  transactions.push(...byId.values());
   const warnings = [];
+  const pending = transactions.filter(t => t.unitPrice).length;
+  if (pending) warnings.push(pending + ' 笔实付款不清晰，请核对后填入实际支付金额。');
   if (!transactions.length) warnings.push('未识别到有明确实付款的已完成订单，请保留订单状态、编号和实付款。');
   else if (headers.length !== transactions.length) warnings.push('已跳过 ' + (headers.length - transactions.length) + ' 条未完成、退款、重复或信息不全的订单。');
   if (inferred) warnings.push('部分消费日按订单编号前八位推算，请核对实际付款日期。');
@@ -58,7 +105,7 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
 }
 
 // 截图只产生核对草稿。信用卡账单以支出为正，收支流水以入账为正。
-export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, banks: string[] = []): ReturnType<typeof parseScreenshotText> {
+export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, banks: string[] = []): ReturnCapture {
   const text = raw.normalize('NFKC').replace(/([\p{Script=Han}])[^\S\n]+(?=[\p{Script=Han}])/gu, '$1')
     .replace(/[−–—]/g, '-').replace(/([+-])\s*¥\s*/g, '$1').replace(/¥\s*([+-])/g, '$1');
   const { fields, transactions } = parseScreenshotText(text, banks);

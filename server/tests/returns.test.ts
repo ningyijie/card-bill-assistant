@@ -45,6 +45,51 @@ describe('回款对账', () => {
 });
 
 describe('回款截图', () => {
+  it('长图最后一单实付被遮挡时保留单价待确认，不少一单也不把残缺金额当成实付', () => {
+    const previous = Array.from({ length: 17 }, (_, i) =>
+      '已完成 订单编号:20260102000000' + String(i).padStart(2, '0') + 'PO\n商品甲\n¥88.0 ×1\n共1件商品 实付款: ¥80.0');
+    const header = ['预售订单', ...previous, '已完成', '订单编号:2026010200000020PO', '商品乙'];
+    for (const tail of ['￥11,880.0 ×1\n共1件商品 实付款: ￥1188↑', '￥11880.0\n× 1\n共1件商品 实付款: ￥11880.',
+      '￥11880.0\n共1件商品 实付款: ￥11...']) {
+      const result = parseReturnScreenshot([...header, tail, '— END —'].join('\n'), 'plans');
+      expect(result.transactions).toHaveLength(18);
+      expect(result.transactions.at(-1)).toEqual({
+        date: '2026-01-02', description: '商品乙 · 订单尾号000020', amount: 0, unitPrice: 11880,
+      });
+      expect(result.transactions.reduce((n, t) => n + t.amount, 0)).toBe(17 * 80);
+      expect(result.warning).toContain('1 笔实付款不清晰');
+    }
+    const clear = [...header, '￥11880.0 ×1', '共1件商品 实付款: ￥11000.50 ↑ — END —'].join('\n');
+    expect(parseReturnScreenshot(clear, 'plans').transactions.at(-1)?.amount).toBe(11000.50);
+    expect(parseReturnScreenshot(clear, 'receipts').transactions).toEqual([]);
+  });
+
+  it('缺失订单头的缩略图只提供末笔候选，不推断日期、状态、卡号或到账', () => {
+    const text = '<预售订单 ☆\n全部\n1000\n1000\n11880.0\nY1880';
+    expect(parseReturnScreenshot(text, 'plans').transactions).toEqual([
+      { date: '', description: '预售订单', amount: 0, unitPrice: 11880 },
+    ]);
+    expect(parseReturnScreenshot(text, 'receipts').transactions).toEqual([]);
+    expect(parseReturnScreenshot(text.replace('Y1880', 'Y2500'), 'plans').transactions).toEqual([]);
+    expect(parseReturnScreenshot(text.replace('全部', '已退款'), 'plans').transactions).toEqual([]);
+  });
+
+  it('同一编号的完整实付优先于残缺候选，同价不同编号不合并', () => {
+    const block = '已完成 订单编号:2026010200000020PO\n商品乙\n￥320.0 ×1\n共1件商品 实付款: ￥';
+    const text = ['预售订单', block + '32', block + '300', block.replace('20PO', '21PO') + '300'].join('\n');
+    const { transactions } = parseReturnScreenshot(text, 'plans');
+    expect(transactions.map(t => t.amount)).toEqual([300, 300]);
+    expect(transactions.every(t => !t.unitPrice)).toBe(true);
+  });
+
+  it('不从多件、退款、折扣、实付为零或冲突金额推算单价', () => {
+    for (const body of ['¥20.0 ×2', '¥20.0 ×1\n¥10.0 ×1', '¥20.0 ×1\n部分退款', '¥20.0 ×1\n优惠5元',
+      '¥20.0 ×1\n实付款:¥0.00', '¥20.0 ×1\n实付20\n实付10']) {
+      const text = '预售订单\n已完成 订单编号:2026010200000020PO\n商品\n' + body + '\n-- END --';
+      expect(parseReturnScreenshot(text, 'plans').transactions).toEqual([]);
+    }
+  });
+
   it('预售订单列表逐笔读取实付款，不累计单价，不把编号当卡号或回款', () => {
     const list = [
       '预售订单', '全部 已完成 已退款',

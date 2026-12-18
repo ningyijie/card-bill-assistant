@@ -36,10 +36,12 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const reviewRef = useRef<HTMLDivElement>(null);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const checked = preview(data, editor, rows, days);
   const valid = checked.filter(r => !r.duplicate);
+  const pending = rows.findIndex(row => row.unitPrice && !row.amount);
   const hasAmount = valid.some(r => r.value.amount > 0);
   const update = (index: number, patch: Partial<Draft>) => {
     setError('');
@@ -106,13 +108,17 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
 
   return <Modal open width={680} title={(id ? '编辑' : '记录') + (receipt ? '回款' : '消费')}
     onCancel={() => { if (busy !== '正在保存') close(); }} mask={{ closable: false }}
-    onOk={save} okText={id || !hasAmount ? '保存' : '确认保存 ' + valid.length + ' 笔'} okButtonProps={{ disabled: !!busy || !hasAmount }}
+    onOk={save} okText={id || !hasAmount || pending >= 0 ? '保存' : '确认保存 ' + valid.length + ' 笔'}
+    okButtonProps={{ disabled: !!busy || !hasAmount || pending >= 0 }}
     cancelText="取消" styles={{ body: { maxHeight: '68dvh', overflowY: 'auto' } }}
     footer={buttons => <>
       {error ? <Alert type="error" title={error} style={{ marginBottom: 10, textAlign: 'left' }} />
         : valid.length > 1 && hasAmount && <div className="monthly-secondary" style={{ marginBottom: 8 }}>
           {receipt ? '到账' : '消费'}合计 {money(valid.reduce((sum, row) => sum + row.value.amount, 0))}
         </div>}
+      {pending >= 0 && rows.length > 1 && <Button type="link" onClick={() => reviewRef.current?.scrollIntoView({ block: 'center' })}>
+        核对第 {pending + 1} 笔实付
+      </Button>}
       {buttons}
     </>}>
     <div className="return-form">
@@ -134,11 +140,15 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
       {warnings.map(text => <Alert key={text} type="warning" title={text} />)}
       {rows.map((row, i) => {
         const { duplicate, value, candidates, auto, exact, selected, rule, error: problem } = checked[i];
-        return <div key={i} className="return-draft">
+        return <div key={i} className="return-draft" ref={i === pending ? reviewRef : undefined}>
           {rows.length > 1 && <Flex justify="space-between" className="wide" align="center">
             <strong>第 {i + 1} 笔</strong>
             <Button size="small" type="text" danger disabled={!!busy} onClick={() => setRows(rows.filter((_, n) => n !== i))}>移除</Button>
           </Flex>}
+          {!!row.unitPrice && !row.amount && <Alert className="wide" type="warning" title="实付款不清晰，请核对原订单后填写"
+            description={<Button size="small" disabled={!!busy} onClick={() => update(i, { amount: row.unitPrice })}>
+              按单价填入 {money(row.unitPrice)}
+            </Button>} />}
           <label>{receipt ? '到账日' : '消费日'}<Input type="date" max={data.today} value={row.date}
             onChange={e => update(i, { date: e.target.value })} /></label>
           <Amount label={receipt ? '到账金额' : '消费金额'} value={row.amount} onChange={amount => update(i, { amount })} />

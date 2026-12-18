@@ -22,6 +22,7 @@ export interface ReturnRule { id: number; keyword: string; days: number; destina
 export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[] }
 export type Draft = Omit<Entry, 'id'> & {
   source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean; screenshot?: number;
+  unitPrice?: number;
 };
 export type Editor = { kind: Kind; id?: number; draft: Draft };
 export const money = (value: number) => formatMoney(value / 100);
@@ -114,7 +115,7 @@ export interface Capture {
   pages: {
     index: number; error?: string; warning?: string; duplicateOf?: number;
     fields: { tail?: string; bankName?: string };
-    transactions: { date: string; description: string; amount: number; tail?: string }[];
+    transactions: { date: string; description: string; amount: number; tail?: string; unitPrice?: number }[];
   }[];
 }
 
@@ -130,6 +131,7 @@ export function readDrafts(capture: Capture, kind: Kind, accounts: string[], des
       const label = matches.length === 1 ? matches[0] : tail ? (page.fields.bankName || '尾号') + tail : '';
       const date = /^\d{4}-\d\d-\d\d$/.test(row.date) ? row.date : '';
       return { ...blank(date, kind === 'receipts' ? label || destination : destination),
+        ...(kind === 'plans' && row.unitPrice && !row.amount ? { unitPrice: Math.round(row.unitPrice * 100) } : {}),
         source: kind === 'plans' ? label : '', screenshot: page.index, amount: Math.round(row.amount * 100), description: row.description };
     });
   });
