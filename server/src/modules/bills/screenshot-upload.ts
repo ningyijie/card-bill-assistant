@@ -1,10 +1,11 @@
+import { recordBillEvent } from './screenshot-log';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import * as yauzl from 'yauzl';
 import { ApiError } from '../../lib/errors';
 import { listParsers } from '../../parsers/registry';
-import { parseScreenshotText, retryScreenshotRows } from './screenshot-parser';
+import { parseScreenshotText, retryScreenshotRows, unmatchedChannelAmounts } from './screenshot-parser';
 import { parseReturnScreenshot, type CapturePurpose } from '../returns/screenshot';
 
 export const SCREENSHOT_UPLOAD_LIMIT = 24 * 1024 * 1024;
@@ -15,6 +16,7 @@ interface ImageFile { name: string; data: Buffer }
 interface CapturePage extends ReturnType<typeof parseScreenshotText> {
   index: number;
   name: string;
+  diagnostic?: { engine: string; first: number; retry?: number; accepted?: boolean; unmatched: number[] };
   duplicateOf?: number;
   error?: string;
   warning?: string;
@@ -87,12 +89,12 @@ export async function readScreenshotUpload(contentType: string, data: unknown): 
   return [{ name: '截图', data }];
 }
 
-function imagePixels(data: Buffer): number {
+function imageInfo(data: Buffer) {
   if (data.length >= 24 && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
       data.toString('ascii', 12, 16) === 'IHDR') {
-    return data.readUInt32BE(16) * data.readUInt32BE(20);
+    return { width: data.readUInt32BE(16), height: data.readUInt32BE(20), format: 'PNG' };
   }
-  if (data.length < 4 || data.readUInt16BE(0) !== 0xffd8) return 0;
+  if (data.length < 4 || data.readUInt16BE(0) !== 0xffd8) return;
   let offset = 2;
   while (offset + 3 < data.length && data[offset++] === 0xff) {
     while (data[offset] === 0xff) offset++;
@@ -101,11 +103,17 @@ function imagePixels(data: Buffer): number {
     const length = data.readUInt16BE(offset);
     if (length < 2 || offset + length > data.length) break;
     if ((marker >= 0xc0 && marker <= 0xcf) && ![0xc4, 0xc8, 0xcc].includes(marker) && length >= 8) {
-      return data.readUInt16BE(offset + 3) * data.readUInt16BE(offset + 5);
+      return { width: data.readUInt16BE(offset + 5), height: data.readUInt16BE(offset + 3), format: 'JPEG' };
     }
     offset += length;
   }
-  return 0;
+  return;
+}
+
+class OcrFailure extends ApiError {
+  constructor(readonly reason: string) {
+    super(422, '没能识别这张截图，请检查清晰度或手动补填');
+  }
 }
 
 function runOcr(data: Buffer, command: string, args: string[]): Promise<string> {
@@ -115,7 +123,11 @@ function runOcr(data: Buffer, command: string, args: string[]): Promise<string> 
       env: { PATH: process.env.PATH, LANG: 'C.UTF-8', OMP_THREAD_LIMIT: '1' },
     }, (error, stdout) => {
       if (!error) resolve(stdout);
-      else reject(new ApiError(422, error.code === 'ENOENT' ? '服务端未安装截图识别组件' : '没能识别这张截图，请检查清晰度或手动补填'));
+      else reject(new OcrFailure(error.code === 'ENOENT' ? '未找到识别组件'
+        : error.killed && error.signal === 'SIGKILL' ? '识别超过 30 秒'
+        : error.signal === 'SIGKILL' ? '识别进程被系统终止'
+        : error.signal === 'SIGILL' ? '处理器不支持当前指令'
+        : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? '识别结果过长' : '识别进程异常退出'));
     });
     child.stdin?.on('error', () => undefined);
     child.stdin?.end(data);
@@ -125,18 +137,25 @@ function runOcr(data: Buffer, command: string, args: string[]): Promise<string> 
 // 两个上传批次可以同时排队，但整台 NAS 只启动一个识别子进程。每张图结束即释放模型。
 let ocrQueue = Promise.resolve();
 function recognizeImage(data: Buffer, mode?: 'compact' | 'plans') {
-  const pixels = imagePixels(data);
+  const info = imageInfo(data);
+  const pixels = info && info.width * info.height;
   if (!pixels) throw new ApiError(400, '请使用 PNG 或 JPEG 截图');
   if (pixels > MAX_PIXELS) throw new ApiError(400, '截图像素过多，请裁剪或分成几张上传');
   const task = ocrQueue.then(async () => {
     const python = process.env.SCREENSHOT_OCR_PYTHON;
+    let reason = python ? '内置识别未返回文字' : '未配置内置识别';
     if (python) {
-      const text = await runOcr(data, python, ['-I', 'ocr/recognize.py', ...(mode ? ['--' + mode] : [])]).catch(() => '');
-      if (text.trim()) return { text, fallback: false };
+      const text = await runOcr(data, python, ['-I', 'ocr/recognize.py', ...(mode ? ['--' + mode] : [])]).catch(error => {
+        reason = error instanceof OcrFailure ? error.reason : '识别组件启动失败';
+        return '';
+      });
+      if (text.trim()) return { text, fallback: false, reason: undefined };
     }
-    if (mode === 'compact') return { text: '', fallback: false };
-    const text = await runOcr(data, 'tesseract', ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '6']);
-    return { text, fallback: Boolean(python) };
+    if (mode === 'compact') return { text: '', fallback: false, reason };
+    const text = await runOcr(data, 'tesseract', ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '6']).catch(error => {
+      throw new OcrFailure(reason + '，备用识别' + (error instanceof OcrFailure ? error.reason : '失败'));
+    });
+    return { text, fallback: Boolean(python), reason };
   });
   ocrQueue = task.then(() => undefined, () => undefined);
   return task;
@@ -148,10 +167,12 @@ export async function recognizeOfferScreenshot(data: Buffer): Promise<string> {
   try { return (await recognizeImage(data)).text; } finally { running--; }
 }
 
-async function recognizeBatch(capture: Capture, files: ImageFile[], purpose?: CapturePurpose) {
+async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[], purpose?: CapturePurpose) {
   const seen = new Map<string, number>();
   const bankNames = listParsers().map((parser) => parser.bankName).filter((name) => name.endsWith('银行'));
   for (const [index, file] of files.entries()) {
+    const started = Date.now();
+    let reason: string | undefined;
     const page: CapturePage = { index: index + 1, name: file.name, fields: {}, transactions: [] };
     const hash = createHash('sha256').update(file.data).digest('hex');
     const previous = seen.get(hash);
@@ -159,24 +180,49 @@ async function recognizeBatch(capture: Capture, files: ImageFile[], purpose?: Ca
       if (previous !== undefined) page.duplicateOf = previous;
       else {
         seen.set(hash, page.index);
-        const { text, fallback } = await recognizeImage(file.data, purpose === 'plans' ? 'plans' : undefined);
+        const { text, fallback, reason: primaryReason } = await recognizeImage(file.data, purpose === 'plans' ? 'plans' : undefined);
+        reason = primaryReason;
         Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames) : parseScreenshotText(text, bankNames));
+        if (!purpose) page.diagnostic = {
+          engine: process.env.SCREENSHOT_OCR_PYTHON && !fallback ? '内置 OCR' : 'Tesseract',
+          first: page.transactions.length, unmatched: [],
+        };
+        let reviewText = text;
         // 已出现明显漏行时才串行复读，不增加并发模型数。复读失败保留首轮预览。
         if (!purpose && page.unbilled && page.expectedCount && process.env.SCREENSHOT_OCR_PYTHON
           && page.expectedCount > page.transactions.length && (page.expectedCount - page.transactions.length > 1
             || (text.match(/尾\s*号/g)?.length ?? 0) > page.transactions.length)) {
           const retry = await recognizeImage(file.data, 'compact');
+          if (retry.reason) reason = [reason, '复读' + retry.reason].filter(Boolean).join('，');
+          if (page.diagnostic) page.diagnostic.retry = 0;
           if (retry.text.trim()) {
-            const repaired = retryScreenshotRows(page, parseScreenshotText(retry.text, bankNames));
+            const second = parseScreenshotText(retry.text, bankNames);
+            const repaired = retryScreenshotRows(page, second);
+            if (page.diagnostic) {
+              page.diagnostic.retry = second.transactions.length;
+              page.diagnostic.accepted = Boolean(repaired);
+            }
+            if (repaired) reviewText = retry.text;
             if (repaired) Object.assign(page, repaired);
           }
+        }
+        if (page.diagnostic && page.unbilled) {
+          page.diagnostic.unmatched = unmatchedChannelAmounts(reviewText, page.transactions);
         }
         if (fallback) page.warning = ['已使用备用识别，请核对金额和正负号。', page.warning].filter(Boolean).join(' ');
         if (text.trim() === '') page.error = '未识别到文字，请手动补填或重新上传';
       }
     } catch (error) {
+      reason = error instanceof OcrFailure ? error.reason : '图片校验或处理失败';
       page.error = error instanceof ApiError ? error.message : '未识别到这张截图';
     }
+    if (!purpose) recordBillEvent(capture.owner, {
+      reason, elapsedMs: Date.now() - started,
+      batch, page: page.index, ...imageInfo(file.data), bytes: file.data.length, engine: page.diagnostic?.engine,
+      expected: page.expectedCount, first: page.diagnostic?.first, retry: page.diagnostic?.retry,
+      accepted: page.diagnostic?.accepted, unmatched: page.diagnostic?.unmatched.length,
+      preview: page.transactions.length, status: page.error ? 'error' : page.duplicateOf ? 'duplicate' : page.warning ? 'review' : 'ok',
+    });
     capture.pages.push(page);
   }
 }
@@ -192,7 +238,7 @@ export function createScreenshotCapture(owner: number, files: ImageFile[], purpo
   const capture: Capture = { owner, expiresAt: Date.now() + TTL_MS, status: 'processing', total: files.length, pages: [] };
   captures.set(id, capture);
   running++;
-  void recognizeBatch(capture, files, purpose).finally(() => {
+  void recognizeBatch(id.slice(0, 8), capture, files, purpose).finally(() => {
     capture.status = 'ready';
     capture.expiresAt = Date.now() + TTL_MS;
     running--;

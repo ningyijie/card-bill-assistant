@@ -1,3 +1,4 @@
+import { recentBillEvents, recordBillEvent } from '../modules/bills/screenshot-log';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { afterSpendImport } from '../modules/bills/after-spend-import';
 import express, { Router, type Request } from 'express';
@@ -62,6 +63,10 @@ router.post('/', attemptLimit(20, 60_000, { countSuccess: true }), upload, async
   res.status(202).json(await uploadBatch(req, ownerOf(req)));
 }));
 
+router.get('/logs/recent', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(recentBillEvents(ownerOf(req)));
+}));
+
 router.get('/:id', asyncHandler(async (req, res) => {
   res.json(getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id)));
 }));
@@ -69,14 +74,20 @@ router.get('/:id', asyncHandler(async (req, res) => {
 router.post('/:id/bills', asyncHandler(async (req, res) => {
   const capture = getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id));
   if (capture.status !== 'ready') throw new ApiError(409, '截图仍在识别，请稍等');
-  res.json(await saveScreenshotBill(screenshotBillSchema.parse(req.body)));
+  const input = screenshotBillSchema.parse(req.body);
+  const result = await saveScreenshotBill(input);
+  recordBillEvent(ownerOf(req), { batch: String(req.params.id).slice(0, 8), submitted: input.transactions?.length ?? 0, status: result.status, duplicates: result.duplicateTransactions });
+  res.json(result);
   afterSpendImport();
 }));
 
 router.post('/:id/transactions', asyncHandler(async (req, res) => {
   const capture = getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id));
   if (capture.status !== 'ready') throw new ApiError(409, '截图仍在识别，请稍等');
-  res.json(await saveUnbilledScreenshot(unbilledScreenshotSchema.parse(req.body)));
+  const input = unbilledScreenshotSchema.parse(req.body);
+  const result = await saveUnbilledScreenshot(input);
+  recordBillEvent(ownerOf(req), { batch: String(req.params.id).slice(0, 8), submitted: input.transactions?.length ?? 0, status: 'unbilled', added: result.added, duplicates: result.duplicates });
+  res.json(result);
   afterSpendImport();
 }));
 

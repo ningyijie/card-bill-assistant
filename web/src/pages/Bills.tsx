@@ -1,3 +1,4 @@
+import BillRecognitionLog from '../components/BillRecognitionLog';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Alert, App, Button, Input, Segmented, Select, Space } from 'antd';
@@ -31,6 +32,7 @@ export default function Bills() {
   const [settings, setSettings] = useState(false);
   const [stats, setStats] = useState(false);
   const [filters, setFilters] = useState(false);
+  const [showLog, setShowLog] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(params.get('import') === 'screenshot');
   const captureId = params.get('capture') ?? undefined;
   const [revision, setRevision] = useState(0);
@@ -77,6 +79,7 @@ export default function Bills() {
   };
   const captureButton = <Button type="primary" className="agenda-capture-launch" onClick={() => setCaptureOpen(true)}>导入账单截图</Button>;
   const settingsActions = <Space wrap className="agenda-settings-launch">{!isMobile && captureButton}
+    <Button type={isMobile ? 'default' : 'text'} onClick={() => setShowLog(true)}>识别日志</Button>
     <Button type={isMobile ? 'default' : 'text'} onClick={() => navigate('/transactions' + (scope.size ? '?' + scope.toString() : ''),
       { state: { billSource: { path: '/bills' + window.location.search } } })}>账单明细</Button>
     <Button type={isMobile ? 'default' : 'text'} icon={<ProfileOutlined />} onClick={() => setStats(true)}>账单统计</Button><Button type={isMobile ? 'default' : 'text'} icon={<SettingOutlined />} onClick={() => setSettings(true)}>自定义账单/提醒</Button></Space>;
@@ -96,6 +99,7 @@ export default function Bills() {
     <AgendaPage query={query.toString()} revision={revision} controls={isMobile ? undefined : controls} />
     <Popup visible={filters} position="bottom" closeOnMaskClick onClose={() => setFilters(false)} bodyClassName="transaction-filter-sheet"><h3 style={{ padding: '16px 20px 0' }}>筛选账单</h3>{fields}<Button type="primary" block style={{ marginBottom: 20 }} onClick={() => setFilters(false)}>查看结果</Button></Popup>
     {settings && <ReminderSettings onClose={() => setSettings(false)} onChanged={changed} />}
+    {showLog && <BillRecognitionLog onClose={() => setShowLog(false)} />}
     {stats && <BillStatistics scope={scope.toString()} onClose={() => setStats(false)} />}
     {(captureOpen || captureId) && <BillImageCapture id={captureId} cards={cards.data}
       onCapture={(id) => { setCaptureOpen(true); update({ capture: id }); }}

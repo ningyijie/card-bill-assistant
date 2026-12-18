@@ -1,6 +1,7 @@
+import { recentBillEvents } from '../src/modules/bills/screenshot-log';
 import { describe, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
-import { combineScreenshotTransactions, parseScreenshotText, retryScreenshotRows } from '../src/modules/bills/screenshot-parser';
+import { unmatchedChannelAmounts, combineScreenshotTransactions, parseScreenshotText, retryScreenshotRows } from '../src/modules/bills/screenshot-parser';
 import { createScreenshotCapture, getScreenshotCapture, readScreenshotUpload } from '../src/modules/bills/screenshot-upload';
 
 const recognize = vi.hoisted(() => vi.fn());
@@ -99,6 +100,19 @@ describe('截图识别', () => {
     ]);
   });
 
+  it('公司与尾号同排或金额独立换行时保留支付宝交易，卡尾不清时只提示金额', () => {
+    const header = '未出账单\n交易笔数：1笔\n支付宝-示例科技有限';
+    for (const layout of [' 9,900.00\n公司 尾号1111\n2026-12-11', '\n公司\n9,900.00\n2026-12-11 尾号1111']) {
+      expect(parseScreenshotText(header + layout).transactions).toEqual([
+        { date: '2026-12-11', description: '支付宝-示例科技有限公司', amount: 9900, tail: '1111' },
+      ]);
+    }
+    const unclear = header + ' 9,900.00\n公司\n2026~12-11 陶号1111';
+    const page = parseScreenshotText(unclear);
+    expect(page.transactions).toEqual([]);
+    expect(unmatchedChannelAmounts(unclear, page.transactions)).toEqual([9900]);
+  });
+
   it('按截图各卡正向支出核对差额，不把退款、还款或待还款当作总支出', () => {
     const header = '未出账单\n当前总欠款 100.50\n交易笔数：5笔 总支出金额（元）：103.00\n';
     const partial = header + '财付通-示例 20.10\n2026-12-13 尾号1111\n财付通-示例 -2.50\n2026-12-13 尾号1111\n';
@@ -136,13 +150,37 @@ describe('截图识别', () => {
         header + (args.includes('--compact') ? '支付宝-商户 9,900.00\n尾号1111\n2026-12-14\n' : '') + common)) },
     }));
     try {
+      const log = vi.spyOn(console, 'info').mockImplementation(() => {});
       const id = createScreenshotCapture(3, [{ name: 'statement.png', data: png }]);
       await vi.waitFor(() => expect(getScreenshotCapture(3, id).status).toBe('ready'));
       expect(recognize).toHaveBeenCalledTimes(2);
       const page = getScreenshotCapture(3, id).pages[0];
       expect(page.transactions.map(t => t.amount)).toEqual([9900, 12]);
+      expect(page.diagnostic).toMatchObject({ first: 1, retry: 2, accepted: true, unmatched: [] });
+      expect(log).toHaveBeenCalledWith('[bill-ocr]', expect.stringContaining(id.slice(0, 8)));
+      expect(JSON.stringify(log.mock.calls).replaceAll(id.slice(0, 8), '')).not.toMatch(/statement.png|支付宝|9900|9,900|尾号|1111|超市/);
+      log.mockRestore();
       expect(page.warning).toContain('标注交易 3 笔，本张识别 2 笔');
     } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('内置识别超时时按账号展示图片尺寸和降级原因，不记录原文或子进程输出', async () => {
+    vi.stubEnv('SCREENSHOT_OCR_PYTHON', '/opt/ocr/bin/python');
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    recognize.mockReset().mockImplementation((bin, _args, _options, done) => ({
+      stdin: { on: () => undefined, end: () => queueMicrotask(() => bin === 'tesseract'
+        ? done(null, sample) : done({ killed: true, signal: 'SIGKILL', message: 'private' })) },
+    }));
+    try {
+      const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000a00000014', 'hex');
+      const id = createScreenshotCapture(42, [{ name: 'private.png', data: png }]);
+      await vi.waitFor(() => expect(getScreenshotCapture(42, id).status).toBe('ready'));
+      const rows = recentBillEvents(42);
+      expect(rows[0]).toMatchObject({ batch: id.slice(0, 8), width: 10, height: 20, bytes: png.length,
+        engine: 'Tesseract', reason: '识别超过 30 秒', status: 'review' });
+      expect(JSON.stringify(rows)).not.toMatch(/private|超市|华夏银行/);
+      expect(recentBillEvents(43)).toEqual([]);
+    } finally { vi.unstubAllEnvs(); log.mockRestore(); }
   });
 
   it('千位逗号被 OCR 读成点时按完整金额识别，无法判断时不截取金额前缀', () => {

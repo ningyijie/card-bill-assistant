@@ -92,6 +92,22 @@ function statementLines(raw: string[]) {
   for (let i = 0; i < raw.length; i++) {
     const line = raw[i];
     const next = raw[i + 1] ?? '';
+    // 换行的公司后缀有时与尾号同排，或者夹在商户和独立金额之间。
+    const suffix = line.match(new RegExp(`^(公司|司)\\s*(${tailPattern})\\s*${arrow}$`));
+    const previous = lines.at(-1) ?? '';
+    const prefix = previous.match(merchantLine)?.[1] ?? previous;
+    if (paymentChannel(prefix) && /有限公?$/.test(prefix)) {
+      if (suffix && dateOnly.test(next) && previous.match(merchantLine)) {
+        lines.push(suffix[1], next.match(new RegExp(datePattern))![0] + ' ' + suffix[2]);
+        i++;
+        continue;
+      }
+      if (/^(公司|司)$/.test(line) && amountOnlyLine.test(next) && !/\d[.,]\d/.test(previous)) {
+        lines.push(line + ' ' + next);
+        i++;
+        continue;
+      }
+    }
     const reversed = line.match(tailFirst);
     if (reversed) {
       lines.push(reversed[3] + ' ' + reversed[1]);
@@ -276,4 +292,19 @@ export function combineScreenshotTransactions(pages: ScreenshotTransaction[][]):
     }
   }
   return result;
+}
+
+// 只在当前用户的核对页面提示未配对的渠道金额。不能据此推断卡片、日期或自动入账。
+export function unmatchedChannelAmounts(text: string, rows: ScreenshotTransaction[]) {
+  const remaining = rows.map(row => row.amount);
+  const missing: number[] = [];
+  for (const line of text.normalize('NFKC').split('\n')) {
+    const match = line.trim().match(merchantLine);
+    if (!match || !paymentChannel(match[1])) continue;
+    const amount = moneyValue(match[2]);
+    const index = remaining.indexOf(amount);
+    if (index >= 0) remaining.splice(index, 1);
+    else if (Number.isFinite(amount)) missing.push(amount);
+  }
+  return missing.slice(0, 10);
 }

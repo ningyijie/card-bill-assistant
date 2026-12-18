@@ -17,6 +17,7 @@ interface CapturePage {
   }>;
   transactions: Transaction[];
   unbilled?: true;
+  diagnostic?: { engine: string; first: number; retry?: number; accepted?: boolean; unmatched: number[] };
   duplicateOf?: number;
   warning?: string;
   error?: string;
@@ -277,6 +278,20 @@ function CaptureReview({ capture, id, cards }: { capture: Capture; id: string; c
       <Alert key={page.index} type={page.error || page.warning ? 'warning' : 'info'}
         title={`第 ${page.index} 张 · ${page.error ?? page.warning ?? `和第 ${page.duplicateOf} 张相同，已跳过`}`} />
     ))}
+    {capture.pages.some(page => page.diagnostic) && <Collapse size="small" items={[{
+      key: 'ocr', label: '识别诊断 · 批次 ' + id.slice(0, 8),
+      children: capture.pages.map(page => {
+        const info = page.diagnostic;
+        if (!info) return null;
+        return <div key={page.index}>
+          第 {page.index} 张 · {info.engine} · 首轮 {info.first} 笔
+          {info.retry !== undefined && ` · 复读 ${info.retry} 笔（${info.accepted ? '已采用' : '保留首轮'}）`}
+          {' · '}预览 {page.transactions.length} 笔
+          {!!info.unmatched.length && <div>识别到渠道金额但未匹配交易，未自动入账，请核对原图、日期和卡尾号。
+            {info.unmatched.map(amount => amount.toFixed(2)).join('、')} 元</div>}
+        </div>;
+      }),
+    }]} />}
     {drafts.map((draft) => <DraftReview key={draft.key} id={id} draft={draft} pages={capture.pages} cards={cards} />)}
   </Flex>;
 }
