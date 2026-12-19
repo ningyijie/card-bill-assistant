@@ -164,6 +164,28 @@ describe('截图识别', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('长图首轮超时先切换内置缩小复读，不依赖交易总笔数，也不重复复读', async () => {
+    vi.stubEnv('SCREENSHOT_OCR_PYTHON', '/opt/ocr/bin/python');
+    const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000', 'hex');
+    png.writeUInt32BE(884, 16);
+    png.writeUInt32BE(4479, 20);
+    recognize.mockReset().mockImplementation((_bin, args, _opts, done) => ({
+      stdin: { on: () => undefined, end: () => queueMicrotask(() => args.includes('--small-bill')
+        ? done(null, '未出账单\n支付宝-示例科技有限 9,900.00\n公司\n2026-12-11 尾号1111')
+        : done({ killed: true, signal: 'SIGKILL' })) },
+    }));
+    try {
+      const id = createScreenshotCapture(41, [{ name: 'large.png', data: png }]);
+      await vi.waitFor(() => expect(getScreenshotCapture(41, id).status).toBe('ready'));
+      expect(recognize.mock.calls.map(c => c[0])).toEqual(['/opt/ocr/bin/python', '/opt/ocr/bin/python']);
+      expect(recognize.mock.calls[0][1]).toContain('--long-bill');
+      expect(recognize.mock.calls[1][1]).toContain('--small-bill');
+      expect(recognize.mock.calls[0][2].timeout).toBe(60_000);
+      expect(getScreenshotCapture(41, id).pages[0].transactions[0]).toMatchObject({ amount: 9900, date: '2026-12-11' });
+      expect(recentBillEvents(41)[0]).toMatchObject({ engine: '内置 OCR（缩小复读）', reason: '识别超过 60 秒' });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('内置识别超时时按账号展示图片尺寸和降级原因，不记录原文或子进程输出', async () => {
     vi.stubEnv('SCREENSHOT_OCR_PYTHON', '/opt/ocr/bin/python');
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});

@@ -116,15 +116,15 @@ class OcrFailure extends ApiError {
   }
 }
 
-function runOcr(data: Buffer, command: string, args: string[]): Promise<string> {
+function runOcr(data: Buffer, command: string, args: string[], timeout = 30_000): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(command, args, {
-      timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
+      timeout, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
       env: { PATH: process.env.PATH, LANG: 'C.UTF-8', OMP_THREAD_LIMIT: '1' },
     }, (error, stdout) => {
       if (!error) resolve(stdout);
       else reject(new OcrFailure(error.code === 'ENOENT' ? '未找到识别组件'
-        : error.killed && error.signal === 'SIGKILL' ? '识别超过 30 秒'
+        : error.killed && error.signal === 'SIGKILL' ? `识别超过 ${timeout / 1000} 秒`
         : error.signal === 'SIGKILL' ? '识别进程被系统终止'
         : error.signal === 'SIGILL' ? '处理器不支持当前指令'
         : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? '识别结果过长' : '识别进程异常退出'));
@@ -136,7 +136,11 @@ function runOcr(data: Buffer, command: string, args: string[]): Promise<string> 
 
 // 两个上传批次可以同时排队，但整台 NAS 只启动一个识别子进程。每张图结束即释放模型。
 let ocrQueue = Promise.resolve();
-function recognizeImage(data: Buffer, mode?: 'compact' | 'plans') {
+function isLongBill(info: { width: number; height: number }) {
+  return info.height >= 3 * info.width && info.width * info.height >= 2_000_000;
+}
+
+function recognizeImage(data: Buffer, mode?: 'compact' | 'plans' | 'statement' | 'detail') {
   const info = imageInfo(data);
   const pixels = info && info.width * info.height;
   if (!pixels) throw new ApiError(400, '请使用 PNG 或 JPEG 截图');
@@ -145,13 +149,26 @@ function recognizeImage(data: Buffer, mode?: 'compact' | 'plans') {
     const python = process.env.SCREENSHOT_OCR_PYTHON;
     let reason = python ? '内置识别未返回文字' : '未配置内置识别';
     if (python) {
-      const text = await runOcr(data, python, ['-I', 'ocr/recognize.py', ...(mode ? ['--' + mode] : [])]).catch(error => {
+      // 长账单先用内置引擎缩小复读，再决定是否降级。备用引擎可能读不到交易总笔数。
+      const statement = mode === 'statement';
+      const limit = statement && pixels >= 2_000_000 ? 60_000 : 30_000;
+      const longBill = statement && isLongBill(info);
+      const read = (arg?: string) => runOcr(data, python,
+        ['-I', 'ocr/recognize.py', ...(arg ? ['--' + arg] : [])], limit);
+      const text = await read(statement ? (longBill ? 'long-bill' : undefined) : mode === 'detail' ? undefined : mode).catch(error => {
         reason = error instanceof OcrFailure ? error.reason : '识别组件启动失败';
         return '';
       });
       if (text.trim()) return { text, fallback: false, reason: undefined };
+      if (statement && info.width > 330 && !['未找到识别组件', '处理器不支持当前指令', '识别组件启动失败'].includes(reason)) {
+        const compact = await read(longBill ? 'small-bill' : 'compact').catch(error => {
+          reason += '，复读' + (error instanceof OcrFailure ? error.reason : '失败');
+          return '';
+        });
+        if (compact.trim()) return { text: compact, fallback: false, compact: true, reason };
+      }
     }
-    if (mode === 'compact') return { text: '', fallback: false, reason };
+    if (mode === 'compact' || mode === 'detail') return { text: '', fallback: false, reason };
     const text = await runOcr(data, 'tesseract', ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '6']).catch(error => {
       throw new OcrFailure(reason + '，备用识别' + (error instanceof OcrFailure ? error.reason : '失败'));
     });
@@ -180,19 +197,23 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
       if (previous !== undefined) page.duplicateOf = previous;
       else {
         seen.set(hash, page.index);
-        const { text, fallback, reason: primaryReason } = await recognizeImage(file.data, purpose === 'plans' ? 'plans' : undefined);
+        const result = await recognizeImage(file.data, !purpose ? 'statement' : purpose === 'plans' ? 'plans' : undefined);
+        const { text, fallback, reason: primaryReason } = result;
+        const compact = 'compact' in result && result.compact;
         reason = primaryReason;
         Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames) : parseScreenshotText(text, bankNames));
         if (!purpose) page.diagnostic = {
-          engine: process.env.SCREENSHOT_OCR_PYTHON && !fallback ? '内置 OCR' : 'Tesseract',
+          engine: compact ? '内置 OCR（缩小复读）' : process.env.SCREENSHOT_OCR_PYTHON && !fallback ? '内置 OCR' : 'Tesseract',
           first: page.transactions.length, unmatched: [],
         };
         let reviewText = text;
         // 已出现明显漏行时才串行复读，不增加并发模型数。复读失败保留首轮预览。
-        if (!purpose && page.unbilled && page.expectedCount && process.env.SCREENSHOT_OCR_PYTHON
+        if (!purpose && !compact && !fallback && page.unbilled && page.expectedCount && process.env.SCREENSHOT_OCR_PYTHON
           && page.expectedCount > page.transactions.length && (page.expectedCount - page.transactions.length > 1
             || (text.match(/尾\s*号/g)?.length ?? 0) > page.transactions.length)) {
-          const retry = await recognizeImage(file.data, 'compact');
+          const info = imageInfo(file.data);
+          const longBill = info && isLongBill(info);
+          const retry = await recognizeImage(file.data, longBill ? 'detail' : 'compact');
           if (retry.reason) reason = [reason, '复读' + retry.reason].filter(Boolean).join('，');
           if (page.diagnostic) page.diagnostic.retry = 0;
           if (retry.text.trim()) {
@@ -209,7 +230,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
         if (page.diagnostic && page.unbilled) {
           page.diagnostic.unmatched = unmatchedChannelAmounts(reviewText, page.transactions);
         }
-        if (fallback) page.warning = ['已使用备用识别，请核对金额和正负号。', page.warning].filter(Boolean).join(' ');
+        if (fallback) page.warning = [`${primaryReason}，已使用备用识别，请核对金额和正负号。`, page.warning].filter(Boolean).join(' ');
         if (text.trim() === '') page.error = '未识别到文字，请手动补填或重新上传';
       }
     } catch (error) {

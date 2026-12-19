@@ -117,6 +117,32 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
   const appName = useAppName();
   const appVersion = useAppVersion();
   const { isMobile } = useResponsive();
+  const shellRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const shell = shellRef.current;
+    if (!isMobile || !viewport || !shell) return;
+    // Safari 聚焦输入框后可能保留放大和偏移。只移动导航，不重置用户缩放。
+    const reset = () => {
+      for (const key of ['left', 'width', 'top', 'bottom']) shell.style.removeProperty('--nav-' + key);
+    };
+    const sync = () => {
+      if (viewport.scale <= 1 || viewport.width < 264) return reset();
+      shell.style.setProperty('--nav-left', viewport.offsetLeft + 'px');
+      shell.style.setProperty('--nav-width', viewport.width + 'px');
+      shell.style.setProperty('--nav-top', viewport.offsetTop + 'px');
+      const bottom = document.documentElement.clientHeight - viewport.height - viewport.offsetTop;
+      shell.style.setProperty('--nav-bottom', Math.max(0, bottom) + 'px');
+    };
+    sync();
+    viewport.addEventListener('resize', sync);
+    viewport.addEventListener('scroll', sync);
+    return () => {
+      viewport.removeEventListener('resize', sync);
+      viewport.removeEventListener('scroll', sync);
+      reset();
+    };
+  }, [isMobile]);
   const historyGate = useHistoryGate();
   const [flow, setFlow] = useState<MobileFlowMeta | null>(null);
   const [pageHeader, setPageHeader] = useState<MobilePageHeader | null>(null);
@@ -662,7 +688,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
     <MobileShellContext.Provider value={mobileShellValue}>
       <NavigationGuard />
       <UpgradePrompt />
-      <div className={`app-shell ${isMobile ? 'app-shell-mobile' : 'app-shell-desktop'}`}><SkinDecorations slot="background" />
+      <div ref={shellRef} className={`app-shell ${isMobile ? 'app-shell-mobile' : 'app-shell-desktop'}`}><SkinDecorations slot="background" />
         {isMobile ? (
           <header className="mobile-app-header" data-skin-slot="header"><SkinDecorations slot="header" />
             <NavBar

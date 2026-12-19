@@ -667,9 +667,16 @@ select {
     min-height: 0;
   }
 
+  .app-shell-mobile {
+    --mobile-header-height: max(44px, var(--ant-control-height));
+    padding-top: calc(var(--mobile-header-height) + env(safe-area-inset-top));
+  }
+
   .mobile-app-header {
-    position: sticky;
-    top: 0;
+    position: fixed;
+    inset-inline-start: var(--nav-left, 0px);
+    width: var(--nav-width, 100%);
+    top: var(--nav-top, 0px);
     z-index: 30;
     display: block;
     min-height: calc(var(--mobile-header-height) + env(safe-area-inset-top));
@@ -743,9 +750,9 @@ select {
 
   .mobile-bottom-nav {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    left: var(--nav-left, 0px);
+    width: var(--nav-width, 100%);
+    bottom: var(--nav-bottom, 0px);
     z-index: 40;
     display: block;
     min-height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
@@ -756,8 +763,9 @@ select {
   }
 
   .mobile-bottom-nav .adm-tab-bar-item {
+    min-width: 0;
     min-height: var(--mobile-nav-height);
-    padding: var(--ant-padding-xs) var(--ant-padding-sm);
+    padding: var(--ant-padding-xs) var(--ant-padding-xxs);
   }
 
   .mobile-bottom-nav .adm-tab-bar-item-icon { font-size: var(--ant-font-size-heading-4); height: 1em; }

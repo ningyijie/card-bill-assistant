@@ -69,14 +69,15 @@ def read_lines(boxes):
         yield " ".join(item[2] for item in sorted(row))
 
 
-def recognize(data, compact=False, plans=False):
+def recognize(data, compact=False, plans=False, bill_width=960):
     image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("invalid image")
     h, w = image.shape[:2]
     # Limit detector memory independently of the height of scroll screenshots.
     # A second, smaller pass can keep right-aligned amounts and tails on their own rows.
-    scale = min(1.75, 960 / w, 9600 / h)
+    # Bound detector work on long bank statements without changing the uploaded file.
+    scale = min(1.75, bill_width / w, 9600 / h)
     # Shared long screenshots can be only a few pixels per digit. Enlarge the
     # narrow preview for expense capture only, within the existing tile budget.
     if plans and w < 384 and h >= 3 * w:
@@ -113,4 +114,6 @@ def recognize(data, compact=False, plans=False):
 
 
 if __name__ == "__main__":
-    print(recognize(sys.stdin.buffer.read(), compact="--compact" in sys.argv, plans="--plans" in sys.argv))
+    bill_width = 576 if "--long-bill" in sys.argv else 448 if "--small-bill" in sys.argv else 960
+    print(recognize(sys.stdin.buffer.read(), compact="--compact" in sys.argv,
+                    plans="--plans" in sys.argv, bill_width=bill_width))
