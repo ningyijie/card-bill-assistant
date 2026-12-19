@@ -68,6 +68,7 @@ export function BenefitOrder({ rows, order, onSaved, goals = false }: {
         <Button type="primary" loading={busy} onClick={() => void save()}>保存排序</Button>
       </Flex>}>
       <p className="monthly-secondary">{reset ? '保存后，所有月份将恢复默认排序。' :
+        goals ? '本期优先显示未达标和待核对的项目，其次是笔数已达标但仍有奖励空间的项目。同组内按你保存的顺序显示，每月沿用。' :
         '这里列出所选月份的全部项目。可拖动或用按钮调整，保存后每月沿用。'}</p>
       <div className="benefit-order-list" ref={list}>
         {draft?.map((row, index) => {

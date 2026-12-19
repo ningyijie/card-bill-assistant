@@ -19,6 +19,18 @@ export type SpendGoal = Spend & {
   remaining: number | null; priority: boolean; reminder: boolean; startsOn: string; endsOn: string;
 };
 
+// 只调整本期展示顺序，退款或进入新周期后重新按进度分组。
+function goalRank(goal: SpendGoal, benefits: Benefit[]) {
+  if (goal.annualStatus || goal.stage === 'full') return 2;
+  if (goal.remaining !== 0) return 0;
+  // 笔数达标后仍有返现或 UP 金空间，排在完全达标的项目之前。
+  const hasRoom = benefits.some(({ card, linkedGoalId, reward }) =>
+    card.id === goal.card.id && linkedGoalId === goal.ruleId && reward &&
+    (reward.kind === 'tourism' ? (reward.spendRemaining ?? 0) > 0
+      : reward.tiers.some(tier => tier.spendRemaining > 0)));
+  return hasRoom ? 1 : 2;
+}
+
 function ClaimReminder({ cardId, enabled, up, refresh }: {
   cardId: number; enabled: boolean; up: boolean; refresh: () => void;
 }) {
@@ -51,6 +63,8 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
 }) {
   const [expanded, setExpanded] = useState(false);
   const [details, setDetails] = useState<SpendGoal['card']>();
+  const ordered = current ? goals.map(goal => ({ goal, rank: goalRank(goal, benefits) }))
+    .sort((a, b) => a.rank - b.rank).map(item => item.goal) : goals;
   const priority = new Set(goals.filter((goal) => goal.priority).map(({ card }) => card.id)).size;
   if (!goals.length) return <div className="monthly-panel monthly-secondary">
     暂无本期消费目标。可在「卡片管理 → 编辑卡片 → 年费与消费跟踪」设置自然月或账单月目标。
@@ -67,7 +81,7 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
       </Button>}
     </Flex>
     <div className="monthly-goals">
-      {(expanded ? goals : goals.slice(0, 3)).map((goal) => {
+      {(expanded ? ordered : ordered.slice(0, 3)).map((goal) => {
         const { card, ruleId, priority, annualStatus, endsOn, reminder } = goal;
         const linked = benefits.filter((item) => item.linkedGoalId === ruleId && item.card.id === card.id);
         const otherBenefits = linked.filter((item) => !item.reward);

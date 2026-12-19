@@ -77,6 +77,29 @@ it('未绑定优惠的消费目标也有进度，银行确认优先，缺少明�
   expect(goals.getByText('已关闭提醒')).toBeTruthy();
 });
 
+it('本期已达标项目自动靠后，分组内保留手动顺序，先排序再折叠', async () => {
+  const base = { card, currency: 'CNY', byCount: true, goal: 10, bank: null, estimate: 14,
+    remaining: 0, startsOn: '2026-12-01', endsOn: '2026-12-31', basis: 'calendar_month' };
+  const spendGoals = [
+    { ...base, ruleId: 'a', name: '文旅卡已封顶' },
+    { ...base, ruleId: 'b', name: '目标乙', estimate: 6, remaining: 4 },
+    { ...base, ruleId: 'c', name: '目标甲', bank: 9, remaining: 1 },
+    { ...base, ruleId: 'd', name: '仍有返现空间' },
+  ];
+  const linked = ['a', 'd'].map((linkedGoalId, i) => ({ ...basic, offerId: i + 1, linkedGoalId,
+    title: '消费返现', progress: base, reward: { kind: 'tourism', spend: 10000 - 100 * i,
+      spendRemaining: 100 * i, availableOn: '2027-01-10' } }));
+  vi.spyOn(api, 'get').mockResolvedValue({ rows: linked, spendGoals, progressOrder: ['ga:11', 'gd:11', 'gc:11', 'gb:11'],
+    savings: [], billRewardEntries: [], cardSavings: [] });
+  renderMonth();
+  const goals = within(await screen.findByRole('region', { name: '消费达标' }));
+  const titles = () => goals.getAllByRole('article').map(item =>
+    within(item).getByText(/^(目标甲|目标乙|仍有返现空间|文旅卡已封顶)$/).textContent);
+  expect(titles()).toEqual(['目标甲', '目标乙', '仍有返现空间']);
+  fireEvent.click(goals.getByText('查看全部 4 项'));
+  expect(titles()).toEqual(['目标甲', '目标乙', '仍有返现空间', '文旅卡已封顶']);
+});
+
 it('银行确认优先判断领取资格，消费已封顶也不能把不足十笔显示为可领', async () => {
   const progress = { byCount: true, bank: 9, estimate: 11, goal: 10, basis: 'calendar_month' };
   const spendGoals = [{ ...progress, card, name: '消费十笔返现', ruleId: 'c', remaining: 1 }];
