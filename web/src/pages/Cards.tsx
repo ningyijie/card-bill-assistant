@@ -21,6 +21,7 @@ import {
   Pagination,
   Popover,
   Radio,
+  Segmented,
   Row,
   Select,
   Space,
@@ -64,6 +65,7 @@ import {
 import { Virtuoso } from 'react-virtuoso';
 import { api, ApiError } from '../api/client';
 import type { CardInput, CardRow } from '../api/types';
+import { BankPointRules } from './cards/BankPointRules';
 import { Page } from '../components/Layout';
 import BusinessRoleRibbon from '../components/BusinessRoleRibbon';
 import BankCardSurface from '../components/BankCardSurface/BankCardSurface';
@@ -1563,7 +1565,22 @@ function MobileCardConfirmSheet({
   );
 }
 
+function CardTabs({ points = false }: { points?: boolean }) {
+  const navigate = useNavigate();
+  return <Segmented block style={{ marginBottom: 12 }} value={points ? 'rules' : 'cards'}
+    options={[{ label: '我的卡片', value: 'cards' }, { label: '银行积分规则', value: 'rules' }]}
+    onChange={value => navigate(value === 'rules' ? '/cards?tab=points' : '/cards')} />;
+}
+
 export default function Cards() {
+  const { search } = useLocation();
+  if (new URLSearchParams(search).get('tab') === 'points') {
+    return <Page title="卡片管理"><CardTabs points /><BankPointRules /></Page>;
+  }
+  return <CardList />;
+}
+
+function CardList() {
   const { message, modal } = App.useApp();
   const { isMobile, mode } = useResponsive();
   const location = useLocation();
@@ -2367,6 +2384,7 @@ export default function Cards() {
   if (isMobile) {
     return withAbnormalFlow(
       <Page title="卡片管理">
+        <CardTabs />
         <MobilePullToRefresh onRefresh={load} disabled={listWritePending}>
           {rows.length > 0 && (
             <div className="cards-mobile-controls">
@@ -2505,6 +2523,7 @@ export default function Cards() {
         </Space>
       }
     >
+      <CardTabs />
       {loadError && (
         <Alert
           type="error"

@@ -96,11 +96,11 @@ function estimate(bank: string, rule: Rule, cents: number[]) {
   return { earned, remaining, stage };
 }
 
-export async function loadChannelPoints(month: string, now = today()) {
+export async function loadPointRules() {
   const [groups, saved] = await Promise.all([heldGroups(),
     prisma.appSetting.findMany({ where: { key: { startsWith: settingsPrefix } }, select: { key: true, value: true } })]);
   const overrides = new Map(saved.map(({ key, value }) => [key, value]));
-  const configured = groups.map((group) => ({
+  return groups.map((group) => ({
     ...group, rules: pointChannels.flatMap((channel) => {
       const custom = readRule(overrides.get(settingsPrefix + group.key + '.' + channel));
       const preset = defaultRule(group.bank, channel);
@@ -108,6 +108,10 @@ export async function loadChannelPoints(month: string, now = today()) {
       return rule ? [{ channel, ...rule, custom: !!custom, preset: !!preset }] : [];
     }),
   }));
+}
+
+export async function loadChannelPoints(month: string, now = today()) {
+  const configured = await loadPointRules();
   const byCard = new Map<number, string>();
   for (const group of configured) if (group.rules.length) for (const card of group.cards) byCard.set(card.id, group.key);
   const [y, m] = month.split('-').map(Number);
@@ -146,7 +150,7 @@ export async function collectPointReminders(now = today()) {
       type: `cap_points_${key}_${row.channel}_${row.stage}`, refId: 0, cardId: cards[0].id, fireDate: fromYmd(month + '-01'), channelType: 'bark' as const,
       title: `${bank}${label} · ${row.channel}积分${full ? '预计已封顶' : '接近上限'}`,
       body: `${Number(month.slice(5))}月账单估算 ${row.earned} / ${row.limit} 分（${Math.floor(row.earned * 100 / row.limit)}%）\n` + (full
-        ? '本月该渠道后续消费可能不再累积此项积分，可换卡或换渠道。'
+        ? '本月该渠道后续消费可能不再累积此项积分，可换其他银行或支付渠道。同组换卡不重置上限。'
         : `距上限还差 ${row.remaining} 分，下次支付前请核对银行积分。`),
     }];
   }));

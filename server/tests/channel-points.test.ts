@@ -77,3 +77,15 @@ it('自定义倍率和开关同组生效，未填持卡人的卡分开，可添�
   expect(pointRuleInput.safeParse({ cardId: 1, channel: '微信', rule: { ...rule, limit: 0 } }).success).toBe(false);
   await expect(savePointRule({ cardId: 99, channel: '微信', rule })).rejects.toThrow('在用卡片');
 });
+
+it('新增同持卡人卡片沿用已保存的渠道规则，跨卡封顶提醒切换银行', async () => {
+  db.card.findMany.mockResolvedValue([card]);
+  const rule = { limit: 500, rate: 1, notify: true, warnAt: 80 };
+  await savePointRule({ cardId: 1, channel: '微信', rule });
+  db.appSetting.findMany.mockResolvedValue([db.appSetting.upsert.mock.calls[0][0].create]);
+  db.card.findMany.mockResolvedValue([card, { ...card, id: 8, displayLast4: '0008' }]);
+  db.billTransaction.findMany.mockResolvedValue([tx(1, 300), tx(8, 200)]);
+  expect(await collectPointReminders(now)).toMatchObject([{
+    type: expect.stringMatching(/_微信_full$/), body: expect.stringContaining('同组换卡不重置上限'),
+  }]);
+});

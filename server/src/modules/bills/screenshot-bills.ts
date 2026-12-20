@@ -4,7 +4,7 @@ import { ApiError } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { detectAnnualFeeAmount } from '../../parsers/_util';
 import { normalizeTransactionDate, withTransactionRetry } from '../../parsers/pipeline';
-import { combineScreenshotTransactions } from './screenshot-parser';
+import { combineScreenshotTransactions, type ScreenshotFields } from './screenshot-parser';
 import { billedScreenshotMatchFilter, reconcileUnbilledScreenshots, screenshotOverlapKey, allUnbilledScreenshots } from './screenshot-reconcile';
 
 const amountSchema = z.number().min(-99_999_999.99).max(99_999_999.99)
@@ -75,6 +75,20 @@ export async function saveUnbilledScreenshot(input: z.infer<typeof unbilledScree
   }, { isolationLevel: 'Serializable' }));
 }
 
+// 中信 App 的已出账页只显示账期。出账日和还款日仅沿用同卡同月的邮件数据。
+export async function citicEmailSummary(fields: ScreenshotFields) {
+  const { bankName, tail, period, currency } = fields;
+  if (bankName !== '中信银行' || !tail || !period || currency !== 'CNY' || fields.statementDate) return;
+  const bill = await prisma.bill.findFirst({
+    where: { period, currency, source: 'email', card: { bankName, cardLast4: tail, hidden: false } },
+    select: { statementDate: true, dueDate: true, amount: true, minAmount: true },
+  });
+  if (!bill) return;
+  return { ...fields, statementDate: ymd(bill.statementDate), dueDate: ymd(bill.dueDate),
+    amount: bill.amount == null ? fields.amount : Number(bill.amount),
+    minAmount: bill.minAmount == null ? undefined : Number(bill.minAmount) };
+}
+
 export async function saveScreenshotBill(input: ScreenshotBill) {
   const statementDate = fromYmd(input.statementDate);
   const period = input.statementDate.slice(0, 7);
@@ -109,18 +123,28 @@ export async function saveScreenshotBill(input: ScreenshotBill) {
         period, currency, source: 'email',
         OR: [{ cardId }, { cardId: card.id }, { cards: { some: { cardId: card.id } } }],
       },
-      select: { id: true },
+      select: { id: true, cardId: true, statementDate: true, hasDetails: true, mailLogId: true },
     });
-    if (latest) return { id: latest.id, status: 'official' as const };
+    if (latest) {
+      const skip = { id: latest.id, status: 'official' as const };
+      if (card.bankName !== '中信银行' || latest.cardId !== card.id || otherIds.length || !transactions.length
+        || ymd(latest.statementDate) !== input.statementDate) return skip;
+      // 只允许补充汇总邮件。后续分图可继续追加，但不得混入银行已提供的交易。
+      const rows = await tx.billTransaction.findMany({
+        where: { OR: [{ billId: latest.id }, ...(latest.mailLogId ? [{ statementMailLogId: latest.mailLogId }] : [])] },
+        select: { screenshot: true },
+      });
+      if (rows.some(row => !row.screenshot) || (latest.hasDetails && !rows.length)) return skip;
+    }
 
-    const existing = await tx.bill.findUnique({
+    const existing = latest ? null : await tx.bill.findUnique({
       where: { cardId_period_currency: exact }, select: { id: true, source: true },
     });
     const amounts = { statementDate, dueDate, amount: input.amount, minAmount: input.minAmount, source: 'screenshot' };
     const payment = input.amount <= 0
       ? { paidStatus: 'paid', paidAmount: 0, paidAt: dueDate }
       : { paidStatus: 'unpaid', paidAmount: null, paidAt: null };
-    const bill = await tx.bill.upsert({
+    const bill = latest ?? await tx.bill.upsert({
       where: { cardId_period_currency: exact },
       create: { ...exact, ...amounts, ...payment },
       update: { ...amounts, ...(existing?.source === 'auto-none' ? payment : {}) },
@@ -146,7 +170,7 @@ export async function saveScreenshotBill(input: ScreenshotBill) {
         amount: row.amount, currency, sequence: sequenceStart + index, screenshot: true,
       })) });
     }
-    for (const linkedCardId of new Set([cardId, card.id, ...transactionCardIds])) {
+    for (const linkedCardId of latest ? [] : new Set([cardId, card.id, ...transactionCardIds])) {
       await tx.billCard.upsert({
         where: { billId_cardId: { billId: bill.id, cardId: linkedCardId } },
         create: { billId: bill.id, cardId: linkedCardId },
@@ -159,9 +183,9 @@ export async function saveScreenshotBill(input: ScreenshotBill) {
     const allRows = [...existingRows.map((row) => ({ description: row.description, amount: Number(row.amount) })), ...additions];
     await tx.bill.update({
       where: { id: bill.id },
-      data: { hasDetails: allRows.length > 0, annualFeeAmount: detectAnnualFeeAmount(allRows) },
+      data: { hasDetails: allRows.length > 0, ...(latest ? {} : { annualFeeAmount: detectAnnualFeeAmount(allRows) }) },
     });
-    return { id: bill.id, status: existing ? 'merged' as const : 'created' as const, duplicateTransactions: transactions.length - additions.length };
+    return { id: bill.id, status: latest || existing ? 'merged' as const : 'created' as const, duplicateTransactions: transactions.length - additions.length };
   }, { isolationLevel: 'Serializable' }));
 }
 

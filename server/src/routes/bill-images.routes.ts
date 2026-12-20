@@ -5,7 +5,7 @@ import express, { Router, type Request } from 'express';
 import { z } from 'zod';
 import { ApiError, asyncHandler } from '../lib/errors';
 import { prisma } from '../lib/prisma';
-import { saveScreenshotBill, screenshotBillSchema, saveUnbilledScreenshot, unbilledScreenshotSchema } from '../modules/bills/screenshot-bills';
+import { citicEmailSummary, saveScreenshotBill, screenshotBillSchema, saveUnbilledScreenshot, unbilledScreenshotSchema } from '../modules/bills/screenshot-bills';
 import { createScreenshotCapture, getScreenshotCapture, readScreenshotUpload, SCREENSHOT_UPLOAD_LIMIT } from '../modules/bills/screenshot-upload';
 import { requireAuth, type AuthedRequest } from './middleware';
 import { attemptLimit } from './security.middleware';
@@ -68,7 +68,15 @@ router.get('/logs/recent', asyncHandler(async (req, res) => {
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
-  res.json(getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id)));
+  const capture = getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id));
+  if (capture.status !== 'ready') return res.json(capture);
+  const pages = await Promise.all(capture.pages.map(async page => {
+    if (page.unbilled || !page.transactions.length) return page;
+    const fields = await citicEmailSummary(page.fields);
+    if (!fields) return page;
+    return { ...page, fields, warning: ['已沿用中信邮件账单的日期和应还信息。', page.warning].filter(Boolean).join(' ') };
+  }));
+  res.json({ ...capture, pages });
 }));
 
 router.post('/:id/bills', asyncHandler(async (req, res) => {
@@ -76,7 +84,7 @@ router.post('/:id/bills', asyncHandler(async (req, res) => {
   if (capture.status !== 'ready') throw new ApiError(409, '截图仍在识别，请稍等');
   const input = screenshotBillSchema.parse(req.body);
   const result = await saveScreenshotBill(input);
-  recordBillEvent(ownerOf(req), { batch: String(req.params.id).slice(0, 8), submitted: input.transactions?.length ?? 0, status: result.status, duplicates: result.duplicateTransactions });
+  recordBillEvent(ownerOf(req), { batch: String(req.params.id).slice(0, 8), submitted: input.transactions?.length ?? 0, status: result.status, duplicates: result.status === 'official' ? undefined : result.duplicateTransactions });
   res.json(result);
   afterSpendImport();
 }));

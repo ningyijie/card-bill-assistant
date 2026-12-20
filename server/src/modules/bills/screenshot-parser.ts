@@ -140,6 +140,55 @@ function reviewWarning(rows: ScreenshotTransaction[], expected?: number, total?:
   return { warning: (retried ? '已二次识别，' : '') + count + gap + '请对照原图和已有流水核对，避免重复补录。' };
 }
 
+// 动卡空间已出账列表：卡尾在页首，商户和金额在上，月日、时间和交易类型在下。
+function citicAppStatement(lines: string[]) {
+  const header = lines.slice(0, 6).join('\n');
+  const bankLine = lines.slice(0, 4).find(line => /中信/.test(line));
+  const month = header.match(/(20\d{2})[年./-](0?[1-9]|1[0-2])(?!\d|[-/.月]\d)/);
+  if (!bankLine || !month || /未出[账帐]单/.test(header)) return;
+  const tail = bankLine.match(/(?:[([]|尾号|[^\d])(\d{4})(?=[)\]]|$)/)?.[1];
+  if (!tail && !/中信银行/.test(bankLine)) return;
+  const period = month[1] + '-' + month[2].padStart(2, '0');
+  const dated = /^(\d{1,2})[-/.月](\d{2})/;
+  const money = new RegExp(`^(.*?)(?:\\s+[vx×]?|[¥￥]|(?<=[\\p{Script=Han}…)])(?=\\d))\\s*([¥￥]?\\s*${moneyPattern})\\s*${arrow}$`, 'iu');
+  const transactions: ScreenshotTransaction[] = [];
+  let uncertain = 0;
+  for (let i = 1; i < lines.length && transactions.length < 200; i++) {
+    const stamp = lines[i].match(dated);
+    if (!stamp) continue;
+    const raw = lines[i - 1];
+    const pair = raw.match(money);
+    const only = raw.replace(/^[vx×]\s*/i, '').match(amountOnlyLine);
+    if (!only && !pair) continue;
+    const prior = lines[i - 2] ?? '';
+    const description = only ? (dated.test(prior) ? '' : prior) : pair![1].trim();
+    if (/账单金额|还款额|还款金额|账单分期|立即还款|总金额/.test(description)) continue;
+    const amount = moneyValue(only?.[1] ?? pair![2]);
+    if (!Number.isFinite(amount)) continue;
+    const m = Number(stamp[1]);
+    const year = Number(month[1]) - Number(m > Number(month[2]));
+    const date = (m === Number(month[2]) || m === (Number(month[2]) + 10) % 12 + 1)
+      ? dateValue(year + '-' + m + '-' + stamp[2]) : undefined;
+    if (!date || !description) uncertain++;
+    transactions.push({ date: date ?? '', description: description.slice(0, 512), amount });
+  }
+  if (!transactions.length) return;
+  const top = lines.slice(0, 10);
+  const summary = top.map(line => line.replace(/^[vx×]\s*/i, '').match(amountOnlyLine))
+    .flatMap(match => match ? [moneyValue(match[1])] : []);
+  const billed = top.findIndex(line => /本期账单金额|本期应还金额/.test(line));
+  const labeled = billed < 0 ? undefined : top[billed].match(new RegExp(moneyPattern)) ??
+    top[billed + 1]?.match(amountOnlyLine);
+  const amount = labeled ? moneyValue(labeled[1]) : summary.length >= 2 ? unique(summary) : undefined;
+  const expectedCount = Number(top.join(' ').match(/(?:账单|共|交易笔数)[( :]*(\d{1,4})\s*笔/)?.[1]) || undefined;
+  const warnings = [expectedCount && expectedCount !== transactions.length &&
+    `标注 ${expectedCount} 笔，识别 ${transactions.length} 笔。`,
+    uncertain && `${uncertain} 笔缺少日期或商户，请补填。`,
+    '请核对账期、金额和退款方向。已有中信汇总邮件时仅补明细，已有银行明细时跳过。'];
+  return { fields: { bankName: '中信银行', period, tail, currency: 'CNY', amount },
+    transactions, expectedCount, warning: warnings.filter(Boolean).join('') };
+}
+
 export function parseScreenshotText(raw: string, bankNames: readonly string[] = []): {
   fields: ScreenshotFields; transactions: ScreenshotTransaction[]; unbilled?: true; warning?: string; expectedCount?: number;
   expectedSpend?: number;
@@ -189,6 +238,8 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
   const transactionLine = new RegExp(`^\\s*(${datePattern}|(?:0?[1-9]|1[0-2])[-/.](?:[0-2]?\\d|3[01]))\\s+(.+?)\\s+${moneyPattern}\\s*(?:CNY|RMB|USD|HKD|元)?(?:\\s+${tailPattern})?\\s*$`, 'i');
   const summaryLabel = /还款日|账单日|出账日|到期日|应还金额|最低还款/;
   const rawLines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const citic = citicAppStatement(rawLines);
+  if (citic) return citic;
   const flow = parseAccountFlow(rawLines);
   if (flow.length) return { fields: { bankName, currency }, transactions: flow, unbilled: true };
   const lines = statementLines(rawLines);

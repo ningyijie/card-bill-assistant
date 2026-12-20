@@ -8,6 +8,19 @@ const recognize = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile: recognize }));
 
 describe('截图识别', () => {
+  it('中信已出账按下行日期配对，跨年、同额与负数保留，缺失日期留空', () => {
+    const page = parseScreenshotText([
+      '中信银行悦卡（1234）', '2026-01账单', '本期账单金额(元)', '￥1,234.56',
+      '商家 ￥59.00', '01-02 10:00:00 消费', '商家 ￥59.00', '01-02 10:00:01 消费',
+      '退货 ￥-5.00', '12-31123345', '超市14208.50', '12-00 13:00:01',
+    ].join('\n'));
+    expect(page.fields).toMatchObject({ tail: '1234', period: '2026-01', amount: 1234.56 });
+    expect(page.transactions.map(t => [t.date,t.amount])).toEqual([
+      ['2026-01-02', 59], ['2026-01-02', 59], ['2025-12-31', -5], ['', 14208.50],
+    ]);
+    expect(page.warning).toContain('1 笔缺少');
+  });
+
   const sample = [
     '华夏银行信用卡 尾号 1083',
     '2026年11月账单',

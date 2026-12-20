@@ -12,7 +12,7 @@ import { appliesToCard } from '../modules/offers/compare';
 import { loadBenefitCoverage, refreshHeldCardBenefits } from '../modules/offers/benefit-coverage';
 import { loadSpendHighlights } from '../modules/bills/card-spend-service';
 import { loadMonthlyBenefits, mutedClaimCards, saveMonthlyBenefitSaving, setClaimReminder } from '../modules/offers/monthly-benefits';
-import { loadChannelPoints, pointChannels, pointRuleInput, savePointRule } from '../modules/offers/channel-points';
+import { loadPointRules, loadChannelPoints, pointChannels, pointRuleInput, savePointRule } from '../modules/offers/channel-points';
 import { knownOfferMerchants, offerCatalog, rewardCards, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
 import { initialOfferSources, offerSourceStatus, offerSources, refreshCardProductSources, refreshOfferSource } from '../modules/offers/sources';
 import { configureWechatFeed, importWechatArticle, refreshWechatFeed, wechatFeedSettings, wechatFeedStatus, wechatImportSchema } from '../modules/offers/wechat-source';
@@ -43,6 +43,11 @@ router.get('/monthly-benefits', asyncHandler(async (req, res) => {
   ]);
   res.json({ ...summary, progressOrder, pointChannels, pointGroups: groups.map(({ bank, cards, channels }) => ({ bank, cards, channels })),
     mutedClaimCards: muted });
+}));
+
+router.get('/channel-points', asyncHandler(async (_req, res) => {
+  const groups = await loadPointRules();
+  res.json({ channels: pointChannels, groups: groups.map(({ bank, cards, rules }) => ({ bank, cards, channels: rules })) });
 }));
 
 router.put('/channel-points', asyncHandler(async (req, res) => {

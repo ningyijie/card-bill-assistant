@@ -238,6 +238,25 @@ describe('applyParsedBill 明细元数据落库', () => {
     tx.bill.findMany.mockResolvedValue([]);
   });
 
+  it('中信汇总邮件只补截图明细，保留还款信息，重传去重，银行有明细时跳过', async () => {
+    tx.card.findUnique.mockResolvedValue({ id: 7, bankName: '中信银行', cardLast4: '1234' });
+    tx.bill.findFirst.mockResolvedValue({ id: 101, cardId: 7, statementDate: fromYmd('2026-08-05'), hasDetails: false, mailLogId: 55 });
+    const input = {
+      cardId: 7, statementDate: '2026-08-05', dueDate: '2026-08-23', currency: 'CNY', amount: 100,
+      minAmount: null, transactions: [{ date: '2026-08-01', description: '超市', amount: 40 }],
+    };
+    await expect(saveScreenshotBill(input)).resolves.toMatchObject({ status: 'merged' });
+    expect(tx.bill.upsert).not.toHaveBeenCalled();
+    expect(tx.bill.update).toHaveBeenCalledWith({ where: { id: 101 }, data: { hasDetails: true } });
+    const data = tx.billTransaction.createMany.mock.calls[0][0].data;
+    expect(data).toEqual([expect.objectContaining({ billId: 101, screenshot: true, amount: 40 })]);
+    tx.billTransaction.findMany.mockResolvedValueOnce(data).mockResolvedValueOnce(data);
+    await expect(saveScreenshotBill(input)).resolves.toMatchObject({ duplicateTransactions: 1 });
+    tx.billTransaction.findMany.mockResolvedValueOnce([{ screenshot: false }]);
+    await expect(saveScreenshotBill(input)).resolves.toMatchObject({ status: 'official' });
+    expect(tx.billTransaction.createMany).toHaveBeenCalledTimes(1);
+  });
+
   it('先有正式账单则跳过截图，重传截图只将新增明细追加到同一条账单', async () => {
     const input = {
       cardId: 7, statementDate: '2026-08-05', dueDate: '2026-08-23', currency: 'CNY', amount: 100,
