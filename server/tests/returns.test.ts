@@ -90,6 +90,26 @@ describe('回款截图', () => {
     }
   });
 
+  it('订单详情合并重复编号，只取实付款，区分券面值、商品价和下单日期', () => {
+    const detail = [
+      '<订单详情 ☆ 0', '已完成 订单号：2026010200001234PO', '收货地址示例', '1000元酒店预订代券',
+      '1000', '￥9900.0 ×null', '订单信息', '订单编号： 2026010200001234P0',
+      '商品总额： ￥9900.0', '下单时间： 2026-01-0312:41', '支付方式： 支付宝', '实付款： ￥9900.0',
+    ].join('\n');
+    const parsed = parseReturnScreenshot(detail, 'plans');
+    expect(parsed.transactions).toEqual([{ date: '2026-01-03', amount: 9900, description: '1000元酒店预订代券 · 订单尾号001234' }]);
+    expect(parsed.warning).toContain('下单日期');
+    expect(parsed.fields.tail).toBeUndefined();
+    const paid = parseReturnScreenshot(detail.replace('实付款： ￥9900.0', '付款时间：2026-01-04 00:01\n实付款：\n￥9,800.50'), 'plans');
+    expect(paid.transactions[0]).toMatchObject({ amount: 9800.5, date: '2026-01-04' });
+    expect(paid.warning).toBeUndefined();
+    expect(parseReturnScreenshot(detail, 'receipts').transactions).toEqual([]);
+    for (const invalid of [detail.replace('已完成','已退款'), detail.replace('已完成','待支付'),
+      detail.replace('1234P0','5678P0'), detail.replace('实付款','优惠金额'), detail + '\n实付款：￥12']) {
+      expect(parseReturnScreenshot(invalid, 'plans').transactions).toEqual([]);
+    }
+  });
+
   it('预售订单列表逐笔读取实付款，不累计单价，不把编号当卡号或回款', () => {
     const list = [
       '预售订单', '全部 已完成 已退款',

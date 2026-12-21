@@ -39,6 +39,10 @@ function obscuredLastPrice(lines: string[]) {
   return orderAmount(price[0].replace(/^[¥Y]/, ''));
 }
 
+function orderId(value: string) {
+  return value.replace(/\s/g, '').toUpperCase().replace(/P0$/, 'PO');
+}
+
 // 订单列表一单可能同时显示商品单价、件数和实付款。按编号分段，只取本单的实付合计。
 function orderDrafts(text: string, purpose: CapturePurpose) {
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
@@ -50,10 +54,19 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
     return [{ index, start: separate ? index - 1 : index, status: separate ? lines[index - 1] : status, id: match[2] }];
   });
   const list = /共\s*\d+\s*件商品/.test(text) || headers.some(h => h.status === '已完成' && /实付/.test(text));
-  if (!/预售订单/.test(text) && !(headers.length && list)) return;
+  const detail = /订单详情/.test(text) || (/订单信息/.test(text) && /下单时间|商品总额/.test(text));
+  if (!detail && !/预售订单/.test(text) && !(headers.length && list)) return;
   const transactions: OrderDraft[] = [];
   const fields: ScreenshotFields = { currency: 'CNY' };
-  if (purpose === 'receipts') return { fields, transactions, warning: '订单列表仅用于记消费，请上传实际到账流水。' };
+  if (purpose === 'receipts') return { fields, transactions, warning: '订单截图仅用于记消费，请上传实际到账流水。' };
+  if (detail) {
+    // 详情页的状态栏和订单信息区会重复展示同一编号，第二个编号不能截断实付款。
+    const ids = headers.map(h => orderId(h.id || lines[h.index + 1] || ''));
+    if (excludedOrder.test(text) || new Set(ids).size !== 1 || headers[0]?.status !== '已完成' || headers.slice(1).some(h => h.status)) {
+      return { fields, transactions, warning: '请上传单笔已完成、未退款且订单号一致的订单详情。' };
+    }
+    headers.splice(1);
+  }
   if (!headers.length && !excludedOrder.test(text.replace(/全部\s*已完成\s*已退款/, ''))) {
     const unitPrice = obscuredLastPrice(lines);
     if (unitPrice) return {
@@ -62,15 +75,16 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
     };
   }
   let inferred = false;
+  let ordered = false;
   const byId = new Map<string, OrderDraft>();
   for (const [i, header] of headers.entries()) {
     if (header.status !== '已完成') continue;
     const body = lines.slice(header.index + 1, headers[i + 1]?.start);
-    const id = (header.id || body.shift() || '').replace(/\s/g, '').toUpperCase().replace(/P0$/, 'PO');
+    const id = orderId(header.id || body.shift() || '');
     if (!/^[A-Z0-9-]{8,48}$/.test(id) || byId.get(id)?.amount) continue;
     const block = body.join('\n').replace(/[- \t]*END[- \t]*$/i, '').trimEnd();
     if (excludedOrder.test(block)) continue;
-    const price = singleItemPrice(block);
+    const price = detail ? undefined : singleItemPrice(block);
     if ((block.match(/实付/g)?.length ?? 0) > 1) continue;
     const value = block.match(/实付(?:款|金额)?\s*:?\s*(?:¥|人民币|CNY)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*元?[ \t]*[↑⬆⇧]?[ \t]*$/m)?.[1];
     const amount = value ? orderAmount(value) : undefined;
@@ -81,11 +95,17 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
       (String(price).startsWith(digits) || String(price).endsWith(digits) || amount > price));
     if (review && (!price || (!/实付|共\s*1\s*件商品/.test(block) && i !== headers.length - 1))) continue;
     const paid = block.match(/(?:付款|支付)(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/);
-    const parts = paid ?? id.match(/^(20\d{2})(\d{2})(\d{2})\d{4,}/);
+    const placed = detail ? block.match(/下单(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/) : null;
+    const parts = paid ?? placed ?? id.match(/^(20\d{2})(\d{2})(\d{2})\d{4,}/);
     const day = parts ? [parts[1], parts[2].padStart(2, '0'), parts[3].padStart(2, '0')].join('-') : '';
     const date = isValidYmd(day) ? day : '';
-    if (!paid && date) inferred = true;
-    const first = body[0] ?? '';
+    if (!paid && date) {
+      if (placed) ordered = true;
+      else inferred = true;
+    }
+    // 详情页可能有收件人和地址，只取明确的商品名或券名。
+    const first = detail ? body.find(line => /^(商品名称|商品说明)[:\s]|代金?券$/.test(line))
+      ?.replace(/^商品(?:名称|说明)[:\s]+/, '') ?? '' : body[0] ?? '';
     const title = /实付|共\s*\d+\s*件|¥|(?:付款|支付)(?:时间|日期)/.test(first) ? '' :
       first.replace(/\|[^|]*\.+$/, '').replace(/\.+$/, '').trim();
     // 保留短尾号，区别同日、同名且同价的订单，不把订单编号识别为银行卡。
@@ -99,6 +119,7 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
   if (pending) warnings.push(pending + ' 笔实付款不清晰，请核对后填入实际支付金额。');
   if (!transactions.length) warnings.push('未识别到有明确实付款的已完成订单，请保留订单状态、编号和实付款。');
   else if (headers.length !== transactions.length) warnings.push('已跳过 ' + (headers.length - transactions.length) + ' 条未完成、退款、重复或信息不全的订单。');
+  if (ordered) warnings.push('消费日采用下单日期，请核对实际付款日期。');
   if (inferred) warnings.push('部分消费日按订单编号前八位推算，请核对实际付款日期。');
   if (transactions.some(t => !t.date)) warnings.push('缺少消费日，请补填。');
   return { fields, transactions, warning: warnings.join('') || undefined };

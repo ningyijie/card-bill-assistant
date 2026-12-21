@@ -135,7 +135,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
           </Flex>}
         </Flex>
         <div className="monthly-secondary">小管家本地识别，每批最多 10 张。请核对日期、方向和卡尾，确认后仅记入回款跟踪。
-          {!receipt && '支持预售订单列表，按已完成订单的实付款逐笔识别。默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
+          {!receipt && '支持订单详情和预售订单列表，按已完成订单的实付款逐笔识别。默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
       </>}
       {warnings.map(text => <Alert key={text} type="warning" title={text} />)}
       {rows.map((row, i) => {
