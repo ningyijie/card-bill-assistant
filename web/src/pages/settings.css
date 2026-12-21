@@ -5,37 +5,60 @@
 }
 
 .settings-sections {
-  display: flex;
-  gap: 24px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  gap: 8px;
+  margin-bottom: 18px;
 }
-
 .settings-sections a {
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: 7px;
-  padding: 8px 4px;
-  min-height: 44px;
-  font-size: var(--ant-font-size);
-  color: var(--text-secondary);
-  border-bottom: 2px solid transparent;
-}
-
-.settings-sections a:hover,
-.settings-sections a[aria-current] {
-  color: var(--primary);
-}
-
-.settings-sections a[aria-current] {
-  border-color: currentColor;
+  gap: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 14px;
   font-weight: 600;
+  font-size: var(--ant-font-size);
 }
-
+.settings-sections .anticon { font-size: var(--ant-font-size-heading-4); }
+.settings-sections small {
+  display: block;
+  font-weight: 400;
+  color: var(--text-secondary);
+  font-size: var(--ant-font-size-sm);
+  margin-top: 3px;
+}
+.settings-sections a:hover, .settings-sections a[aria-current] {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+  border-color: var(--primary);
+}
+.settings-grid-overdue .overdue-basis-radio {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.settings-grid-overdue .ant-radio-wrapper {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin: 0;
+}
+.settings-grid-overdue .ant-radio-wrapper-checked {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+.settings-grid-overdue .overdue-basis-label { font-weight: 600; }
+.settings-grid-notifications .ant-empty { margin-block: 12px; }
+.settings-grid-overdue .settings-form-actions { text-align: right; }
 @media (width < 1024px) {
-  .settings-sections { gap: 0; margin-bottom: 12px; }
-  .settings-sections a { flex: 1; }
+  .settings-sections { gap: 6px; margin-bottom: 12px; }
+  .settings-sections a { flex-direction: column; justify-content: center; text-align: center; padding: 10px 3px; gap: 4px; }
+  .settings-sections small { display: none; }
+  .settings-grid-overdue .overdue-basis-radio { grid-template-columns: 1fr; }
+  .settings-grid-overdue .settings-form-actions .ant-btn { width: 100%; }
 }
 
 .settings-grid[hidden] { display: none; }

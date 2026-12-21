@@ -518,7 +518,7 @@ function OverdueBasisCard({ settings, reading, readError, onRetry }: {
         />
       ) : (
         <>
-          <Typography.Text type="secondary">过了还款日之后，按哪种口径把账单当作逾期</Typography.Text>
+          <Typography.Text type="secondary">还款日过后，哪些账单需要继续提醒？</Typography.Text>
           <div style={{ marginTop: 12 }}>
             <OverdueBasisRadio value={basis} onChange={setBasis} disabled={saving || reading} />
           </div>
@@ -653,10 +653,13 @@ export default function Settings() {
       >
         <Page title="系统设置" className="settings-page">
           <nav className="settings-sections" aria-label="设置分类">
-            {settingsSections.map(({ key, title, short, Icon }) => (
+            {settingsSections.map(({ key, title, short, hint, Icon }) => (
               <Link key={key} replace to={settingsPath(key)} state={state}
                 aria-current={section === key ? 'page' : undefined} aria-label={title}>
-                {!isMobile && <Icon aria-hidden="true" />}{isMobile ? short : title}
+                <Icon aria-hidden="true" />
+                <span>{isMobile ? key === 'about' ? '更新' : short : title}
+                  {!isMobile && <small>{hint}</small>}
+                </span>
               </Link>
             ))}
           </nav>

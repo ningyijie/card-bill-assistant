@@ -116,6 +116,7 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
   await dialog.getByLabel('自然月上限（分）').fill('15000');
   await dialog.getByLabel('每元积分').fill('1.5');
   await dialog.getByLabel('预警比例').fill('80');
+  await expect(dialog).toContainText('12,000 分预警');
   await dialog.getByRole('switch').click();
   const save = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/offers/channel-points'));
   await dialog.getByRole('button', { name: '保存上限' }).click();
@@ -123,6 +124,20 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
     limit: 15000, rate: 1.5, warnAt: 80, notify: false,
   } });
   await expect(dialog).not.toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByLabel('搜索积分分组').fill('2002');
+  await page.locator('.bp-list button').click();
+  await expect(page.locator('.bp-bank')).toContainText('2 张卡共享');
+  await expect(page.locator('.bp-row')).toHaveCount(3);
+  await page.getByRole('button', { name: '调整支付宝上限' }).click();
+  await expect(dialog).toContainText('华夏银行 · 支付宝积分');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByLabel('积分分组', { exact: true }).fill('1001');
+  await page.locator('.bp-option').filter({ hasText: '建设银行' }).click();
+  await page.locator('.bp-rules').getByRole('button', { name: '添加渠道' }).click();
+  await dialog.getByRole('button', { name: '京东' }).click();
+  await expect(dialog).toContainText('建设银行 · 京东积分');
   await page.goto('/use?cardId=5');
   await expect(panel).not.toContainText('建设银行');
   await expect(panel).toContainText('优享白');

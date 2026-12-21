@@ -21,8 +21,11 @@ it('用卡封顶跳转对应共享规则，保存一次应用到整组', async (
   </Routes></MemoryRouter>);
   expect(screen.getByText(/同组换卡不重置/)).toBeTruthy();
   fireEvent.click(screen.getByText('查看规则'));
-  expect(await screen.findByText('华夏银行 · 2 张卡共享')).toBeTruthy();
+  expect(await screen.findByText('华夏银行 · 支付宝积分')).toBeTruthy();
+  expect(screen.getByText(/2 张卡共享/)).toBeTruthy();
+  expect(screen.getByText('共享上限 · 0001、0002')).toBeTruthy();
   fireEvent.change(await screen.findByLabelText('预警比例'), { target: { value: '80' } });
+  expect(await screen.findByText(/16,000 分预警/)).toBeTruthy();
   fireEvent.click(screen.getByText('保存上限'));
   await waitFor(() => expect(put).toHaveBeenCalledWith('/api/offers/channel-points', {
     cardId: 1, channel: '支付宝', rule: { limit: 20000, rate: 1, notify: true, warnAt: 80 },
