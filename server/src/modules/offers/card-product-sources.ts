@@ -36,7 +36,7 @@ export const cardProductCatalog: CardProduct[] = [
   },
   {
     id: 'hxb-safari', bank: '华夏银行', name: '华夏银行美国运通Safari信用卡',
-    aliases: ['Safari', 'Safari卡', '华夏Safari', '华夏Safari白金卡', '运通Safari'],
+    aliases: ['Safari', 'Safari卡', '华夏Safari', '华夏Safari白金卡', '运通Safari', '美运Safari'],
     url: 'https://creditcard.hxb.com.cn/creditcard/cpzx/cpjs/hxbjxl/2026081622322428998/index.shtml',
     identity: '华夏银行美国运通Safari信用卡', offers: [
       benefit('hotel', '酒店礼遇', ['酒店礼遇', '我要预约'], ['酒店'], '华彩生活 → 高端专区 → Safari卡 → 酒店礼遇，核对适用酒店、预约和使用条件。'),
@@ -62,7 +62,7 @@ export const cardProductCatalog: CardProduct[] = [
   },
   {
     id: 'hxb-youxiang', bank: '华夏银行', name: '华夏优享白金信用卡',
-    aliases: ['优享白', '优享白金', '优享白金信用卡', '华夏优享白', '优享白金信用卡经典', '优享白金信用卡玫瑰金'],
+    aliases: ['优享白', '粉优享', '黑优享', '黑优享白金卡', '优享白金信用卡经典黑', '优享白金', '优享白金信用卡', '华夏优享白', '优享白金信用卡经典', '优享白金信用卡玫瑰金'],
     url: 'https://creditcard.hxb.com.cn/creditcard/cpzx/cpjs/hxbjxl/2026081622322492842/index.shtml',
     identity: '华夏优享白金信用卡', offers: [
       { id: 'fuel', kind: 'activity', title: '达标后加油满200减40', merchants: ['中石油', '中石化', '加油'], evidence: ['2026年4月17日-2026年12月31日', '累计交易满2888元', '单笔支付满200元可享40元立减'],
@@ -84,7 +84,7 @@ export const cardProductCatalog: CardProduct[] = [
   },
   {
     id: 'abc-airline', bank: '农业银行', name: '农行航司联名白金信用卡',
-    aliases: ['航司白', '航司白金', '农行航司白', '航司联名白金信用卡', '航空联名白金信用卡', '南航明珠白金卡', '东航联名白金卡', '国航联名白金卡', '吉祥航空联名白金卡'],
+    aliases: ['航司白', '东航白金卡', '航司白金', '农行航司白', '航司联名白金信用卡', '航空联名白金信用卡', '南航明珠白金卡', '东航联名白金卡', '国航联名白金卡', '吉祥航空联名白金卡'],
     url: 'https://www.abchina.com/cn/CreditCard/cjwt/202610/t20261015_2686800.htm', identity: '航司联名信用卡', offers: [
       benefit('miles', '积分自动兑换航司里程', ['自动转化为对应航司里程', '兑换比例按卡片等级划分'], ['航空里程', '机票'], '对应航司和卡等级决定兑换比例，在农行掌银核对具体联名卡种的入账记录。'),
       benefit('lounges', '白金级机场贵宾厅', ['白金卡等级还可额外享受机场贵宾厅'], ['机场贵宾厅'], '在农行掌银查看本卡机场名单、预约方式和次数。'),
@@ -116,7 +116,7 @@ export const cardProductCatalog: CardProduct[] = [
   },
   {
     id: 'cgb-zhenshang', bank: '广发银行', name: '广发臻尚万事达白金信用卡',
-    aliases: ['臻尚白', '万事达臻尚白', '广发臻尚白', '广发万事达臻尚白', '臻尚白金卡', '臻尚白金信用卡', '广发臻尚白金信用卡', '臻尚万事达白金信用卡'],
+    aliases: ['臻尚白', '臻尚', '万事达臻尚白', '广发臻尚白', '广发万事达臻尚白', '臻尚白金卡', '臻尚白金信用卡', '广发臻尚白金信用卡', '臻尚万事达白金信用卡'],
     url: 'https://card.cgbchina.com.cn/subsite/201401/18224302/special.html', identity: '广发臻尚白金信用卡', referenceOnly: true, offers: [
       benefit('rail', '高铁贵宾礼遇', [], ['高铁贵宾厅'], '官网资料收录于2026年12月4日。请在发现精彩 → 我的 → 权益 → 贵宾厅权益专区核对本卡消费门槛、站点及可预约次数。'),
     ],

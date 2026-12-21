@@ -30,9 +30,23 @@ import { withTransactionRetry } from '../parsers/pipeline';
 import { requireAuth, type AuthedRequest } from './middleware';
 import { benefitOrder, benefitOrderSchema, saveBenefitOrder } from '../modules/offers/benefit-order';
 
+import { portfolio } from '../modules/offers/portfolio';
+import { updateBook } from '../modules/offers/portfolio-store';
 const router = Router();
 router.use(requireAuth);
 const benefitMonth = z.string().refine((value) => isValidYm(value) && value <= periodOf(today()), '请选择有效的月份');
+
+router.get('/portfolio', asyncHandler(async (req, res) => {
+  const { month, plan, channel, selected } = z.object({
+    month: benefitMonth.optional(), plan: z.coerce.number().positive().max(10000000).optional(),
+    channel: z.enum(pointChannels).optional(), selected: z.coerce.number().int().positive().optional(),
+  }).parse(req.query);
+  res.json({ ...await portfolio(month ?? periodOf(today()), plan, channel, today(), selected), channels: pointChannels });
+}));
+router.put('/portfolio/:cardId', asyncHandler(async (req, res) => {
+  await updateBook(z.coerce.number().int().positive().parse(req.params.cardId), req.body);
+  res.json({ ok: true });
+}));
 
 router.get('/spend-highlights', asyncHandler(async (_req, res) => {
   res.json(await loadSpendHighlights());

@@ -97,6 +97,12 @@ export function extractOfficialAnnualFee(lines: string[], product: string) {
 
 const rights = [
   ['机场贵宾厅', /机场.{0,8}(?:贵宾厅|贵宾室|贵宾登机)|机场[、与和]高铁贵宾厅/],
+  ['快速安检', /快速安检|机场安检快速通道/],
+  ['紧急救援', /全球紧急救援|境外紧急救援/],
+  ['失卡保障', /失卡保障|盗刷保障/],
+  ['礼宾服务', /私人礼宾|专属礼宾服务/],
+  ['运动健身', /健身礼遇|游泳权益|运动健身权益/],
+  ['餐饮优惠', /餐饮礼遇|餐饮折扣/],
   ['高铁贵宾厅', /高铁.{0,6}(?:贵宾厅|贵宾室)/],
   ['接送机', /接送机|机场接送/],
   ['体检', /体检服务|体检礼遇|健康体检/],
@@ -161,6 +167,13 @@ function merchantFrom(title: string) {
   return voucher && !/^(?:境内|境外|单笔|笔笔|指定|消费|领取|累计|新户)/.test(voucher) ? voucher : undefined;
 }
 
+// 只从匹配产品原文提取，条件不完整的规则不自动参与估算。
+export function rewardClauses(lines: string[]) {
+  return [...new Set(lines.filter(line => line.length >= 8 && /积分|里程|返现|立减金|成长金/.test(line)
+    && /每|上限|有效期|限额|累积|累计|不计|不享|倍|兑换|返还|折算|封顶|到期|失效/.test(line)))]
+    .slice(0, 12).map(line => line.slice(0, 800));
+}
+
 export function analyzeOfficialCard(found: Extract<DiscoveredCard, { status: 'found' }>, cardId: number, bankName: string) {
   const core = linesFrom(found.profile);
   const feeRows = feeTable(found.profile, found.name);
@@ -202,5 +215,5 @@ export function analyzeOfficialCard(found: Extract<DiscoveredCard, { status: 'fo
     const evidence = core.find((line) => line.length >= 8 && !/不再提供|不享受|取消该|暂停提供/.test(line) && pattern.test(line));
     if (evidence) store(title, 'benefit', evidence, found.profile.url.href);
   }
-  return { ...annualFee, records: [...records.values()] };
+  return { ...annualFee, rewardClauses: rewardClauses(core), records: [...records.values()] };
 }

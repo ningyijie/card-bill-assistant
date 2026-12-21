@@ -16,7 +16,8 @@ import { syncReturnBills } from '../modules/returns/rules';
 import { barkBatches } from '../notify/bark-alarms';
 import { barkDetail, purgeBarkDigests } from '../notify/bark-digest';
 import type { NotificationMessage } from '../notify/types';
-import { refreshEnabledOfferSources } from '../modules/offers/sources';
+import { portfolioReminders } from '../modules/offers/portfolio';
+import { initializeHeldSources, refreshEnabledOfferSources } from '../modules/offers/sources';
 import { refreshOfficialCards } from '../modules/offers/official-card-sync';
 import { refreshCommunityDaily } from '../modules/offers/community-daily';
 import { refreshApifyXiaohongshu } from '../modules/offers/apify-xiaohongshu';
@@ -102,11 +103,16 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   return result;
 }
 
-function pointReminders() {
-  return collectPointReminders().catch(() => {
+async function pointReminders() {
+  const wallet = await portfolioReminders().catch(() => {
+    console.error('[job] 持卡权益提醒计算失败');
+    return [];
+  });
+  const points = await collectPointReminders().catch(() => {
     console.error('[job] 渠道积分提醒计算失败');
     return [];
   });
+  return [...points, ...wallet];
 }
 
 // 手动同步、确认截图及核对后按需执行，不增加定时轮询。升级期间由下一轮日常提醒补查。
@@ -272,6 +278,13 @@ export async function runSchedulerTick(now: Date = new Date()): Promise<void> {
 /** 每十分钟对齐钟表检查。上一轮拉信仍在进行时，期次任务也能按自己的时刻运行。 */
 export function startScheduler(): void {
   if (scheduledTask) return;
+  setTimeout(() => {
+    if (!scheduledTask || isUpgradeBusinessBlocked()) return;
+    trackScheduledRun(async () => {
+      await initializeHeldSources().catch(() => console.error('[job] 首次持卡权益补全失败'));
+      if (!isUpgradeBusinessBlocked()) await refreshOfficialCards().catch(() => console.error('[job] 官网补全失败'));
+    });
+  }, 30000).unref();
   scheduledTask = cron.schedule('*/10 * * * *', () => {
     void runOccurrenceJob();
     if (activeScheduledRuns.size > 0) return;

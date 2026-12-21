@@ -16,6 +16,7 @@ const statusSchema = z.object({
   identity: z.string(), checkedAt: z.iso.datetime(),
   status: z.enum(['ready', 'needs_review', 'needs_product', 'not_found', 'ambiguous', 'unavailable']),
   title: z.string().optional(), url: z.url().optional(), message: z.string().optional(), annualFeeDetail: z.string().optional(),
+  rewardClauses: z.array(z.string()).optional(),
   automaticFee: automaticFeeSchema.optional(), feeManual: z.boolean().optional(),
   benefits: z.number().int().optional(), activities: z.number().int().optional(), pendingActivities: z.number().int().optional(),
 });
@@ -107,6 +108,7 @@ async function updateOfficialProfile(cardId: number, force: boolean) {
 
     const result: OfficialProfileStatus = found.status === 'found' && analysis ? {
       identity: key, checkedAt, status: analysis.needsReview || found.partial ? 'needs_review' : 'ready', title: found.name,
+      rewardClauses: analysis.rewardClauses,
       url: found.profile.url.href, annualFeeDetail: analysis.detail || undefined,
       benefits: offers.filter(({ rule }) => rule.kind === 'benefit').length,
       activities: offers.filter(({ rule, review }) => rule.kind === 'activity' && review === 'ready').length,

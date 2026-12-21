@@ -1,0 +1,78 @@
+.wl-box,
+.wl-content,
+.wl-grid article {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.wl-box {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  margin: 0 auto 16px;
+}
+.wl-box:has(> b) {
+  max-width: 1180px;
+}
+.wl-box summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.wl-box summary::marker,
+.wl-box strong {
+  color: var(--primary);
+}
+.wl-box small {
+  font-size: var(--ant-font-size-sm);
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+.wl-content {
+  padding-top: 12px;
+}
+.wl-box .ant-form {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wl-box .ant-form-item {
+  margin: 0;
+}
+.wl-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+}
+.wl-grid article {
+  gap: 6px;
+  align-content: start;
+  padding: 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+.wl-box progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--primary);
+}
+.wl-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wl-pair .ant-form-item {
+  min-width: 0;
+  margin-bottom: 8px;
+}
+@media (max-width: 480px) {
+  .wl-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wl-box {
+    padding: 12px;
+  }
+}

@@ -19,10 +19,11 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
   collectCardSpendReminderEvents: vi.fn(async () => []),
 }));
 vi.mock('../src/modules/upgrades/upgrade-reminder', () => ({ runUpgradeReminderCheck: remindUpgrade }));
-vi.mock('../src/modules/offers/sources', () => ({ refreshEnabledOfferSources: refreshOffers }));
+vi.mock('../src/modules/offers/sources', () => ({ initializeHeldSources: vi.fn(async () => {}), refreshEnabledOfferSources: refreshOffers }));
 vi.mock('../src/modules/offers/community-daily', () => ({ refreshCommunityDaily: refreshCommunity }));
 vi.mock('../src/modules/offers/apify-xiaohongshu', () => ({ refreshApifyXiaohongshu: refreshApify }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents: vi.fn(async () => []) }));
+vi.mock('../src/modules/offers/portfolio', () => ({ portfolioReminders: vi.fn(async () => []) }));
 vi.mock('../src/modules/offers/channel-points', () => ({ collectPointReminders: vi.fn(async () => []) }));
 vi.mock('../src/notify/notification.service', () => ({ resolveNotificationChannels: vi.fn(), sendNotificationChannelBatch: vi.fn() }));
 

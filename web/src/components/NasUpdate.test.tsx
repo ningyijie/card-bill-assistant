@@ -30,3 +30,16 @@ it('未配置共享控制卷时提示首次设置', async () => {
   expect(await screen.findByText('尚未连接更新服务')).toBeTruthy();
   expect(screen.queryByText('立即更新')).toBeNull();
 });
+
+it('保留旧更新器失败时间并区分上次成功检查，不自动安装', async () => {
+  const error = '无法核对 Compose 项目、数据库或小管家配置，请检查升级配置。';
+  vi.spyOn(api, 'get').mockResolvedValue({ enabled: true, phase: 'failed', checked: 1000, error,
+    history: [{ phase: 'failed', at: 2000, error }] });
+  const post = vi.spyOn(api, 'post');
+  render(<NasUpdate version="0.9.4-0.14" />);
+  expect(await screen.findByText(/上次检查未完成/)).toBeTruthy();
+  expect(screen.getByText(/上次成功检查/)).toBeTruthy();
+  expect(screen.getByText(/不会自动安装/)).toBeTruthy();
+  expect(screen.queryByText('立即更新')).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+});

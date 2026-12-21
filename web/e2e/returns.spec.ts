@@ -130,3 +130,35 @@ for (const width of [390, 1440]) test('按标题设置回款日并启用账单�
   expect((await submitted).postDataJSON()[0]).toMatchObject({ destination: '', amount: 10000, due: '2026-12-30' });
   await expect(dialog).toHaveCount(0);
 });
+
+test('回款跟踪在窄屏切换月份和长卡名后保持在视口内', async ({ page, request }) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });
+  const destination = '示例银行储蓄卡 · ' + 'A'.repeat(42);
+  const plans = Array.from({ length: 8 }, (_, i) => ({
+    id: i + 1, amount: 1078500, expected: 1078500, date: '2026-12-20', due: '2027-01-03',
+    description: '订单' + i, destination, source: '示例卡', notify: true,
+  }));
+  await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-21', plans, receipts: [] } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/returns');
+  await expect(page.locator('.return-balance')).toContainText('86,280.00');
+  for (const name of ['回款统计月份', '筛选收款卡']) {
+    const input = page.getByRole('combobox', { name });
+    await input.focus();
+    expect(await input.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+    await input.press('ArrowDown');
+    await input.press('ArrowDown');
+    await input.press('Enter');
+  }
+  await expect(page.locator('.return-selects')).toContainText(destination);
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    for (const el of await page.locator('.return-selects .ant-select, .return-balance, .return-panel').all()) {
+      const rect = await el.boundingBox();
+      expect(rect!.x).toBeGreaterThan(0);
+      expect(rect!.x + rect!.width).toBeLessThan(width);
+    }
+  }
+});

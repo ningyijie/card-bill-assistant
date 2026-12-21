@@ -606,6 +606,9 @@ router.delete(
       const feeKeys = [...new Set([id, ...cascaded.map((c) => c.id)])].map((cid) => `dashboard.fee.${cid}`);
       await tx.card.delete({ where: { id } });
       await tx.appSetting.deleteMany({ where: { key: { in: feeKeys } } });
+      for (const cid of new Set([id, ...cascaded.map(c => c.id)])) {
+        await tx.appSetting.deleteMany({ where: { key: { startsWith: `nas.wallet.v1.${cid}.` } } });
+      }
       await cleanupOrphanSharedTransactions(tx);
     });
     await recomputePrimary();

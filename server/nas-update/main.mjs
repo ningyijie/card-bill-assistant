@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { context, control, storage } from './engine.mjs';
+import { context, control, storage, preparationError } from './engine.mjs';
 import { install, restore } from './install.mjs';
 import { latest, metadata, newer } from './release.mjs';
 
@@ -30,7 +30,6 @@ const failures = {
   pulling: '镜像下载或摘要核对失败，原服务未停止。请重新检查版本。',
   backup: '数据库备份未完成，已取消本次升级，原服务未停止。',
   checking: '未能读取阿里云版本，请检查 NAS 网络后重试。',
-  preparing: '无法核对 Compose 项目、数据库或小管家配置，请检查升级配置。',
   switching: '容器切换未完成，请检查 NAS 上的 app 容器。',
   verifying: '新版未能通过健康检查。',
 };
@@ -72,9 +71,9 @@ async function run(expected) {
     await install(ctx, next, transition, journal);
     if (state.phase === 'done') state.release.available = false;
     persist();
-  } catch {
+  } catch (error) {
     transition(state.job ? 'manual' : 'failed', { error: state.job
-      ? '自动恢复失败，请在绿联 Docker 检查 app 和原容器。' : (failures[state.phase] || '检查或升级失败。') });
+      ? '自动恢复失败，请在绿联 Docker 检查 app 和原容器。' : state.phase === 'preparing' ? preparationError(error) : (failures[state.phase] || '检查或升级失败。') });
   } finally { busy = false; }
 }
 

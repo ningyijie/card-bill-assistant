@@ -35,3 +35,15 @@
   .return-draft { gap: 10px 8px; padding: 8px; }
   .return-draft input[type=date] { padding-inline: 4px; }
 }
+
+.return-selects .ant-select:last-child { min-width: 140px; max-width: 210px; }
+@container benefits (max-width: 760px) {
+  .return-selects.ant-flex {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    width: 100%;
+  }
+  .return-selects.ant-flex .ant-select { min-width: 0; max-width: 100%; width: 100%; }
+  /* iOS 聚焦小字号输入框时会放大视口，关闭下拉菜单后仍可横向平移。 */
+  .return-selects .ant-select input.ant-select-input { font-size: max(16px, var(--ant-font-size)); }
+}

@@ -29,5 +29,6 @@ test('年度趋势按分累加，按卡过滤年费，外币不折算', () => {
     { currency: 'USD', bankName: 'B', cardId: 1, total: 20 },
   ] as CardSaving[] }];
   expect(incomeReport(months)).toMatchObject({ cost: 120, total: 30, ranking: [['A',30]] });
+  expect(incomeReport(months).perCard.map(r => r.net)).toEqual([10,-100]);
   expect(incomeReport(months,1)).toMatchObject({ cost: 0, total: 10 });
 });

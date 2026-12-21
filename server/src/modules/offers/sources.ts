@@ -92,6 +92,13 @@ function portfolioSources(cards: readonly RewardCard[]) {
   return offerSources.filter((source) => !('productIds' in source) || source.productIds.some((id) => productIds.has(id)));
 }
 
+export async function initializeHeldSources() {
+  for (const source of portfolioSources(await rewardCards())) {
+    if ('productIds' in source) await refreshOfferSource(source.key, 'initial').catch(() =>
+      console.error('[job] 持卡产品来源补全失败', source.key));
+  }
+}
+
 export async function refreshCardProductSources(cardId: number) {
   const card = (await rewardCards()).find(({ id }) => cardId === id);
   if (!card) throw new ApiError(404, '没有找到正在使用的卡片');

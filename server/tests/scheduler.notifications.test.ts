@@ -30,6 +30,7 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
 }));
 vi.mock('../src/modules/offers/reminders', () => ({ collectOfferReminderEvents }));
 vi.mock('../src/modules/offers/monthly-benefits', () => ({ collectMonthlyBenefitReminder }));
+vi.mock('../src/modules/offers/portfolio', () => ({ portfolioReminders: vi.fn(async () => []) }));
 vi.mock('../src/modules/offers/channel-points', () => ({ collectPointReminders }));
 vi.mock('../src/notify/notification.service', () => ({
   resolveNotificationChannels,

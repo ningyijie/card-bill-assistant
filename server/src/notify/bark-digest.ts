@@ -30,6 +30,8 @@ export function barkDetail(event: Event) {
   }
   if (type.startsWith('offer_')) return { category: '收藏活动', action: '查看已收藏', path: '/offers?tab=saved' + (event.cardId ? '&cardId=' + card : '') };
   if (type === 'monthly_benefits') return { category: '月度权益', action: '查看本月权益', path: use(0) };
+  if (type.startsWith('cap_wallet_')) return { category: '奖励进度', action: '查看奖励', path: use(card, periodOf(targetDate ?? fireDate)) + '&pane=progress&focus=wallet' };
+  if (type.startsWith('cap_expiry_')) return { category: '权益到期', action: '查看权益', path: '/offers?tab=benefits&cardId=' + card };
   if (type.startsWith('cap_points_')) return { category: '渠道积分', action: '查看积分进度', path: use(card) + '&focus=points' };
   return { category: type === 'annual_fee_spend' ? '年费达标' : '消费进度', action: '查看用卡进度', path: use(card) };
 }

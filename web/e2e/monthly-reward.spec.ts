@@ -42,6 +42,8 @@ test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及�
   await page.getByText('本月实省', { exact: true }).first().click();
   await page.getByRole('button', { name: /年趋势与净收益/ }).click();
   await expect(page.getByText('净收益 ¥60.01')).toBeVisible();
+  await page.getByText(/逐卡净收益/).click();
+  await expect(page.getByText('本卡净额 ¥60.01')).toBeVisible();
   await page.goto('/use');
   const goals = page.getByRole('region', { name: '消费达标' });
   await expect(goals.getByRole('article')).toHaveCount(2);

@@ -138,7 +138,7 @@ export function BankPointRules() {
             labelRender={() => '切换银行或卡片'} />
         </div>
         <Flex wrap gap={6}>{group.cards.map(c => <span className="bp-chip" key={c.id}>{c.nickname || '尾号'} {c.displayLast4}</span>)}</Flex>
-        {cardId > 0 && !selected && <Alert type="warning" title="原卡片已不在积分组，请重新选择。" />}
+        {cardId > 0 && !selected && <Alert type="warning" title="此卡不适用通用渠道积分，请查看上方专属奖励条件。" />}
       </section>
       <section className="bp-rules">
         <Flex wrap gap={8} align="center" justify="space-between">

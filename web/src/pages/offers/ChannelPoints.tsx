@@ -27,7 +27,7 @@ export function ChannelPoints({ groups, channels, current, focus = false }: {
   return <section className="monthly-panel monthly-points" aria-label="渠道积分" style={{ order: focus || (current && rows[0]?.urgent) ? -1 : 0 }}>
     <Flex wrap gap={8} justify="space-between" align="center">
       <h3>渠道积分</h3>
-      <Link to={'/cards?tab=points&cardId=' + (rows[0]?.group ?? groups[0]).cards[0].id}>银行积分规则</Link>
+      <Link to={'/cards?tab=points&cardId=' + (rows[0]?.group ?? groups[0]).cards[0].id}>积分与奖励规则</Link>
     </Flex>
     {!visible.length && <span className="monthly-secondary">{rows.length
       ? '本月暂无可识别的渠道消费，可展开查看已设置的上限。' : '可按支付渠道设置每月积分上限和预警比例。'}</span>}

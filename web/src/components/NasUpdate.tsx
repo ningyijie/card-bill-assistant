@@ -12,7 +12,7 @@ type State = {
   enabled: boolean; phase: string; daily: boolean; checked?: number; busy: boolean; bytes?: number;
   target?: string; error?: string; cleanup?: boolean;
   release?: { version: string; notes: string; digest: string; available: boolean; compatible: boolean };
-  history?: { at: number; version: string; phase: string; backup?: string }[];
+  history?: { at: number; version?: string; phase: string; error?: string; backup?: string }[];
 };
 const time = (ts: number) => new Date(ts).toLocaleString('zh-CN', { hour12: false });
 const reason = (e: unknown) => e instanceof Error ? e.message : '连接失败，请稍后重试';
@@ -65,6 +65,8 @@ export default function NasUpdate({ version }: { version: string }) {
     finally { setSending(false); }
   }
   const release = state?.release;
+  const failure = state?.phase === 'failed' && state.history?.[0]?.phase === 'failed' ? state.history[0] : undefined;
+  const legacy = state?.error?.startsWith('无法核对 Compose 项目');
   const busy = sending || state?.busy || state?.phase === 'manual';
   return <section aria-label="系统更新" style={{ marginBlock: 16 }}>
     <Flex vertical gap={10}>
@@ -75,11 +77,13 @@ export default function NasUpdate({ version }: { version: string }) {
       </Flex>
       {state && !state.enabled && <Alert type="info" title="尚未连接更新服务" description="首次启用请在绿联 Docker 为此项目配置 updater 和共享控制卷。已配置时，请检查更新容器是否正常运行。" />}
       {state?.enabled && <>
-        <Typography.Text type="secondary">阿里云 ACR · {state.checked ? '上次检查 ' + time(state.checked) : '尚未检查'} · 仅手动安装</Typography.Text>
+        <Typography.Text type="secondary">阿里云 ACR · {state.checked ? '上次成功检查 ' + time(state.checked) : '暂无成功检查记录'} · 仅手动安装</Typography.Text>
         {state.phase !== 'idle' && <Alert showIcon type={state.error || state.phase === 'reverted' ? 'warning' : state.busy ? 'info' : 'success'}
-          title={state.phase === 'ready' ? release?.available ? '发现新版本 v' + release.version : '当前已是最新版本' :
+          title={failure ? (failure.version ? '上次安装未完成' : '上次检查未完成') + ' · ' + time(failure.at) :
+            state.phase === 'ready' ? release?.available ? '发现新版本 v' + release.version : '当前已是最新版本' :
             (phases[state.phase] || state.phase) + (state.phase === 'pulling' && state.bytes ? ' · 已下载 ' + Math.round(state.bytes / 1048576) + ' MB' : '')}
           description={state.error || (state.cleanup ? '旧容器未能自动清理，请检查绿联 Docker。' : undefined)} />}
+        {legacy && <Typography.Text type="secondary">此记录没有具体失败项。请点击「检查更新」重新核对，不会自动安装。若仍显示相同提示，请确认绿联 Docker 中的 updater 也已更新。</Typography.Text>}
         {release?.available && !state.busy && <>
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{release.notes}</div>
           {!release.compatible && <Alert type="warning" title="涉及基础版本或数据库迁移，请备份后通过绿联 Docker 升级。" />}
@@ -90,7 +94,8 @@ export default function NasUpdate({ version }: { version: string }) {
             onClick={() => setConfirm(true)}>立即更新</Button>}
         </Flex>
         {!!state.history?.length && <details><summary>更新历史</summary>
-          {state.history.map(row => <p key={row.at}>{time(row.at)} · v{row.version} · {phases[row.phase]}
+          {state.history.map(row => <p key={row.at}>{time(row.at)} · {row.version ? '安装 v' + row.version : '检查更新'} · {phases[row.phase]}
+            {row.error && <><br />{row.error}</>}
             {row.backup && <br />}{row.backup && '备份文件 ' + row.backup}</p>)}
         </details>}
       </>}

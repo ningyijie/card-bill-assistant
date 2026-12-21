@@ -72,10 +72,10 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
     }}><Button type="text" danger size="small">删除</Button></Popconfirm>;
   return <>
     <Flex justify="space-between" gap={10} wrap>
-      <Flex gap={8} wrap>
+      <Flex className="return-selects" gap={8} wrap>
         <Select aria-label="回款统计月份" value={month} onChange={m => { setMonth(m); setPage(1); }}
           options={[{ value: '', label: '全部月份' }, ...months.map(value => ({ value, label: value }))]} />
-        <Select aria-label="筛选收款卡" style={{ minWidth: 140, maxWidth: 210 }} value={account} onChange={a => { setAccount(a); setPage(1); }}
+        <Select aria-label="筛选收款卡" value={account} onChange={a => { setAccount(a); setPage(1); }}
           options={[{ value: '', label: '全部收款卡' }, ...(all.some(r => !r.destination) ? [{ value: 0 as const, label: '未指定收款卡' }] : []),
             ...destinations.map(value => ({ value, label: value }))]} />
       </Flex>

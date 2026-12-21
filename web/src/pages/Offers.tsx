@@ -1,3 +1,4 @@
+import { Wallet } from '../nas/Wallet';
 import { useRef, useState } from 'react';
 import { useDataChanged } from '../lib/dataChanged';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -350,6 +351,7 @@ export default function Offers() {
   const issues = sources.data?.filter((item) => item.error && item.enabled) ?? [];
   const items = [
     { key: 'benefits', label: '我的权益', children: tab === 'benefits' && <Flex vertical gap={12}>
+      <Wallet mode="rights" cardId={offerCard} />
       <BenefitCoverage cards={cards} offers={library} today={today} selected={offerCard} onSelect={setOfferCard} onSynced={refresh} />
       {libraryCards(library.filter((item) => item.rule.kind === 'benefit'
         && (offerCard == null || item.applicableCardIds.includes(offerCard))))}

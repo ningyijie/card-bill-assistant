@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { label, latest, newer } from '../server/nas-update/release.mjs';
-import { spec } from '../server/nas-update/engine.mjs';
+import { spec, checkServices, preparationError } from '../server/nas-update/engine.mjs';
 import { install } from '../server/nas-update/install.mjs';
 
 const app = {
@@ -47,4 +47,17 @@ test('digest change at creation removes only the just-created container and rest
     remove: async id=>events.push('removed '+id), start: async id=>events.push('started '+id),
   });
   assert.deepEqual(events.slice(-3),['removed new','started '+app.Id,'reverted']);
+});
+test('deployment errors identify the failed check without exposing Docker configuration', () => {
+  const mount = { Type:'volume', Name:'control', Destination:'/app/data/update', RW:false };
+  const self = { Config: { Image:app.Config.Image }, Mounts:[{...mount,RW:true}] };
+  const current = {...app, Mounts:[mount], Config:{...app.Config, Env:['DATABASE_URL=mysql://reminder:secret@db:3306/due_reminder']}};
+  const db = { Config: { Image:'mysql:8.4', Env:['MYSQL_USER=reminder','MYSQL_DATABASE=due_reminder'] } };
+  checkServices(self, current, db);
+  const is = pattern => e => pattern.test(preparationError(e)) && !preparationError(e).includes('secret');
+  assert.throws(()=>checkServices(self, {...current,Mounts:[{...mount,RW:true}]},db), is(/控制卷/));
+  assert.throws(()=>checkServices(self, current,{Config:{Image:'secret'}}), is(/db 镜像/));
+  assert.throws(()=>checkServices(self, {...current,Config:{...current.Config,Env:['DATABASE_URL=secret']}},db),is(/DATABASE_URL/));
+  assert.throws(()=>spec({...app,HostConfig:{...app.HostConfig,SecurityOpt:['secret']}}), is(/安全配置/));
+  assert.doesNotMatch(preparationError(Error('secret')), /secret/);
 });
