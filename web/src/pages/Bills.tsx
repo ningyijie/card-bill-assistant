@@ -1,3 +1,4 @@
+import { RepaymentCalendar } from '../nas/RepaymentCalendar';
 import BillRecognitionLog from '../components/BillRecognitionLog';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -33,6 +34,7 @@ export default function Bills() {
   const [stats, setStats] = useState(false);
   const [filters, setFilters] = useState(false);
   const [showLog, setShowLog] = useState(false);
+  const diagnostic = params.get('diagnosis') === 'ocr';
   const [captureOpen, setCaptureOpen] = useState(params.get('import') === 'screenshot');
   const captureId = params.get('capture') ?? undefined;
   const [revision, setRevision] = useState(0);
@@ -53,7 +55,7 @@ export default function Bills() {
     Object.entries(values).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
     next.delete('page'); setParams(next, { replace: true });
   };
-  const query = new URLSearchParams(params); query.set('view', view); query.delete('capture'); query.delete('import');
+  const query = new URLSearchParams(params); query.set('view', view); query.delete('diagnosis'); query.delete('calendar'); query.delete('capture'); query.delete('import');
   const scope = new URLSearchParams();
   ['cardId', 'cardIds', 'bank'].forEach(key => { const value = params.get(key); if (value) scope.set(key, value); });
   const searchField = <Input.Search aria-label="搜索账单和提醒" placeholder="搜索银行、卡尾或提醒" allowClear value={search} onChange={event => setSearch(event.target.value)} onSearch={q => update({ q: q.trim() })} />;
@@ -79,6 +81,7 @@ export default function Bills() {
   };
   const captureButton = <Button type="primary" className="agenda-capture-launch" onClick={() => setCaptureOpen(true)}>导入账单截图</Button>;
   const settingsActions = <Space wrap className="agenda-settings-launch">{!isMobile && captureButton}
+    <Button type={isMobile ? 'default' : 'text'} onClick={() => update({ calendar: '1' })}>还款日历</Button>
     <Button type={isMobile ? 'default' : 'text'} onClick={() => setShowLog(true)}>识别日志</Button>
     <Button type={isMobile ? 'default' : 'text'} onClick={() => navigate('/transactions' + (scope.size ? '?' + scope.toString() : ''),
       { state: { billSource: { path: '/bills' + window.location.search } } })}>账单明细</Button>
@@ -99,7 +102,8 @@ export default function Bills() {
     <AgendaPage query={query.toString()} revision={revision} controls={isMobile ? undefined : controls} />
     <Popup visible={filters} position="bottom" closeOnMaskClick onClose={() => setFilters(false)} bodyClassName="transaction-filter-sheet"><h3 style={{ padding: '16px 20px 0' }}>筛选账单</h3>{fields}<Button type="primary" block style={{ marginBottom: 20 }} onClick={() => setFilters(false)}>查看结果</Button></Popup>
     {settings && <ReminderSettings onClose={() => setSettings(false)} onChanged={changed} />}
-    {showLog && <BillRecognitionLog onClose={() => setShowLog(false)} />}
+    {params.get('calendar') === '1' && <RepaymentCalendar scope={scope.toString()} close={() => update({ calendar: undefined })} />}
+    {(showLog || diagnostic) && <BillRecognitionLog onClose={() => { setShowLog(false); if (diagnostic) update({ diagnosis: undefined }); }} />}
     {stats && <BillStatistics scope={scope.toString()} onClose={() => setStats(false)} />}
     {(captureOpen || captureId) && <BillImageCapture id={captureId} cards={cards.data}
       onCapture={(id) => { setCaptureOpen(true); update({ capture: id }); }}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { CardRow } from '../../api/types';
 import { Page } from '../../components/Layout';
@@ -30,11 +30,18 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const { message } = App.useApp();
   const [editor, setEditor] = useState<Editor>();
   const [showRules, setShowRules] = useState(false);
-  const [tab, setTab] = useState('all');
+  const [query, setQuery] = useSearchParams();
+  const requested = query.get('view') ?? '';
+  const tab = ['due','open','receipts','done','pending'].includes(requested) ? requested : 'all';
   const [page, setPage] = useState(1);
   const [month, setMonth] = useState('');
   const [account, setAccount] = useState<string | 0>('');
-  if (!data) return error ? <Alert type="error" title={error} action={<Button onClick={refresh}>重试</Button>} /> : <Spin />;
+  const today = data?.today;
+  const initial = useMemo(() => today ? blank(today, '') : null, [today]);
+  if (!data || !initial) return error ? <Alert type="error" title={error} action={<Button onClick={refresh}>重试</Button>} /> : <Spin />;
+  const action = query.get('add');
+  const activeEditor = editor ?? (action === 'plans' || action === 'receipts'
+    ? { kind: action as Kind, draft: initial } : undefined);
   const plans = balances(data);
   const all = [...plans, ...data.receipts];
   const destinations = [...new Set(all.map(r => r.destination).filter(Boolean))];
@@ -51,8 +58,8 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const listReceipts = tab === 'pending' ? pending : receipts;
   const showReceipts = tab === 'receipts' || tab === 'pending';
   const count = showReceipts ? listReceipts.length : visible.length;
-  const first = (page - 1) * 12;
-  const go = (key: string) => { setTab(key); setPage(1); };
+  const first = (Math.min(page, Math.max(1, Math.ceil(count / 12))) - 1) * 12;
+  const go = (key: string) => { setQuery({ view: key }, { replace: true }); setPage(1); };
   const start = (kind: Kind) => setEditor({ kind, draft: blank(data.today, account || '') });
   const editPlan = (p: Plan) => setEditor({ kind: 'plans', id: p.id, draft: { ...p } });
   const editReceipt = (r: Receipt) => setEditor({ kind: 'receipts', id: r.id, draft: {
@@ -150,12 +157,12 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
         }) : <Tag color="warning">待匹配</Tag>}</div>
         <Flex gap={4}><Button size="small" onClick={() => editReceipt(r)}>{r.allocations.length ? '调整匹配' : '匹配消费'}</Button>{remove('receipts', r.id)}</Flex>
       </article>)}
-      {count > 12 && <Pagination simple current={page} onChange={setPage} total={count} pageSize={12} showSizeChanger={false} />}
+      {count > 12 && <Pagination simple current={first / 12 + 1} onChange={setPage} total={count} pageSize={12} showSizeChanger={false} />}
     </section>
     {showRules && <ReturnRules data={data} destinations={accounts} refresh={refresh} close={() => setShowRules(false)} />}
-    {editor && <ReturnEditor editor={editor} data={data} cards={cards} destinations={accounts}
-      close={() => setEditor(undefined)} saved={() => {
-        setEditor(undefined); setMonth(''); setAccount(''); go(editor.kind === 'receipts' ? 'receipts' : 'all'); void refresh();
+    {activeEditor && <ReturnEditor editor={activeEditor} data={data} cards={cards} destinations={accounts}
+      close={() => { setEditor(undefined); if (action) go(tab); }} saved={() => {
+        setEditor(undefined); setMonth(''); setAccount(''); go(activeEditor.kind === 'receipts' ? 'receipts' : 'all'); void refresh();
       }} />}
   </>;
 }

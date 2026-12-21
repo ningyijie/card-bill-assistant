@@ -10,6 +10,7 @@ import type { MonthlyReward } from './MonthlyRewardEstimate';
 export type Spend = { goal: number; byCount: boolean; bank: number | null; estimate: number | null;
   basis?: 'calendar_month' | 'statement_month' | 'date_range'; currency?: string; startsOn?: string; endsOn?: string };
 export type Benefit = {
+  available?: boolean;
   review?: import('./RewardReview').Review;
   linkedGoalId?: string; offerId: number; title: string; card: SavingTarget['card']; rule: OfferRule; recommend: boolean;
   progress: Spend | null; spendPriority?: boolean; reward?: MonthlyReward | null;

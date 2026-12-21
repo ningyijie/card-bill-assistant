@@ -49,7 +49,7 @@ test('手机从齿轮直达各分类，返回工具页，保留回款等主入�
   await page.getByRole('button', { name: '设置与更多' }).click();
   const more = page.getByRole('region', { name: '更多功能' });
   await expect(more.getByRole('button', { name: '主题外观' })).toBeVisible();
-  await expect(page.locator('.mobile-tab-action')).toHaveText(['首页', '账单', '用卡', '回款', '优惠', '卡片']);
+  await expect(page.locator('.mobile-tab-action')).toHaveText(['首页', '账单', '用卡', '回款', '卡片']);
   await page.screenshot({ path: info.outputPath('mobile-shortcuts.png'), animations: 'disabled' });
   const back = page.getByLabel('返回', { exact: true });
   for (const name of ['账号安全', '主题外观', '关于系统', '通知提醒']) {
@@ -66,4 +66,26 @@ test('手机从齿轮直达各分类，返回工具页，保留回款等主入�
   await back.click();
   await expect(more).toBeHidden();
   await expect(page).toHaveURL('/bills');
+});
+
+test('数据概览、还款日历与卡片年费入口可独立访问', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/offers/models', r => r.fulfill({ json: { enabled: false, models: [] } }));
+  await page.route('**/api/offers/community/apify', r => r.fulfill({ json: { configured: false } }));
+  await page.route('**/api/offers/community/daily', r => r.fulfill({ json: { enabled: false } }));
+  await page.goto('/data');
+  await expect(page.getByText('未授权', { exact: true })).toBeVisible();
+  await expect(page.getByText(/内置 OCR 不受影响/)).toBeVisible();
+  await page.route('**/api/agenda?*kind=credit_bill*', r => r.fulfill({ json: { items: [], total: 0 } }));
+  await page.goto('/bills?calendar=1');
+  await expect(page.getByRole('dialog')).toContainText('暂无待还账单');
+  await page.route('**/api/cards/annual-fee-overview', r => r.fulfill({ json: { asOf: '2026-12-21', spending: [] } }));
+  await page.goto('/cards?tab=annual');
+  await expect(page.getByLabel('筛选年费卡片')).toBeVisible();
+  await page.getByText('我的卡片', { exact: true }).first().click();
+  await expect(page).toHaveURL(/cards\?tab=list/);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/offers/monthly-benefits?*', r => r.fulfill({ json: { rows: [], cardSavings: [], spendGoals: [] } }));
+  await page.getByRole('button', { name: '用卡概览' }).first().click();
+  await expect(page.getByRole('dialog')).toContainText('暂无本期目标');
 });

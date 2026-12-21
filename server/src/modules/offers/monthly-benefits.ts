@@ -110,7 +110,7 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
     const available = active && (previousClaim || (state?.status !== 'used' && state?.remaining !== 0
       && (!state?.voucherEndsOn || state.voucherEndsOn >= through)));
     const spendPriority = available && (automatic ? month === periodOf(now) && current != null && !ready : !!target?.priority);
-    return { offerId: offer.id, title: offer.rule.title, card, rule, cashback, reward, progress, automatic,
+    return { available: !!available, offerId: offer.id, title: offer.rule.title, card, rule, cashback, reward, progress, automatic,
       review: reward ? rewardReview(history, reward.kind, rule) : undefined,
       claimPending: !!reward && available && (previousClaim || state?.status !== 'claimed'),
       linkedGoalId: automatic ? `reward-${offer.id}` : target?.ruleId, spendPriority, hasMonthlyGoal: !!target,

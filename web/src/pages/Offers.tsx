@@ -17,6 +17,7 @@ import { WechatSyncRuns } from './offers/WechatSyncRuns';
 import type { WechatRunFilter } from './offers/WechatSyncRuns';
 import { OfferRecordEditor } from './offers/OfferPreferences';
 import { BenefitCoverage } from './offers/BenefitCoverage';
+import { UseNav } from '../nas/UseNav';
 import { MonthlyBenefits } from './offers/MonthlyBenefits';
 import type { RecordTarget } from './offers/OfferPreferences';
 import { discountTypes, paymentChannels } from './offers/types';
@@ -386,7 +387,7 @@ export default function Offers() {
           setWechatRunFilter({ source: 'weread', account, accountId }); setTab('wechat-runs');
         }} />
         <Collapse items={[{ key: 'werss', label: '外部 WeRSS（可选）', children: <WechatOfferSources onImported={refresh} /> }]} />
-        <Collapse items={[{ key: 'community', label: '小红书和什么值得买', children: <CommunityOfferSettings
+        <Collapse key={params.get('section') || 'platforms'} defaultActiveKey={params.get('section') === 'community' ? ['community'] : []} items={[{ key: 'community', label: '小红书和什么值得买', children: <CommunityOfferSettings
           onImported={refresh} showOffers={() => setTab('card-offers')} /> }]} />
       </>}
       <Flex justify="space-between" align="center" wrap gap={6}>
@@ -419,6 +420,7 @@ export default function Offers() {
     action={<Button size="small" onClick={refresh}>重试</Button>} />;
   if (tab === 'monthly') return <Page title="用卡">
     {feedback}
+    <UseNav value={params.get('pane') === 'advice' ? 'advice' : params.get('pane') === 'savings' ? 'savings' : 'progress'} />
     <MonthlyBenefits today={today} offers={library} cards={cards} describe={detail}
       params={params} updateParams={(query) => setParams(query, { replace: query.get('pane') === params.get('pane') })}
       open={(to, cardId, section) => navigate(to, cardId ? {
@@ -433,7 +435,8 @@ export default function Offers() {
     { key: 'activities', label: '活动' }, { key: 'saved', label: '已收藏' },
   ];
   const content = items.find((item) => item.key === (tab === 'activities' ? 'card-offers' : tab))?.children;
-  return <Page title={sourcePage ? '活动来源' : manage ? '维护优惠' : '优惠'}>
+  return <Page title={sourcePage ? '活动来源' : manage ? '维护优惠' : '用卡'}>
+    {!sourcePage && !manage && <UseNav value="offers" />}
     <Flex className="offers-page" vertical gap={14}>
       {sourcePage ? <Tabs activeKey={tab} items={items.filter((item) => ['sources', 'wechat-runs'].includes(item.key))}
         onChange={(key) => { setWechatRunFilter(undefined); setTab(key); }} /> : <>

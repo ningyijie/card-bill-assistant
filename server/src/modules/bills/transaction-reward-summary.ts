@@ -107,3 +107,24 @@ export async function loadNeighboringBillRewards(month: string, cardIds: number[
   });
   return summarizeBillRewards(rows).rewardEntries;
 }
+
+// 一次读取统计区间和两侧相邻月份，按月复用同一套邮件/截图去重键。
+export async function rewardMonths(first: string, last: string) {
+  const start = transactionMonthRange(first).gte;
+  const next = transactionMonthRange(last).lt;
+  const prev = addDays(start, -1);
+  const range = { gte: addDays(prev, 1 - dayOf(prev)), lt: transactionMonthRange(ymd(next).slice(0, 7)).lt };
+  const rows = await prisma.billTransaction.findMany({
+    where: { ...visibleTransactionSources, screenshotExcluded: false, transactionDate: range, currency: 'CNY' },
+    select: columns,
+  });
+  const buckets = new Map<string, TransactionRewardRow[]>();
+  for (const row of rows) {
+    if (!row.transactionDate) continue;
+    const month = ymd(row.transactionDate).slice(0, 7);
+    const bucket = buckets.get(month) ?? [];
+    bucket.push(row);
+    buckets.set(month, bucket);
+  }
+  return new Map([...buckets].map(([month, items]) => [month, summarizeBillRewards(items)]));
+}

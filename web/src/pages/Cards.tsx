@@ -1,3 +1,4 @@
+import { CardOverview } from '../nas/CardOverview';
 import { displayDate } from '../lib/displayDate';
 import { cardDisplayLabel, withCardNickname } from '../lib/cardDisplay';
 import { useDataChanged } from '../lib/dataChanged';
@@ -1565,17 +1566,17 @@ function MobileCardConfirmSheet({
   );
 }
 
-function CardTabs({ points = false }: { points?: boolean }) {
+function CardTabs({ value = 'list' }: { value?: 'list' | 'annual' | 'points' }) {
   const navigate = useNavigate();
-  return <Segmented block style={{ marginBottom: 12 }} value={points ? 'rules' : 'cards'}
-    options={[{ label: '我的卡片', value: 'cards' }, { label: '银行积分规则', value: 'rules' }]}
-    onChange={value => navigate(value === 'rules' ? '/cards?tab=points' : '/cards')} />;
+  return <Segmented block style={{ marginBottom: 12 }} value={value}
+    options={[{ label: '我的卡片', value: 'list' }, { label: '年费管理', value: 'annual' }, { label: '银行积分规则', value: 'points' }]}
+    onChange={value => navigate('/cards?tab=' + value)} />;
 }
 
 export default function Cards() {
   const { search } = useLocation();
   if (new URLSearchParams(search).get('tab') === 'points') {
-    return <Page title="卡片管理"><CardTabs points /><BankPointRules /></Page>;
+    return <Page title="卡片管理"><CardTabs value="points" /><BankPointRules /></Page>;
   }
   return <CardList />;
 }
@@ -1610,7 +1611,7 @@ function CardList() {
   const [groupModalKey, setGroupModalKey] = useState<string | null>(location.state?.sourceSnapshot?.groupModalKey ?? null);
   const [groupDetailCardId, setGroupDetailCardId] = useState<number | null>(location.state?.sourceSnapshot?.groupDetailCardId ?? null);
   const [annualFeeTrackingCardId, setAnnualFeeTrackingCardId] = useState<number | null>(null);
-  const [annualFeeOverviewOpen, setAnnualFeeOverviewOpen] = useState(false);
+  const annual = new URLSearchParams(location.search).get('tab') === 'annual';
   const [spendProgressCardId, setSpendProgressCardId] = useState<number | null>(null);
   const spendProgressCard = rows.find((card) => card.id === spendProgressCardId);
   const [markTarget, setMarkTarget] = useState<MarkPaidTarget | null>(null);
@@ -2179,6 +2180,7 @@ function CardList() {
       <Space wrap size={4}>
         <Button type="link" size="small" onClick={() => navigate('/use?cardId=' + card.id)}>本期进度</Button>
         <Button type="link" size="small" onClick={() => navigate('/offers?cardId=' + card.id)}>查看优惠</Button>
+        <CardOverview id={card.id} label={cardDisplayLabel(card)} />
       </Space>
       {card.annualFeePolicy ? (
         <CardAnnualFeeSummary policy={card.annualFeePolicy} onEdit={() => openEditing(card, true)}
@@ -2219,11 +2221,6 @@ function CardList() {
   const withAbnormalFlow = (content: React.ReactNode) => (
     <>
       {content}
-      {annualFeeOverviewOpen && <AnnualFeeOverview
-        open={editing === undefined && spendProgressCardId === null}
-        cards={rows} onClose={() => setAnnualFeeOverviewOpen(false)}
-        onEdit={(card) => openEditing(card, true)}
-        onDetails={(card) => setSpendProgressCardId(card.id)} />}
       {annualFeeTrackingCardId !== null && (
         <AnnualFeeTracking cardId={annualFeeTrackingCardId} onClose={() => setAnnualFeeTrackingCardId(null)} />
       )}
@@ -2381,6 +2378,19 @@ function CardList() {
     );
   }
 
+  if (annual) return withAbnormalFlow(
+    <Page title="卡片管理">
+      <CardTabs value="annual" />
+      {loadError && <Alert type="error" title={loadError} action={<Button onClick={() => void load()}>重试</Button>} />}
+      {loading ? <Spin /> : <AnnualFeeOverview inline open={editing === undefined && spendProgressCardId === null}
+        cards={rows} onClose={() => navigate('/cards')} onEdit={card => openEditing(card, true)}
+        onDetails={card => setSpendProgressCardId(card.id)} />}
+      {!isMobile && editing !== undefined && <CardForm key={'fee-' + editing?.id} initial={editing}
+        annualFeeOnly restoreDraft={cardDraft} onDraftChange={setCardDraft} onOk={submit}
+        onCancel={closeEditing} confirmLoading={saving} />}
+    </Page>
+  );
+
   if (isMobile) {
     return withAbnormalFlow(
       <Page title="卡片管理">
@@ -2414,9 +2424,6 @@ function CardList() {
               </Button>
             </div>
           )}
-          {rows.length > 0 && <Button block className="cards-mobile-annual-fee-entry"
-            onClick={() => setAnnualFeeOverviewOpen(true)}>年费进度</Button>}
-
           {loadError && (
             <Alert
               type="error"
@@ -2516,7 +2523,7 @@ function CardList() {
           >
             刷新
           </Button>
-          <Button onClick={() => setAnnualFeeOverviewOpen(true)}>年费进度</Button>
+
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditing(null)}>
             新增卡片
           </Button>

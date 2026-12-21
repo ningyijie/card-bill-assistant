@@ -1,0 +1,10 @@
+.nas-review { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.nas-line { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 12px 0; overflow-wrap: anywhere; }
+.nas-line + .nas-line { border-top: 1px solid var(--ant-color-border-secondary, #8995a633); }
+.nas-review summary { cursor: pointer; }
+.nas-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(72px,1fr)); gap:6px; }
+.nas-actions > * { text-align:center; padding:8px 2px; background:var(--ant-color-fill-quaternary,#8194ab12); border-radius:8px; }
+.nas-chart { display:grid; gap:8px; }
+.nas-chart button { display:grid; grid-template-columns: 3em minmax(0,1fr) auto; gap:10px; align-items:center; background:none; color:inherit; border:0; cursor:pointer; font:inherit; padding:4px; }
+.nas-chart progress { width:100%; accent-color:var(--ant-color-primary,#245da7); }
+@media(min-width:900px){.nas-review .nas-line{padding-inline:10px}.nas-review .nas-actions{max-width:600px}}

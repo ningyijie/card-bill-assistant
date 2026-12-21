@@ -1361,7 +1361,7 @@ export default function Dashboard() {
       </div>
 
       <div className="dm-row-between">
-        <span>用卡提醒 · 最多两条（本设备）</span>
+        <span>今日关注与快捷操作（本设备）</span>
         <SettingSwitch aria-label="显示用卡提醒" checked={showHighlights} onChange={setShowHighlights} />
       </div>
       <Radio.Group

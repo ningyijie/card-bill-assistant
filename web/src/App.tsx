@@ -34,6 +34,7 @@ const loadEmail: LazyPageLoader = () => import('./pages/Email');
 const loadParserCenter: LazyPageLoader = () => import('./pages/ParserCenter');
 const loadSettings: LazyPageLoader = () => import('./pages/Settings');
 const loadOffers: LazyPageLoader = () => import('./pages/Offers');
+const loadDataCenter: LazyPageLoader = () => import('./nas/DataCenter');
 const loadReturns: LazyPageLoader = () => import('./pages/returns/ReturnTracker');
 const loadNotice: LazyPageLoader = () => import('./pages/Notice');
 
@@ -237,6 +238,7 @@ export default function App() {
             <Route path="transactions" element={<DeferredPage loader={loadTransactions} />} />
             <Route path="use" element={<UsePage />} />
             <Route path="returns" element={<DeferredPage loader={loadReturns} />} />
+            <Route path="data" element={<DeferredPage loader={loadDataCenter} />} />
             <Route path="sources" element={<DeferredPage loader={loadOffers} />} />
             <Route path="offers" element={<DeferredPage loader={loadOffers} />} />
             <Route path="reminders" element={<Navigate to="/bills?view=today" replace />} />

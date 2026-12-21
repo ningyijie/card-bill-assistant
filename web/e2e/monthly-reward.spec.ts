@@ -33,6 +33,15 @@ test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及�
   await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: {
     rows, spendGoals, mutedClaimCards, savings: [], billRewardEntries: [], cardSavings: [],
   } }));
+  await page.route('**/api/offers/earnings?*', route => route.fulfill({ json: [
+    { month: '2026-12', cardSavings: [{ cardId: 1, bankName: '浙商银行', currency: 'CNY', total: 100.01 }], fees: [{ cardId: 1, amount: 40 }] },
+  ] }));
+  await page.goto('/use?pane=advice');
+  await expect(page.getByText('今天刷哪张卡？')).toBeVisible();
+  await expect(page.locator('.nas-line').first()).toContainText('UP 成长金兑换');
+  await page.getByText('本月实省', { exact: true }).first().click();
+  await page.getByRole('button', { name: /年趋势与净收益/ }).click();
+  await expect(page.getByText('净收益 ¥60.01')).toBeVisible();
   await page.goto('/use');
   const goals = page.getByRole('region', { name: '消费达标' });
   await expect(goals.getByRole('article')).toHaveCount(2);
@@ -87,7 +96,8 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
   await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: {
     rows: [], spendGoals: [], savings: [], billRewardEntries: [], cardSavings: [], pointGroups, pointChannels: ['微信', '支付宝', '京东'],
   } }));
-  await page.route('**/api/offers/channel-points', route => route.fulfill({ json: { ok: true } }));
+  await page.route('**/api/offers/channel-points', route => route.fulfill({ json: route.request().method() === 'GET'
+    ? { groups: pointGroups, channels: ['微信', '支付宝', '京东'] } : { ok: true } }));
   await page.goto('/use');
   const panel = page.getByRole('region', { name: '渠道积分' });
   await expect(panel.getByRole('article')).toHaveCount(3);
@@ -100,14 +110,14 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
   }
   await panel.getByRole('button', { name: /查看全部/ }).click();
   await expect(panel.getByRole('article')).toHaveCount(4);
-  await panel.getByRole('button', { name: /调整建设银行/ }).click();
+  await panel.getByRole('link', { name: /调整建设银行/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('个人参考值');
   await dialog.getByLabel('自然月上限（分）').fill('15000');
   await dialog.getByLabel('每元积分').fill('1.5');
   await dialog.getByLabel('预警比例').fill('80');
   await dialog.getByRole('switch').click();
-  const save = page.waitForRequest('**/api/offers/channel-points');
+  const save = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/offers/channel-points'));
   await dialog.getByRole('button', { name: '保存上限' }).click();
   expect((await save).postDataJSON()).toEqual({ cardId: 3, channel: '微信', rule: {
     limit: 15000, rate: 1.5, warnAt: 80, notify: false,

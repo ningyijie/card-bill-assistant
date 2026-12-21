@@ -125,8 +125,8 @@ function ConditionBar({ condition }: { condition: Condition }) {
   </div>;
 }
 
-export function AnnualFeeOverview({ open, cards, onClose, onEdit, onDetails }: {
-  open: boolean;
+export function AnnualFeeOverview({ inline, open, cards, onClose, onEdit, onDetails }: {
+  inline?: boolean; open: boolean;
   cards: readonly CardRow[];
   onClose: () => void;
   onEdit: (card: CardRow) => void;
@@ -145,7 +145,7 @@ export function AnnualFeeOverview({ open, cards, onClose, onEdit, onDetails }: {
   const query = search.normalize('NFKC').trim().toLowerCase();
   const visible = summaries.filter((item) => (filter === 'all' || item.status === filter)
     && item.label.normalize('NFKC').toLowerCase().includes(query));
-  return <Modal open={open} title="年费进度总览" width={920} footer={null} onCancel={onClose}>
+  const content = <>
     <Flex vertical gap={12}>
       <Flex gap={8} wrap justify="space-between" align="center">
         <Flex gap={6} wrap>
@@ -183,5 +183,6 @@ export function AnnualFeeOverview({ open, cards, onClose, onEdit, onDetails }: {
         </Card>)}
       </div>}
     </Flex>
-  </Modal>;
+  </>;
+  return inline ? content : <Modal open={open} title="年费进度总览" width={920} footer={null} onCancel={onClose}>{content}</Modal>;
 }

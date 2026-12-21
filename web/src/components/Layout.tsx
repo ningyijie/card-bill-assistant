@@ -1,4 +1,4 @@
-import { mainKeys, navigationGroups, parentKeys } from '../nas/navigation';
+import { desktopSections, desktopSelection, mainKeys, navigationGroups, parentKeys } from '../nas/navigation';
 import { settingsPath, settingsSections } from '../nas/settingsSections';
 import { NavigationGuard } from '../lib/draftGuard';
 import { ColorModeSwitch, SkinDecorations } from '../skins/SkinProvider';
@@ -56,8 +56,9 @@ export const APP_MENU = [
   { key: '/transactions', icon: <ProfileOutlined />, label: '账单明细', mobileLabel: '明细' },
   { key: '/use', icon: <WalletOutlined />, label: '用卡', mobileLabel: '用卡' },
   { key: '/returns', icon: <PayCircleOutlined />, label: '回款跟踪', desktopLabel: '回款跟踪', mobileLabel: '回款' },
+  { key: '/data', icon: <SyncOutlined />, label: '同步概览', mobileLabel: '数据' },
   { key: '/sources', icon: <SyncOutlined />, label: '活动来源', mobileLabel: '来源' },
-  { key: '/offers', icon: <StarOutlined />, label: '权益与活动', mobileLabel: '优惠' },
+  { key: '/offers', icon: <StarOutlined />, label: '用卡', mobileLabel: '优惠' },
   { key: '/email', icon: <MailOutlined />, label: '邮箱绑定', mobileLabel: '邮箱' },
   { key: '/parsers', icon: <ExperimentOutlined />, label: '解析器中心', mobileLabel: '解析器' },
   { key: '/settings', icon: <SettingOutlined />, label: '系统设置', mobileLabel: '设置' },
@@ -66,13 +67,21 @@ export const APP_MENU = [
 /** AntD Menu 会把未知字段透传到 DOM；桌面菜单只传其支持的字段。 */
 const MENU_TOUR_IDS: Record<string, string> = { '/cards': 'tour-cards', '/bills': 'tour-bills', '/transactions': 'tour-txs' };
 const { primary, sync, extra, settings } = navigationGroups(APP_MENU);
-const mobileTools = [...APP_MENU.filter(item => item.key === '/transactions'), ...sync];
-const DESKTOP_MENU_ITEMS = [
+const diagnostics = [
+  { key: '/sources?tab=wechat-runs', label: '公众号同步记录', icon: <SyncOutlined /> },
+  { key: '/bills?diagnosis=ocr', label: '识别日志', icon: <ProfileOutlined /> },
+];
+const mobileTools = [...sync, ...diagnostics];
+const desktopMenuItems = (go: (key: string) => void) => [
   ...primary.map(({ key, icon, desktopLabel, mobileLabel }) => ({
     key, icon, label: <span data-tour-id={MENU_TOUR_IDS[key]}>{desktopLabel ?? mobileLabel}</span>,
+    ...(desktopSections[key] ? {
+      onTitleClick: () => go(key === '/use' ? '/use?pane=advice' : key),
+      children: desktopSections[key].map(([key, label]) => ({ key, label })),
+    } : {}),
   })),
-  ...(sync.length ? [{ type: 'group' as const, key: 'sync', label: '数据同步',
-    children: sync.map(({ key, icon, label }) => ({ key, icon, label })) }] : []),
+  ...(sync.length ? [{ type: 'group' as const, key: 'sync', label: '数据中心',
+    children: [...sync, ...diagnostics].map(({ key, icon, label }) => ({ key, icon, label })) }] : []),
   ...(extra.length ? [{ key: 'extra', label: '更多功能', children: extra.map(({ key, icon, label }) => ({ key, icon, label })) }] : []),
   { type: 'divider' as const, key: 'settings-divider' },
   ...settings.map(({ key, icon, mobileLabel }) => ({ key, icon, label: mobileLabel })),
@@ -644,7 +653,8 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
       }
       return '/bills';
     }
-    return MOBILE_MAIN_KEYS.has(selected) ? selected : 'more';
+    const active = parentKeys[selected] ?? selected;
+    return MOBILE_MAIN_KEYS.has(active) ? active : 'more';
   })();
 
   const openMore = () => {
@@ -675,7 +685,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
       openMore();
       return;
     }
-    navigate(key);
+    navigate(key === '/use' ? '/use?pane=advice' : key);
   };
 
   const openHistoryProgress = () => {
@@ -728,8 +738,9 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
             <aside className="desktop-app-sider" data-skin-slot="sidebar"><SkinDecorations slot="sidebar" />
               <Menu
                 mode="inline"
-                items={DESKTOP_MENU_ITEMS}
-                selectedKeys={[parentKeys[selected] ?? selected]}
+                items={desktopMenuItems(navigate)}
+                selectedKeys={[desktopSelection(selected, location.search)]}
+                defaultOpenKeys={[parentKeys[selected] ?? selected]}
                 onClick={({ key }) => navigate(key)}
               />
             </aside>
@@ -793,7 +804,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                   </div>
                 </section>}
 
-                {[{ title: '账单与同步', items: mobileTools }, { title: '其他功能', items: extra }].map(group =>
+                {[{ title: '数据中心', items: mobileTools }, { title: '其他功能', items: extra }].map(group =>
                   group.items.length > 0 && <section className="mobile-more-menu-card" key={group.title} aria-label={group.title}>
                     <h2 className="mobile-more-row-title">{group.title}</h2>
                     <div className="mobile-more-tools">

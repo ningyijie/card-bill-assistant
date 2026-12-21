@@ -12,6 +12,9 @@ import { appliesToCard } from '../modules/offers/compare';
 import { loadBenefitCoverage, refreshHeldCardBenefits } from '../modules/offers/benefit-coverage';
 import { loadSpendHighlights } from '../modules/bills/card-spend-service';
 import { loadMonthlyBenefits, mutedClaimCards, saveMonthlyBenefitSaving, setClaimReminder } from '../modules/offers/monthly-benefits';
+import { installedModels, chooseModel } from '../modules/offers/ollama';
+import { dayPlan } from '../modules/offers/day-plan';
+import { earnings } from '../modules/offers/earnings';
 import { loadPointRules, loadChannelPoints, pointChannels, pointRuleInput, savePointRule } from '../modules/offers/channel-points';
 import { knownOfferMerchants, offerCatalog, rewardCards, saveOfferInTransaction, searchRewardOffers } from '../modules/offers/service';
 import { initialOfferSources, offerSourceStatus, offerSources, refreshCardProductSources, refreshOfferSource } from '../modules/offers/sources';
@@ -33,6 +36,25 @@ const benefitMonth = z.string().refine((value) => isValidYm(value) && value <= p
 
 router.get('/spend-highlights', asyncHandler(async (_req, res) => {
   res.json(await loadSpendHighlights());
+}));
+
+router.get('/models', asyncHandler(async (_req, res) => {
+  res.json(await installedModels());
+}));
+
+router.put('/models', asyncHandler(async (req, res) => {
+  const { model } = z.object({ model: z.string().trim().min(1).max(200).nullable() }).strict().parse(req.body);
+  await chooseModel(model);
+  res.json({ ok: true });
+}));
+
+router.get('/day-plan', asyncHandler(async (_req, res) => {
+  res.json(await dayPlan());
+}));
+
+router.get('/earnings', asyncHandler(async (req, res) => {
+  const year = z.string().regex(/^\d{4}$/).refine(y => y >= '1970' && y <= periodOf(today()).slice(0, 4)).parse(req.query.year);
+  res.json(await earnings(year));
 }));
 
 router.get('/monthly-benefits', asyncHandler(async (req, res) => {

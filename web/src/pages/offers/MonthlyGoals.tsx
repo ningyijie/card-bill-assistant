@@ -1,3 +1,4 @@
+import { goalRank } from '../../nas/priority';
 import { useState, type ReactNode } from 'react';
 import { Button, Flex, Switch, Tag } from 'antd';
 import { api } from '../../api/client';
@@ -18,18 +19,6 @@ export type SpendGoal = Spend & {
   confirmedOn?: string | null; lastTransactionOn?: string | null; needsReview?: boolean;
   remaining: number | null; priority: boolean; reminder: boolean; startsOn: string; endsOn: string;
 };
-
-// 只调整本期展示顺序，退款或进入新周期后重新按进度分组。
-function goalRank(goal: SpendGoal, benefits: Benefit[]) {
-  if (goal.annualStatus || goal.stage === 'full') return 2;
-  if (goal.remaining !== 0) return 0;
-  // 笔数达标后仍有返现或 UP 金空间，排在完全达标的项目之前。
-  const hasRoom = benefits.some(({ card, linkedGoalId, reward }) =>
-    card.id === goal.card.id && linkedGoalId === goal.ruleId && reward &&
-    (reward.kind === 'tourism' ? (reward.spendRemaining ?? 0) > 0
-      : reward.tiers.some(tier => tier.spendRemaining > 0)));
-  return hasRoom ? 1 : 2;
-}
 
 function ClaimReminder({ cardId, enabled, up, refresh }: {
   cardId: number; enabled: boolean; up: boolean; refresh: () => void;
@@ -56,8 +45,8 @@ function ClaimReminder({ cardId, enabled, up, refresh }: {
   </Flex>;
 }
 
-export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, benefits, mutedClaimCards }: {
-  mutedClaimCards?: number[];
+export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, benefits, mutedClaimCards, renderLinked }: {
+  mutedClaimCards?: number[]; renderLinked?: (row: Benefit) => ReactNode;
   sortControl?: ReactNode; open?: (to: string, id?: number, section?: 'product') => void; benefits: Benefit[];
   goals: SpendGoal[]; current: boolean; onRefresh: () => void;
 }) {
@@ -65,6 +54,7 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
   const [details, setDetails] = useState<SpendGoal['card']>();
   const ordered = current ? goals.map(goal => ({ goal, rank: goalRank(goal, benefits) }))
     .sort((a, b) => a.rank - b.rank).map(item => item.goal) : goals;
+  const unmet = goals.filter(g => !g.annualStatus && !g.ceiling && g.remaining != null && g.remaining > 0);
   const priority = new Set(goals.filter((goal) => goal.priority).map(({ card }) => card.id)).size;
   if (!goals.length) return <div className="monthly-panel monthly-secondary">
     暂无本期消费目标。可在「卡片管理 → 编辑卡片 → 年费与消费跟踪」设置自然月或账单月目标。
@@ -74,6 +64,7 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
     <Flex wrap gap={8} align="center" justify="space-between">
       <Flex wrap gap={8} align="center">
         <h3>{current ? '本期用卡' : '当期用卡'}</h3>{sortControl}
+        {unmet.length > 0 && <Tag>待达标 {unmet.length}</Tag>}
         {priority > 0 && <Tag color="blue">{priority} 张卡优先用</Tag>}
       </Flex>
       {goals.length > 3 && <Button size="small" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -102,6 +93,7 @@ export function MonthlyGoals({ goals, current, onRefresh, sortControl, open, ben
             : <SpendProgress spend={goal} closed={!current || !!annualStatus} countGate={linked.some((item) => !!item.reward)}>
               {linked.map((item) => <MonthlyRewardEstimate key={item.offerId} benefit={item} current={current} />)}
             </SpendProgress>}
+          {linked.map(item => item.reward && renderLinked?.(item))}
           {linked.map(item => item.review && <div key={item.offerId}>
             <RewardReview benefit={item} month={goal.startsOn.slice(0, 7)} />
           </div>)}
