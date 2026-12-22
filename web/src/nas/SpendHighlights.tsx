@@ -1,3 +1,4 @@
+import { CreditCardOutlined, WalletOutlined, FileTextOutlined, SearchOutlined } from '../skins/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Flex } from 'antd';
@@ -38,12 +39,12 @@ export function SpendHighlights({ hide }: { hide: () => void }) {
     </Flex>
     {error && <Button onClick={refresh}>重新加载今日关注</Button>}
     {plan && <>
-      <Flex wrap gap={16}>
+      <Flex className="nas-totals" wrap gap={16}>
         <Link to="/returns?view=open">待回款 <strong>{formatMoney(plan.returns.left / 100)}</strong></Link>
-        <Link to="/returns?view=receipts">本月已匹配到账 <strong>{formatMoney(plan.returns.received / 100)}</strong></Link>
+        <Link to="/returns?view=receipts">本月匹配到账 <strong>{formatMoney(plan.returns.received / 100)}</strong></Link>
         <Link to="/use?pane=savings">本月实省 <strong>{formatMoney(plan.total)}</strong></Link>
       </Flex>
-      <Flex wrap gap={12}>
+      <Flex className="nas-attention" wrap gap={12}>
         {!!plan.returns.late && <Link style={{ color: 'var(--ant-color-error)' }} to="/returns?view=due">{plan.returns.late} 笔回款逾期 ›</Link>}
         {!!plan.returns.due && <Link to="/returns?view=due">{plan.returns.due} 笔今日待收 ›</Link>}
         {!!plan.returns.pending && <Link to="/returns?view=pending">{plan.returns.pending} 笔到账待匹配 ›</Link>}
@@ -60,8 +61,8 @@ export function SpendHighlights({ hide }: { hide: () => void }) {
       </Flex>
     </Link>)}
     <div className="nas-actions">
-      <Link to="/bills?import=screenshot">导入账单</Link><Link to="/returns?add=plans">记消费</Link>
-      <Link to="/returns?add=receipts">记回款</Link><Link to="/offers">搜优惠</Link>
+      <Link to="/bills?import=screenshot"><FileTextOutlined aria-hidden="true" />导入账单</Link><Link to="/returns?add=plans"><CreditCardOutlined aria-hidden="true" />记消费</Link>
+      <Link to="/returns?add=receipts"><WalletOutlined aria-hidden="true" />记回款</Link><Link to="/offers"><SearchOutlined aria-hidden="true" />搜优惠</Link>
     </div>
   </section>;
 }

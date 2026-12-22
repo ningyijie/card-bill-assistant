@@ -1,3 +1,4 @@
+import { CalendarOutlined, CreditCardOutlined, WalletOutlined, RightOutlined } from '../skins/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Alert, Button, Flex, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Switch, Tag } from 'antd';
@@ -318,6 +319,7 @@ export function Wallet({
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
   const [term, search] = useState('');
+  const [showAll, expand] = useState(false);
   const [plan, trial] = useState('');
   const [trialForm] = Form.useForm();
   const url = '/api/offers/portfolio?' + (month ? 'month=' + month : '');
@@ -405,6 +407,8 @@ export function Wallet({
       ].map((e) => ({ ...e, label: c.label })),
     )
     .sort((a, b) => a.date.localeCompare(b.date));
+  const Icon = rights ? CalendarOutlined : advice ? CreditCardOutlined : WalletOutlined;
+  const preview = advice && !plan && !showAll && ranked.length > 2;
   const body = (
     <>
       {error && !edit && <Alert title={error} type="error" closable />}
@@ -477,30 +481,30 @@ export function Wallet({
           <small>
             {plan
               ? '按单项预计增量展示，已估值项目优先。不同单位不直接比较，奖励不可直接相加。'
-              : '按已识别的人民币交易估算，不计入实省。'}{' '}
+              : '按人民币交易估算，不计入实省。'}{' '}
             未出账、商户排除和资格请对照银行。
           </small>
-          <div className="wl-grid">
-            {ranked.map((l) => (
-              <article key={l.key}>
-                <small>
+          <div className="wl-grid wl-rewards">
+            {(preview ? ranked.slice(0, 2) : ranked).map((l) => (
+              <article key={l.key} data-done={!l.unknown && l.earned >= l.cap}>
+                {!rules && <small>
                   {cards
                     .filter((c) => l.ids.includes(c.id))
                     .map((c) => c.label)
                     .join('、')}
-                </small>
+                </small>}
                 <b>{l.name}</b>
                 {plan && (
                   <strong>
                     预计增加 {fmt(l.delta)} {l.unit} {l.unit !== '元' && worth(l) != null ? '≈ ¥' + fmt(worth(l)!) : ''}
                   </strong>
                 )}
-                <div>
+                <div className="wl-numbers">
                   {l.unknown ? (
                     '暂无消费明细'
                   ) : (
                     <>
-                      ¥{fmt(l.amount)}　·　{fmt(l.earned)} / {fmt(l.cap)} {l.unit}
+                      <span>消费 ¥{fmt(l.amount)}</span><b>{fmt(l.earned)} / {fmt(l.cap)} {l.unit}</b>
                     </>
                   )}
                   {!l.unknown && l.earned >= l.cap && <Tag>已封顶</Tag>}
@@ -521,6 +525,9 @@ export function Wallet({
               </article>
             ))}
           </div>
+          {advice && !plan && ranked.length > 2 && <Button type="text" onClick={() => expand(!showAll)}>
+            {showAll ? '收起其他奖励' : '查看全部 ' + ranked.length + ' 项奖励'}
+          </Button>}
           {quote.loading && <Spin />}
           {quote.error && (
             <Alert type="warning" title="试算暂时失败，请重试" action={<Button onClick={quote.refresh}>重试</Button>} />
@@ -530,11 +537,11 @@ export function Wallet({
       )}
       {!advice &&
         filtered.map((c) => (
-          <details key={c.id} open={rules || !!id || !!term || undefined}>
+          <details className="wl-card" key={c.id} open={rules || !!id || !!term || undefined}>
             <summary>
-              {c.label}　
+              <span>{rules ? '权益与规则管理' : c.label}</span>
               <small>
-                {states[c.status]} · {c.services.filter((s) => s.active).length} 项额度
+                {states[c.status]}{c.services.some(s => s.active) && ' · ' + c.services.filter(s => s.active).length + ' 项额度'}
                 {c.needs.length ? ' · 待补条件' : ''}
               </small>
             </summary>
@@ -580,7 +587,7 @@ export function Wallet({
               )}
               {rules && (
                 <>
-                  <Flex wrap gap={8}>
+                  <Flex className="wl-actions" wrap gap={8}>
                     <Button type="primary" onClick={() => set({ c, action: 'personal' })}>
                       核对奖励条件
                     </Button>
@@ -598,7 +605,7 @@ export function Wallet({
                   ))}
                 </>
               )}
-              <Flex wrap gap={8}>
+              <Flex className="wl-actions" wrap gap={8}>
                 <Button onClick={() => set({ c, action: 'asset' })}>登记资产</Button>
                 <Button onClick={() => set({ c, action: 'quota' })}>添加服务权益</Button>
               </Flex>
@@ -675,16 +682,16 @@ export function Wallet({
     </>
   );
   return (
-    <section className="wl-box">
+    <section className="wl-box" data-mode={mode}>
       {rules ? (
         <>
-          <b>{head}</b>
+          <div className="wl-title"><Icon/><b>{head}</b></div>
           {body}
         </>
       ) : (
         <details open={advice || expanded || !!id || undefined}>
-          <summary>
-            {head} · {rights ? filtered.length + ' 张卡' : all.length + ' 项'}
+          <summary className="wl-title">
+            <Icon/><b>{head}</b><small>{rights ? filtered.length + ' 张卡' : all.length + ' 项'}</small><RightOutlined/>
           </summary>
           <div className="wl-content">{body}</div>
         </details>

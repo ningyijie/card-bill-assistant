@@ -1,6 +1,9 @@
 import { test, expect, type Locator } from '@playwright/test';
 import fs from 'node:fs/promises';
 
+// 布局断言读取静态数字，避免把滚轮动画的 0 到 9 当成账单数。
+test.use({ reducedMotion: 'reduce' });
+
 async function expectSummaryLayout(summary: Locator, mobile: boolean, count = 2) {
   const values = summary.locator('.agenda-summary-value');
   await expect(values).toHaveCount(count);
@@ -25,7 +28,7 @@ async function expectSummaryLayout(summary: Locator, mobile: boolean, count = 2)
       node.append(marker); const y = marker.getBoundingClientRect().y; marker.remove(); return y;
     };
     const numbers = [...element.querySelectorAll('.agenda-summary-number')].map(number => {
-      const range = document.createRange(); range.selectNodeContents(number);
+      const range = document.createRange(); range.selectNodeContents(number.querySelector('.animated-number-static') ?? number);
       return { ...number.getBoundingClientRect().toJSON(), lines: range.getClientRects().length };
     });
     return {

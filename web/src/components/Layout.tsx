@@ -1,3 +1,4 @@
+import '../nas/visual.css';
 import { desktopSections, desktopSelection, mainKeys, navigationGroups, parentKeys } from '../nas/navigation';
 import { settingsPath, settingsSections } from '../nas/settingsSections';
 import { NavigationGuard } from '../lib/draftGuard';

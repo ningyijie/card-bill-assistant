@@ -33,6 +33,7 @@ export default function Bills() {
   const [settings, setSettings] = useState(false);
   const [stats, setStats] = useState(false);
   const [filters, setFilters] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const diagnostic = params.get('diagnosis') === 'ocr';
   const [captureOpen, setCaptureOpen] = useState(params.get('import') === 'screenshot');
@@ -79,16 +80,25 @@ export default function Bills() {
     catch (e) { setRunError(e instanceof Error ? e.message : '推送失败，请重试'); }
     finally { lock.current = false; setRunning(false); }
   };
-  const captureButton = <Button type="primary" className="agenda-capture-launch" onClick={() => setCaptureOpen(true)}>导入账单截图</Button>;
-  const settingsActions = <Space wrap className="agenda-settings-launch">{!isMobile && captureButton}
-    <Button type={isMobile ? 'default' : 'text'} onClick={() => update({ calendar: '1' })}>还款日历</Button>
-    <Button type={isMobile ? 'default' : 'text'} onClick={() => setShowLog(true)}>识别日志</Button>
-    <Button type={isMobile ? 'default' : 'text'} onClick={() => navigate('/transactions' + (scope.size ? '?' + scope.toString() : ''),
-      { state: { billSource: { path: '/bills' + window.location.search } } })}>账单明细</Button>
-    <Button type={isMobile ? 'default' : 'text'} icon={<ProfileOutlined />} onClick={() => setStats(true)}>账单统计</Button><Button type={isMobile ? 'default' : 'text'} icon={<SettingOutlined />} onClick={() => setSettings(true)}>自定义账单/提醒</Button></Space>;
+  const captureButton = <Button type="primary" className="agenda-capture-launch" aria-label="导入账单截图" onClick={() => setCaptureOpen(true)}>{isMobile ? '导入截图' : '导入账单截图'}</Button>;
+  const tools = [
+    { label: '还款日历', onClick: () => update({ calendar: '1' }) },
+    { label: '识别日志', onClick: () => setShowLog(true) },
+    { label: '账单明细', onClick: () => navigate('/transactions' + (scope.size ? '?' + scope.toString() : ''),
+      { state: { billSource: { path: '/bills' + window.location.search } } }) },
+    { label: '账单统计', icon: <ProfileOutlined />, onClick: () => setStats(true) },
+  ];
+  const settingsActions = <Space wrap className="agenda-settings-launch">
+    {isMobile ? <Button onClick={() => setShowTools(true)}>更多</Button> : <>
+      {captureButton}
+      {tools.map(({ label, ...action }) => <Button key={label} type="text" {...action}>{label}</Button>)}
+    </>}
+    <Button type={isMobile ? 'default' : 'text'} icon={<SettingOutlined />} onClick={() => setSettings(true)}
+      aria-label="自定义账单/提醒">{isMobile ? '提醒' : '自定义账单/提醒'}</Button>
+  </Space>;
   const controls = <>
     <div className="agenda-toolbar agenda-navigation">
-      <Segmented block={isMobile} options={views} value={view} onChange={value => update({ view: String(value) })} />
+      <Segmented className={isMobile ? 'nas-nav' : undefined} block={isMobile} options={views} value={view} onChange={value => update({ view: String(value) })} />
       {isMobile && <Button icon={<FilterOutlined />} onClick={() => setFilters(true)}>筛选</Button>}
       {isMobile && settingsActions}
       {isMobile && captureButton}
@@ -100,6 +110,12 @@ export default function Bills() {
   return <Page title="账单中心" className="bill-center" extra={settingsActions}>
     {isMobile && controls}
     <AgendaPage query={query.toString()} revision={revision} controls={isMobile ? undefined : controls} />
+    <Popup visible={showTools} position="bottom" closeOnMaskClick onClose={() => setShowTools(false)} bodyClassName="transaction-filter-sheet">
+      <Space orientation="vertical" style={{ width: '100%', padding: 16 }}>
+        {tools.map(({ label, onClick }) => <Button key={label} size="large" block onClick={() => { setShowTools(false); onClick(); }}>{label}</Button>)}
+        <Button type="text" size="large" block onClick={() => setShowTools(false)}>取消</Button>
+      </Space>
+    </Popup>
     <Popup visible={filters} position="bottom" closeOnMaskClick onClose={() => setFilters(false)} bodyClassName="transaction-filter-sheet"><h3 style={{ padding: '16px 20px 0' }}>筛选账单</h3>{fields}<Button type="primary" block style={{ marginBottom: 20 }} onClick={() => setFilters(false)}>查看结果</Button></Popup>
     {settings && <ReminderSettings onClose={() => setSettings(false)} onChanged={changed} />}
     {params.get('calendar') === '1' && <RepaymentCalendar scope={scope.toString()} close={() => update({ calendar: undefined })} />}

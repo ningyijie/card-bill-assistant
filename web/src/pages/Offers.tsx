@@ -328,9 +328,9 @@ export default function Offers() {
   }
 
   const searchForm = () => <Card className="offers-search-panel">
-    <Form<OfferFilters & { text: string }> layout="vertical" onFinish={(value) => void lookup(value, value.text.length > 80 || /[？?，,]|怎么|优惠|划算|哪张|想|今晚|今天|明天|预算|去吃|用什么|能省/.test(value.text))}>
+    <Form<OfferFilters & { text: string }> requiredMark={false} layout="vertical" onFinish={(value) => void lookup(value, value.text.length > 80 || /[？?，,]|怎么|优惠|划算|哪张|想|今晚|今天|明天|预算|去吃|用什么|能省/.test(value.text))}>
       <Form.Item name="text" label="你想买什么或去哪儿消费" rules={[{ required: true, whitespace: true }]}>
-        <Input allowClear maxLength={240} placeholder="搜海底捞、华夏 Safari，或问「今晚吃火锅用哪张卡？」" />
+        <Input allowClear maxLength={240} placeholder="输入商户名，或问「吃火锅用哪张卡？」" />
       </Form.Item>
       {catalog.data?.ollamaEnabled && <Typography.Text type="secondary">直接输入商户查本地优惠，复杂问句可由本地 AI 识别。</Typography.Text>}
       <Collapse size="small" items={[{ key: 'filters', label: '城市、日期、预算（选填）',

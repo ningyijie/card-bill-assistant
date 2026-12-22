@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router';
 export function UseNav({ value }: { value: 'progress' | 'advice' | 'offers' | 'savings' }) {
   const navigate = useNavigate();
   const { search } = useLocation();
-  return <Segmented block aria-label="用卡功能" style={{ marginBottom: 12 }} value={value} options={[
+  return <Segmented className="nas-nav" block aria-label="用卡功能" style={{ marginBottom: 12 }} value={value} options={[
     { label: '用卡建议', value: 'advice' }, { label: '本期进度', value: 'progress' },
     { label: '权益优惠', value: 'offers' }, { label: '本月实省', value: 'savings' },
   ]} onChange={pane => {

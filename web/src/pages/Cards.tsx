@@ -1569,7 +1569,7 @@ function MobileCardConfirmSheet({
 
 function CardTabs({ value = 'list' }: { value?: 'list' | 'annual' | 'points' }) {
   const navigate = useNavigate();
-  return <Segmented block style={{ marginBottom: 12 }} value={value}
+  return <Segmented className="nas-nav" block style={{ marginBottom: 12 }} value={value}
     options={[{ label: '我的卡片', value: 'list' }, { label: '年费管理', value: 'annual' }, { label: '积分与奖励规则', value: 'points' }]}
     onChange={value => navigate('/cards?tab=' + value)} />;
 }
@@ -2179,21 +2179,21 @@ function CardList() {
         showBilling={card.businessRole !== 'secondary' && card.businessRole !== 'supplementary'}
         showBusinessRole={shouldShowBusinessRole(group.cards, plain)}
       />
-      <Space wrap size={4}>
+      <div className="nas-card-tools">
         <Button type="link" size="small" onClick={() => navigate('/use?cardId=' + card.id)}>本期进度</Button>
         <Button type="link" size="small" onClick={() => navigate('/offers?cardId=' + card.id)}>查看优惠</Button>
         <Button type="link" size="small" onClick={() => navigate('/cards?tab=points&cardId=' + card.id)}>奖励规则</Button>
         <CardOverview id={card.id} label={cardDisplayLabel(card)} />
-      </Space>
+      </div>
       {card.annualFeePolicy ? (
         <CardAnnualFeeSummary policy={card.annualFeePolicy} onEdit={() => openEditing(card, true)}
           onTrack={() => setAnnualFeeTrackingCardId(card.id)}
           onSpendProgress={() => setSpendProgressCardId(card.id)} />
       ) : (
-        <>
+        <div className="nas-fee-tools">
           <Button type="link" size="small" onClick={() => openEditing(card, true)}>设置年费</Button>
           <Button type="link" size="small" onClick={() => setAnnualFeeTrackingCardId(card.id)}>年费减免记录</Button>
-        </>
+        </div>
       )}
     </>
   );
