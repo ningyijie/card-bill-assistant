@@ -47,3 +47,61 @@
   /* iOS 聚焦小字号输入框时会放大视口，关闭下拉菜单后仍可横向平移。 */
   .return-selects .ant-select input.ant-select-input { font-size: max(16px, var(--ant-font-size)); }
 }
+
+.return-summary, .return-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.return-summary { padding: 10px 12px; border-radius: var(--radius); background: var(--ant-color-fill-quaternary); }
+.return-summary strong { color: var(--primary); }
+.return-summary .monthly-secondary { flex-basis: 100%; }
+.return-pending { margin-bottom: 8px; justify-content: flex-end; }
+.return-pending span { color: var(--ant-color-warning-text); }
+.return-draft.return-flagged { border-color: var(--ant-color-warning-border); }
+.return-check {
+  display: grid;
+  gap: 4px;
+  color: var(--ant-color-warning-text);
+  background: var(--ant-color-warning-bg);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.return-source { max-height: 65dvh; overflow: auto; overscroll-behavior: contain; }
+.return-source > div { position: relative; }
+.return-source img { width: 100%; display: block; }
+.return-source > div > div {
+  position: absolute;
+  inset-inline: 0;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 99999px rgb(0 0 0 / 28%);
+  pointer-events: none;
+}
+@media (max-width: 460px) {
+  .return-draft input, .return-draft .ant-input-number-input, .return-draft .ant-select input.ant-select-input {
+    font-size: max(16px, var(--ant-font-size));
+  }
+}
+
+.return-index summary { color: var(--primary); cursor: pointer; padding-block: 6px; }
+.return-index button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  padding: 10px 0;
+  gap: 8px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+.return-index button:hover { background: var(--ant-color-fill-quaternary); }
+.return-index button strong { text-align: end; overflow-wrap: anywhere; }
+.return-index .return-attention { color: var(--ant-color-warning-text); }
+.return-draft { scroll-margin-block: 8px; }

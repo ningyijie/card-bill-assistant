@@ -6,7 +6,8 @@ import * as yauzl from 'yauzl';
 import { ApiError } from '../../lib/errors';
 import { listParsers } from '../../parsers/registry';
 import { parseScreenshotText, retryScreenshotRows, retryStatementDates, needsStatementRetry, unmatchedChannelAmounts } from './screenshot-parser';
-import { parseReturnScreenshot, type CapturePurpose } from '../returns/screenshot';
+import type { CapturePurpose } from '../returns/screenshot';
+import { reviewReturnImage, type Layout } from '../returns/capture-review';
 
 export const SCREENSHOT_UPLOAD_LIMIT = 24 * 1024 * 1024;
 const FILE_LIMIT = 10;
@@ -22,6 +23,7 @@ interface CapturePage extends ReturnType<typeof parseScreenshotText> {
   warning?: string;
 }
 interface Capture {
+  purpose?: CapturePurpose;
   owner: number;
   expiresAt: number;
   status: 'processing' | 'ready';
@@ -140,7 +142,7 @@ function isLongBill(info: { width: number; height: number }) {
   return info.height >= 3 * info.width && info.width * info.height >= 2_000_000;
 }
 
-function recognizeImage(data: Buffer, mode?: 'compact' | 'plans' | 'statement' | 'detail') {
+function recognizeImage(data: Buffer, mode?: 'compact' | CapturePurpose | 'statement' | 'detail') {
   const info = imageInfo(data);
   const pixels = info && info.width * info.height;
   if (!pixels) throw new ApiError(400, '请使用 PNG 或 JPEG 截图');
@@ -154,15 +156,15 @@ function recognizeImage(data: Buffer, mode?: 'compact' | 'plans' | 'statement' |
       const limit = ((statement || mode === 'detail') && pixels >= 2_000_000) ||
         (mode === 'plans' && info.height >= 3 * info.width) ? 60_000 : 30_000;
       const longBill = statement && isLongBill(info);
-      const review = statement || mode === 'plans';
+      const review = statement || mode === 'plans' || mode === 'receipts';
       const read = (arg?: string) => runOcr(data, python,
         ['-I', 'ocr/recognize.py', ...(review ? ['--review'] : []), ...(arg ? ['--' + arg] : [])], limit);
-      const raw = await read(statement ? (longBill ? 'long-bill' : undefined) : mode === 'detail' ? undefined : mode).catch(error => {
+      const raw = await read(statement ? (longBill ? 'long-bill' : undefined) : mode === 'detail' || mode === 'receipts' ? undefined : mode).catch(error => {
         reason = error instanceof OcrFailure ? error.reason : '识别组件启动失败';
         return '';
       });
       // Older workers emit plain text. Only the local OCR process supplies layout metadata.
-      const unpack = (value: string): { text: string; dates?: string; bands?: (number | null)[] } =>
+      const unpack = (value: string): Layout =>
         review && value.startsWith('{"text":') ? JSON.parse(value) : { text: value };
       const primary = unpack(raw);
       if (primary.text.trim()) return { ...primary, fallback: false, reason: undefined };
@@ -197,6 +199,9 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
   for (const [index, file] of files.entries()) {
     const started = Date.now();
     let reason: string | undefined;
+    let reviewCount: number | undefined;
+    let regions: number | undefined;
+    const issues: string[] = [];
     const page: CapturePage = { index: index + 1, name: file.name, fields: {}, transactions: [] };
     const hash = createHash('sha256').update(file.data).digest('hex');
     const previous = seen.get(hash);
@@ -204,18 +209,31 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
       if (previous !== undefined) page.duplicateOf = previous;
       else {
         seen.set(hash, page.index);
-        const result = await recognizeImage(file.data, !purpose ? 'statement' : purpose === 'plans' ? 'plans' : undefined);
+        const result = await recognizeImage(file.data, purpose ?? 'statement');
         const { text, fallback, reason: primaryReason } = result;
         const compact = 'compact' in result && result.compact;
         reason = primaryReason;
-        Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames, 'bands' in result ? result.bands : undefined) : parseScreenshotText(text, bankNames));
-        if (!purpose) page.diagnostic = {
-          engine: compact ? '内置 OCR（缩小复读）' : process.env.SCREENSHOT_OCR_PYTHON && !fallback ? '内置 OCR' : 'Tesseract',
-          first: page.transactions.length, unmatched: [],
-        };
+        const engine = compact ? '内置 OCR（缩小复读）' : process.env.SCREENSHOT_OCR_PYTHON && !fallback ? '内置 OCR' : 'Tesseract';
+        const layout: Layout = result;
+        regions = layout.amounts?.length;
+        if (purpose) {
+          const retry = purpose === 'plans' && process.env.SCREENSHOT_OCR_PYTHON ? async () => {
+            const next = await recognizeImage(file.data, 'compact');
+            if (next.reason) reason = [reason, '复读' + next.reason].filter(Boolean).join('，');
+            return next.text;
+          } : undefined;
+          const reviewed = await reviewReturnImage(layout, purpose, bankNames, retry);
+          Object.assign(page, reviewed.page);
+          reviewCount = reviewed.reviewCount;
+          issues.push(...reviewed.issues);
+          page.diagnostic = { engine, first: reviewed.first, retry: reviewed.retry, accepted: reviewed.retry ? reviewed.accepted : undefined, unmatched: [] };
+        } else {
+          Object.assign(page, parseScreenshotText(text, bankNames));
+          page.diagnostic = { engine, first: page.transactions.length, unmatched: [] };
+        }
         let reviewText = text;
         // 同一行的日期局部复读和整页补漏互斥。只读缺失字段，不覆盖原始交易。
-        if (page.diagnostic && 'dates' in result && result.dates && result.dates !== text && page.fields.bankName === '中信银行') {
+        if (!purpose && page.diagnostic && 'dates' in result && result.dates && result.dates !== text && page.fields.bankName === '中信银行') {
           const second = parseScreenshotText(result.dates, bankNames);
           const repaired = retryStatementDates(page, second);
           page.diagnostic.retry = second.transactions.length;
@@ -243,6 +261,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
         if (page.diagnostic && page.unbilled) {
           page.diagnostic.unmatched = unmatchedChannelAmounts(reviewText, page.transactions);
         }
+        if (fallback) issues.push('fallback');
         if (fallback) page.warning = [`${primaryReason}，已使用备用识别，请核对金额和正负号。`, page.warning].filter(Boolean).join(' ');
         if (text.trim() === '') page.error = '未识别到文字，请手动补填或重新上传';
       }
@@ -250,12 +269,20 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
       reason = error instanceof OcrFailure ? error.reason : '图片校验或处理失败';
       page.error = error instanceof ApiError ? error.message : '未识别到这张截图';
     }
-    if (!purpose) recordBillEvent(capture.owner, {
+    if (page.diagnostic?.unmatched.length) issues.push('unmatched');
+    if (page.expectedCount && page.expectedCount !== page.transactions.length) issues.push('count_mismatch');
+    if (!page.duplicateOf && !page.transactions.length) issues.push('empty');
+    if (!purpose) {
+      reviewCount = page.transactions.filter(row => !row.date || !row.description).length;
+      if (page.transactions.some(row => !row.date)) issues.push('missing_date');
+    }
+    recordBillEvent(capture.owner, {
+      purpose: purpose ?? 'statement', issues, reviewCount, regions,
       reason, elapsedMs: Date.now() - started,
       batch, page: page.index, ...imageInfo(file.data), bytes: file.data.length, engine: page.diagnostic?.engine,
       expected: page.expectedCount, first: page.diagnostic?.first, retry: page.diagnostic?.retry,
       accepted: page.diagnostic?.accepted, unmatched: page.diagnostic?.unmatched.length,
-      preview: page.transactions.length, status: page.error ? 'error' : page.duplicateOf ? 'duplicate' : page.warning ? 'review' : 'ok',
+      preview: page.transactions.length, status: page.error ? 'error' : page.duplicateOf ? 'duplicate' : page.warning || reviewCount || !page.transactions.length ? 'review' : 'ok',
     });
     capture.pages.push(page);
   }
@@ -269,7 +296,7 @@ export function createScreenshotCapture(owner: number, files: ImageFile[], purpo
   }
   if (captures.size >= 16) throw new ApiError(429, '待核对批次过多，请稍后再上传');
   const id = randomUUID();
-  const capture: Capture = { owner, expiresAt: Date.now() + TTL_MS, status: 'processing', total: files.length, pages: [] };
+  const capture: Capture = { purpose, owner, expiresAt: Date.now() + TTL_MS, status: 'processing', total: files.length, pages: [] };
   captures.set(id, capture);
   running++;
   void recognizeBatch(id.slice(0, 8), capture, files, purpose).finally(() => {
@@ -284,5 +311,28 @@ export function createScreenshotCapture(owner: number, files: ImageFile[], purpo
 export function getScreenshotCapture(owner: number, id: string) {
   const capture = captures.get(id);
   if (!capture || capture.owner !== owner || capture.expiresAt <= Date.now()) throw new ApiError(404, '截图批次已过期或不存在，请重新上传');
-  return { status: capture.status, total: capture.total, pages: capture.pages };
+  return { purpose: capture.purpose, status: capture.status, total: capture.total, pages: capture.pages };
+}
+
+// Compare only with the owner's short-lived upload. An expired batch must not
+// prevent a reviewed entry from being saved. Never log values or identifiers.
+export function recordReturnSave(owner: number, purpose: CapturePurpose, rows: {
+  captureRef?: { id: string; page: number; row: number }; date: string; description: string; amount: number;
+}[]) {
+  const totals = new Map<string, { page: number; batch: string; added: number; corrected: number }>();
+  for (const row of rows) {
+    const ref = row.captureRef;
+    if (!ref) continue;
+    const batch = captures.get(ref.id);
+    if (!batch || batch.owner !== owner || batch.purpose !== purpose || batch.expiresAt <= Date.now()) continue;
+    const original = batch.pages[ref.page - 1]?.transactions[ref.row - 1];
+    if (!original) continue;
+    const key = ref.id + ':' + ref.page;
+    const count = totals.get(key) ?? { page: ref.page, batch: ref.id.slice(0, 8), added: 0, corrected: 0 };
+    count.added++;
+    if (row.date !== original.date || row.amount !== Math.round(original.amount * 100) ||
+        row.description !== original.description) count.corrected++;
+    totals.set(key, count);
+  }
+  for (const counts of totals.values()) recordBillEvent(owner, { ...counts, submitted: counts.added, purpose, status: 'saved' });
 }

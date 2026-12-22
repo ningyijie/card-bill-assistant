@@ -69,7 +69,7 @@ router.get('/logs/recent', asyncHandler(async (req, res) => {
 
 router.get('/:id', asyncHandler(async (req, res) => {
   const capture = getScreenshotCapture(ownerOf(req), captureId.parse(req.params.id));
-  if (capture.status !== 'ready') return res.json(capture);
+  if (capture.purpose || capture.status !== 'ready') return res.json(capture);
   const pages = await Promise.all(capture.pages.map(async page => {
     if (page.unbilled || !page.transactions.length) return page;
     const fields = await citicEmailSummary(page.fields);

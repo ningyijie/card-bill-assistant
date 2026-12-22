@@ -36,7 +36,7 @@ function Models() {
     {error ? <Alert title={error} type="warning" /> : !data ? <Spin /> : !data.enabled ?
       <span>未配置。可在部署环境设置 OFFERS_OLLAMA_URL 和 OFFERS_OLLAMA_MODEL，内置 OCR 不受影响。</span> :
       <Flex vertical gap={10}>
-        <div>仅用于优惠问答和文章整理。切换模型不影响账单识别。</div>
+        <div>仅用于优惠问答和文章整理。切换模型不影响截图识别。</div>
         <Flex wrap gap={8}>
           <Select aria-label="优惠分析模型" style={{ width: 250, maxWidth: '100%' }} value={data.model} disabled={busy}
             options={data.models.map(value => ({ value, label: value }))} onChange={save} />
@@ -60,7 +60,7 @@ export default function DataCenter() {
     ['微信读书', wechat.error || (wechat.data?.authorized === false ? '未授权' : summary(wechat.data?.accounts)), '/sources'],
     ['社区公开搜索', community.error || summary(community.data && [community.data]), '/sources?section=community'],
     ['小红书 Apify', red.error || (red.data?.configured === false ? '未配置' : summary(red.data && [{ ...red.data, enabled: red.data.schedule.enabled }])), '/sources?section=community'],
-    ['账单识别', log.error || (last ? displayDate(last.time, { time: true }) : '暂无识别日志'), '/bills?diagnosis=ocr'],
+    ['截图识别', log.error || (last ? displayDate(last.time, { time: true }) : '暂无识别日志'), '/bills?diagnosis=ocr'],
   ];
   return <Page title="数据中心"><div className="nas-review">
     <Card size="small" title="数据来源" extra={<Button size="small" onClick={() => [sites,wechat,community,red,log].forEach(r => void r.refresh())}>刷新状态</Button>}>

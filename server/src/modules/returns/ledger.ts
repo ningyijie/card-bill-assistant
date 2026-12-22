@@ -8,12 +8,14 @@ const money = z.int().positive().max(MAX_INT32);
 const date = z.string().refine(isValidYmd, '请填写有效日期');
 export const account = z.string().trim().max(80).refine(s => !/\d{12,}/.test(s.replace(/[\s-]/g, '')), '请使用卡片简称和尾号，无需完整卡号');
 const base = z.object({
+  captureRef: z.object({ id: z.uuid(), page: z.int().min(1).max(10), row: z.int().min(1).max(800) }).optional(),
   date: date.refine(d => d <= ymd(), '请填写已发生的交易日期'),
   amount: money,
   destination: account.default(''),
   description: z.string().trim().min(1).max(120),
 });
 export const planInput = base.extend({
+  orderKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   source: account.default(''), expected: money, due: date, notify: z.boolean().default(true),
 }).refine(p => p.due >= p.date, '回款日不能早于消费日');
 export const receiptInput = base.extend({
@@ -29,6 +31,18 @@ export const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').t
 // 未指定收款卡时允许手动关联，已明确指定的卡片必须一致。
 export function compatibleDestinations(values: string[]) {
   return new Set(values.map(normalize).filter(Boolean)).size <= 1;
+}
+
+// Old row fingerprints are all hexadecimal. Reserve a non-hex namespace for
+// order identity, using the same unique CHAR(64) column on existing NAS installs.
+export function orderFingerprint(key: string) {
+  return 'o' + BigInt('0x' + key).toString(36).padStart(63, '0');
+}
+export function storedOrderKey(value: string) {
+  if (!/^o[0-9a-z]{63}$/.test(value)) return;
+  let n = 0n;
+  for (const digit of value.slice(1)) n = n * 36n + BigInt(parseInt(digit, 36));
+  return n.toString(16).padStart(64, '0');
 }
 
 export function fingerprint(row: PlanInput | ReceiptInput) {

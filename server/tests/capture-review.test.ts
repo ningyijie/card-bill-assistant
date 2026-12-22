@@ -1,0 +1,94 @@
+import { describe, expect, it, vi } from 'vitest';
+import { reviewReturnImage, type Layout } from '../src/modules/returns/capture-review';
+import { orderKey } from '../src/modules/returns/screenshot';
+
+const pending = [
+  '订单详情', '编号：JD-20250519-123 待出库', '旅行券5000元', '商品总额 ￥4951',
+  '运费 +￥0', '总金额：￥4951', '待付款：￥0', '下单时间：2025-05-19 12:26:45',
+].join('\n');
+const done = ['订单详情', '已完成 订单号：2025051900001234PO', '1000元酒店代金券', '￥9900.0 ×null',
+  '订单信息', '订单编号：2025051900001234P0', '商品总额：￥9900.0', '下单时间：2025-05-19 12:41', '实付款：￥9900.0'].join('\n');
+const amounts = [
+  { label: '待付款', value: '￥0', score: .88, y: .72 },
+  { label: '运费', value: '+￥0', score: .85, y: .60 },
+];
+const read = (text: string, layout: Partial<Layout> = {}) => reviewReturnImage({text, ...layout}, 'plans', []);
+
+describe('按原图字段核对', () => {
+  it.each(['运费', '运费 +*0', '运费 +$0', '运费 +￥O'])('复读 %s 后只按订单总额生成待核对草稿', async freight => {
+    const retry = vi.fn();
+    const text = pending.replace('运费 +￥0', freight).replace('待付款：￥0', '待付款：￥O');
+    const result = await reviewReturnImage({ text, amounts }, 'plans', [], retry);
+    expect(retry).not.toHaveBeenCalled();
+    expect(result.page.transactions).toMatchObject([{ date:'2025-05-19', amount:4951, review: expect.any(String), orderKey:orderKey('JD-20250519-123') }]);
+    expect(result.first).toBe(0);
+    expect(result.reviewCount).toBe(1);
+  });
+
+  it('编号冒号、时间标点偏差不丢金额，复读未确认或冲突只保留可靠字段', async () => {
+    const varied = pending.replace('编号：', '编号 ').replace('26:45','26.45');
+    expect((await read(varied)).page.transactions[0].amount).toBe(4951);
+    for (const text of [pending.replace('待付款：￥0', '待付款：'), pending.replace('待付款：￥0',''),
+      pending.replace('运费 +￥0','运费 +￥10'), pending.replace('总金额：￥4951', '总金额：￥495'),
+      pending.replace('编号：JD-20250519-123 ', '')]) {
+      expect((await read(text)).page.transactions).toMatchObject([{ date:'2025-05-19', amount:0, review:expect.any(String) }]);
+    }
+    const low = await read(pending.replace('待付款：￥0', '待付款：'), {amounts: [{...amounts[0], score: .6}]});
+    expect(low.page.transactions[0].amount).toBe(0);
+  });
+  it('不采用退款、未付、币种冲突和跨单证据', async () => {
+    for (const text of [pending.replace('待付款：￥0','待付款：￥0.01'), pending + '\n已取消', pending + '\n已退款',
+      pending.replace('旅行券','USD 旅行券'), done.replace('已完成','待支付'), done.replace('1234P0','1235P0')]) {
+      expect((await read(text,{ amounts })).page.transactions).toEqual([]);
+    }
+    expect((await reviewReturnImage({text:pending, amounts},'receipts',[])).page.transactions).toHaveLength(0);
+  });
+  it('完成单折扣或少一位数不能默默按实付保存', async () => {
+    const clear = (await read(done)).page.transactions[0];
+    expect(clear.amount).toBe(9900);
+    const risky = await read(done.replace('实付款：￥9900.0','实付款：￥990.0'));
+    expect(risky.page.transactions).toMatchObject([{ amount:0, orderKey:clear.orderKey, review:expect.any(String) }]);
+    expect(risky.issues).toContain('amount_conflict');
+    expect((await read(done.replace('代金券','礼品券'))).page.transactions[0].orderKey).toEqual(clear.orderKey);
+  });
+
+  it('保留长图每个位置，金额候选不入账，不能跨笔', async () => {
+    const bands = [3100, null, 5000];
+    const bandRegions = bands.map((_, i) => ({ top: i/3, bottom: (i+1)/3 }));
+    const result = await read('预售订单\n全部 已完成 已退款\n标题', { bands, bandRegions });
+    expect(result.page.transactions.map(t => [t.position, t.unitPrice, t.amount])).toEqual([[1,3100,0],[2,undefined,0],[3,5000,0]]);
+    expect(result.page.transactions[1].region).toEqual(bandRegions[1]);
+    expect(result.reviewCount).toBe(3);
+    expect(result.first).toBe(2);
+  });
+  it('已完成但漏金额保留位置，退款跳过，同日同价不同编号保留', async () => {
+    const list = ['预售订单', '已完成 订单编号:2025051900001111PO','商品甲','实付款:￥99',
+      '已退款 订单编号:2025051900002222PO','实付款:￥99','已完成 订单编号:2025051900003333PO','实付款:',
+      '已完成 订单编号:2025051900004444PO','实付款:￥99'].join('\n');
+    const result = await read(list);
+    expect(result.page.transactions.map(t => [t.position,t.amount])).toEqual([[1,99],[3,0],[4,99]]);
+    expect(result.page.transactions[0].orderKey).not.toEqual(result.page.transactions[2].orderKey);
+  });
+  it('储蓄卡收入定位原图，保留低置信度提示，支出不会混入', async () => {
+    const result = await reviewReturnImage({ text:'账户明细\n2025年05月19日\n转账收入 +123.00\n购物 -100.00',
+      boxes: [{x:.8,y:.4,w:.1,h:.02,text:'+123.00',score:.6}] },'receipts',[]);
+    expect(result.page.transactions).toMatchObject([{ amount:123, review:expect.any(String), region:{top:expect.closeTo(.35),bottom:expect.closeTo(.47)} }]);
+  });
+});
+
+it('中间编号丢失也按区域恢复位置，不把后一笔的金额拼给前一笔', async () => {
+  const text = '预售订单\n已完成 订单编号:2025051900001111PO\n实付款:￥90\n已完成 订单编号:2025051900002222PO\n实付款:￥110';
+  const bands = [90, 100, 110];
+  const result = await read(text, {
+    bands, bandRegions: bands.map((_, i) => ({ top: i/3, bottom: (i+1)/3 })),
+    boxes: [.1,.72].map(y => ({ x:.5,y,w:.3,h:.04,text:'订单编号',score:.95 })),
+  });
+  expect(result.page.transactions.map(t => [t.position,t.amount,t.unitPrice])).toEqual([[1,90,undefined],[2,0,100],[3,110,undefined]]);
+});
+
+it('复读超时不丢失日期，未付状态不补零', async () => {
+  const result = await reviewReturnImage({text:pending.replace('待付款：￥0','待付款：')},'plans',[],
+    async () => { throw new Error('timeout'); });
+  expect(result.issues).toContain('retry_failed');
+  expect(result.page.transactions).toMatchObject([{amount:0,date:'2025-05-19',review:expect.stringContaining('待付款')}]);
+});

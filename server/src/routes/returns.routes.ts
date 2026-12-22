@@ -4,8 +4,9 @@ import type { Prisma } from '../generated/prisma/client';
 import { ymd } from '../lib/dates';
 import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { prisma } from '../lib/prisma';
-import { allocate, compatibleDestinations, fingerprint, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
-import { requireAuth } from './middleware';
+import { allocate, compatibleDestinations, fingerprint, orderFingerprint, storedOrderKey, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
+import { recordReturnSave } from '../modules/bills/screenshot-upload';
+import { requireAuth, type AuthedRequest } from './middleware';
 import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
 
 const router = Router();
@@ -13,11 +14,11 @@ router.use(requireAuth);
 
 router.get('/', asyncHandler(async (_req, res) => {
   const [plans, receipts, rules] = await prisma.$transaction([
-    prisma.returnPlan.findMany({ omit: { fingerprint: true }, include: { billMatch: { select: { planId: true } } }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
+    prisma.returnPlan.findMany({ include: { billMatch: { select: { planId: true } } }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
     prisma.returnReceipt.findMany({ omit: { fingerprint: true }, include: { allocations: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     prisma.returnRule.findMany({ orderBy: ruleOrder, omit: { normalized: true } }),
   ]);
-  res.json({ plans: plans.map(({ billMatch, ...p }) => ({ ...p, fromBill: !!billMatch })), receipts, rules, today: ymd() });
+  res.json({ plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, orderKey: storedOrderKey(key), fromBill: !!billMatch })), receipts, rules, today: ymd() });
 }));
 
 type Tx = Prisma.TransactionClient;
@@ -35,18 +36,33 @@ async function write(fn: (tx: Tx) => Promise<void>) {
 }
 
 async function savePlan(tx: Tx, row: PlanInput, id?: number) {
-  const data = { ...row, fingerprint: fingerprint(row) };
-  if (!id) return tx.returnPlan.create({ data });
+  const { captureRef: _ref, orderKey, ...fields } = row;
+  const original = fingerprint(row);
+  const data = { ...fields, fingerprint: original };
+  if (!id) {
+    if (orderKey) {
+      if (await tx.returnPlan.findUnique({ where: { fingerprint: original }, select: { id: true } })) {
+        throw new ApiError(409, '已有相同的消费记录，请核对后再保存');
+      }
+      data.fingerprint = orderFingerprint(orderKey);
+      if (await tx.returnPlan.findUnique({ where: { fingerprint: data.fingerprint }, select: { id: true } })) {
+        throw new ApiError(409, '该订单已登记，请刷新并核对原消费记录');
+      }
+    }
+    return tx.returnPlan.create({ data });
+  }
   const allocations = await tx.returnAllocation.findMany({ where: { planId: id }, include: { receipt: true } });
   if (outstanding({ expected: row.expected, allocations }) < 0 ||
     allocations.some(a => a.receipt.date < row.date || !compatibleDestinations([a.receipt.destination, row.destination]))) {
     throw new ApiError(409, '修改与已匹配回款冲突，请先在到账流水中解除匹配');
   }
+  const prior = await tx.returnPlan.findUnique({ where: { id }, select: { fingerprint: true } });
+  if (prior && storedOrderKey(prior.fingerprint)) data.fingerprint = prior.fingerprint;
   return tx.returnPlan.update({ where: { id }, data });
 }
 
 async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
-  const { planIds, matchDays: _matchDays, ...fields } = row;
+  const { planIds, matchDays: _matchDays, captureRef: _ref, ...fields } = row;
   if (id) await tx.returnAllocation.deleteMany({ where: { receiptId: id } });
   const plans = planIds.length ? await tx.returnPlan.findMany({ where: { id: { in: planIds } }, include: { allocations: true } }) : [];
   const links = allocate(row, plans);
@@ -86,9 +102,11 @@ router.post('/:kind', asyncHandler(async (req, res) => {
   if (kind.parse(req.params.kind) === 'plans') {
     const rows = z.array(planInput).min(1).max(100).parse(req.body);
     await write(async tx => { for (const row of rows) await savePlan(tx, row); });
+    recordReturnSave((req as AuthedRequest).adminId!, 'plans', rows);
   } else {
     const rows = z.array(receiptInput).min(1).max(100).parse(req.body);
     await write(async tx => { for (const row of rows) await saveReceipt(tx, row); });
+    recordReturnSave((req as AuthedRequest).adminId!, 'receipts', rows);
   }
   res.status(201).json({ ok: true });
 }));

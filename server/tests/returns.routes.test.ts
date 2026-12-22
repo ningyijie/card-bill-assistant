@@ -7,7 +7,7 @@ import router from '../src/routes/returns.routes';
 const db = vi.hoisted(() => ({
   returnRule: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   billTransaction: { findMany: vi.fn() },
-  returnPlan: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  returnPlan: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   returnReceipt: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
   returnAllocation: { createMany: vi.fn(), count: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
 }));
@@ -81,4 +81,27 @@ it('写入、解除关联、保护已核销的消费', async () => {
   expect((await send('/receipts/4', { ...receipt, planIds: [] }, 'PUT')).status).toBe(200);
   expect(db.returnAllocation.deleteMany).toHaveBeenCalledWith({ where: { receiptId: 4 } });
   expect(db.returnAllocation.createMany).toHaveBeenCalledTimes(1);
+});
+
+
+it('消费订单只持久化独立指纹，编辑保留指纹，兼容旧明细判重', async () => {
+  const orderKey = '0' + 'd'.repeat(63);
+  const captureRef = { id: 'e3558af6-4cba-4c65-8150-0f7e73726c45', page: 1, row: 1 };
+  expect((await send('/plans', [{ ...plan, orderKey, captureRef }])).status).toBe(201);
+  const saved = db.returnPlan.create.mock.lastCall![0].data;
+  expect(saved.fingerprint).toMatch(/^o[a-z0-9]{63}$/);
+  expect(saved).not.toHaveProperty('captureRef');
+  expect(saved).not.toHaveProperty('orderKey');
+  db.returnPlan.findMany.mockResolvedValueOnce([{ ...saved, id: 3 }]);
+  const { plans } = await (await fetch(url + '/')).json() as { plans: { orderKey?: string }[] };
+  expect(plans[0].orderKey).toBe(orderKey);
+  expect(plans[0]).not.toHaveProperty('fingerprint');
+  db.returnPlan.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({id: 3});
+  expect((await send('/plans', [{ ...plan, description:'不同标题', orderKey }])).status).toBe(409);
+  db.returnPlan.findUnique.mockResolvedValueOnce({id: 4});
+  expect((await send('/plans', [{ ...plan, orderKey }])).status).toBe(409);
+  db.returnAllocation.findMany.mockResolvedValueOnce([]);
+  db.returnPlan.findUnique.mockResolvedValueOnce(saved);
+  expect((await send('/plans/3', { ...plan, description: '已更正' }, 'PUT')).status).toBe(200);
+  expect(db.returnPlan.update.mock.lastCall![0].data.fingerprint).toBe(saved.fingerprint);
 });

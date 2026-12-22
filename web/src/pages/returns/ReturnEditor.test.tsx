@@ -93,3 +93,83 @@ it('批量上传储蓄卡截图，重叠和无关流水不提交，确认前不�
     { ...pay, destination: account, amount: 25000, planIds: [2], matchDays: 7 },
   ]);
 });
+
+it('待核对金额不计合计，先保存完整消费后保留待核对单及原图位置，提交仅含业务字段和批次引用', async () => {
+  const date = '2026-12-22';
+  const id = '22222222-2222-4222-8222-222222222222';
+  const key = 'a'.repeat(64);
+  const done = vi.fn();
+  const refresh = vi.fn().mockResolvedValue(true);
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id });
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  vi.spyOn(api, 'get').mockResolvedValue({ status: 'ready', pages: [{ index: 1, fields: {}, transactions: [
+    { date, description: '订单甲', amount: 9900, orderKey: key },
+    { date, description: '订单乙', amount: 4951, position: 4, region: { top: .3, bottom: .4 }, review: '请确认支付状态' },
+  ] }] });
+  render(<App><ReturnEditor editor={{ kind: 'plans', draft: blank(date) }}
+    data={{ today: date, plans: [], receipts: [] }} cards={[]} destinations={[]}
+    close={vi.fn()} saved={done} refresh={refresh} /></App>);
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['test'], 'orders.jpg', { type: 'image/jpeg' })] },
+  });
+  expect(await screen.findByText('消费合计 ¥9,900.00')).toBeTruthy();
+  expect(screen.getAllByText('查看原图')).toHaveLength(2);
+  fireEvent.click(screen.getByText('先保存 1 笔'));
+  expect(await screen.findByText('可保存 0 笔')).toBeTruthy();
+  expect(done).not.toHaveBeenCalled();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByDisplayValue('订单甲')).toBeNull();
+  expect(screen.getByText('第 1 张 · 第 4 笔')).toBeTruthy();
+  expect(save).toHaveBeenCalledWith('/api/returns/plans', [
+    { amount: 990000, expected: 990000, description: '订单甲', orderKey: key, date, source: '', destination: '',
+      notify: true, due: '2027-01-01', captureRef: { id, page: 1, row: 1 } },
+  ]);
+  expect(screen.queryByText('确认保存 1 笔')).toBeNull();
+  const checkbox = screen.getByText('已核对支付状态、实付金额和消费日期');
+  fireEvent.click(checkbox);
+  expect(screen.getByText('确认保存 1 笔')).toBeTruthy();
+  fireEvent.change(screen.getByDisplayValue('订单乙'), { target: { value: '更正摘要' } });
+  expect(screen.queryByText('确认保存 1 笔')).toBeNull();
+  fireEvent.click(checkbox);
+  fireEvent.click(screen.getByText('确认保存 1 笔'));
+  expect(save).toHaveBeenLastCalledWith('/api/returns/plans', [
+    { amount: 495100, expected: 495100, description: '更正摘要', date, source: '', destination: '', notify: true,
+      due: '2027-01-01', captureRef: { id, page: 1, row: 2 } },
+  ]);
+});
+
+it('批量匹配先收齐已核对流水，待核对金额保留原图序号和批次，必须单独确认后才推荐', async () => {
+  const date = '2026-01-10';
+  const account = '工行1234';
+  const id = '22222222-2222-4222-8222-222222222222';
+  const plans = [10000, 20000].map((amount, i) => ({ ...blank('2026-01-01', account), id: i + 1, amount,
+    expected: amount, due: date, description: '消费' + i }));
+  const done = vi.fn();
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id });
+  vi.spyOn(api, 'get').mockResolvedValue({ status: 'ready', pages: [
+    { index: 1, fields: { tail: '1234' }, transactions: [
+      { amount: 100, description: '转入甲', date },
+      { amount: 200, description: '转入乙', date, review: '需核对金额', position: 5 },
+    ] },
+  ] });
+  render(<App><ReturnEditor editor={{ kind: 'receipts', draft: blank(date) }}
+    data={{ today: date, plans, receipts: [] }} cards={[]} destinations={[account]}
+    close={vi.fn()} saved={done} /></App>);
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['test'], 'receipt.jpg', { type: 'image/jpeg' })] },
+  });
+  fireEvent.click(await screen.findByText('确认匹配 1 笔'));
+  const confirmation = await screen.findByText('已确认到账日期、金额和收款卡');
+  expect(done).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledWith('/api/returns/receipts', [
+    { date, amount: 10000, destination: account, description: '转入甲', planIds: [1], matchDays: 7, captureRef: { id, page: 1, row: 1 } },
+  ]);
+  expect(screen.getByText('第 1 张 · 第 5 笔')).toBeTruthy();
+  fireEvent.click(confirmation);
+  fireEvent.click(screen.getByText('返回匹配结果'));
+  fireEvent.click(screen.getByText('确认匹配 1 笔'));
+  expect(save).toHaveBeenLastCalledWith('/api/returns/receipts', [
+    { date, amount: 20000, destination: account, description: '转入乙', planIds: [2], matchDays: 7, captureRef: { id, page: 1, row: 2 } },
+  ]);
+});

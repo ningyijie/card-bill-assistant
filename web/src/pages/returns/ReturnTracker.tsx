@@ -160,7 +160,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       {count > 12 && <Pagination simple current={first / 12 + 1} onChange={setPage} total={count} pageSize={12} showSizeChanger={false} />}
     </section>
     {showRules && <ReturnRules data={data} destinations={accounts} refresh={refresh} close={() => setShowRules(false)} />}
-    {activeEditor && <ReturnEditor editor={activeEditor} data={data} cards={cards} destinations={accounts}
+    {activeEditor && <ReturnEditor refresh={refresh} editor={activeEditor} data={data} cards={cards} destinations={accounts}
       close={() => { setEditor(undefined); if (action) go(tab); }} saved={() => {
         setEditor(undefined); setMonth(''); setAccount(''); go(activeEditor.kind === 'receipts' ? 'receipts' : 'all'); void refresh();
       }} />}

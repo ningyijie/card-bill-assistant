@@ -31,7 +31,7 @@ def infer(model, pixels):
     return model.run(None, {model.get_inputs()[0].name: tensor})[0][0]
 
 
-def decode(rec, alphabet, crop):
+def decode_scored(rec, alphabet, crop, *, amount=False):
     height, width = crop.shape[:2]
     target = min(960, max(8, int(48 * width / height)))
     x = cv2.resize(crop, (target, 48), interpolation=cv2.INTER_CUBIC).astype("float32") / 127.5 - 1
@@ -39,9 +39,20 @@ def decode(rec, alphabet, crop):
     # CTC blank is 0. Separate equal digits separated by a blank, e.g. 9,900.00.
     ids = probabilities.argmax(1)
     keep = (ids != 0) & (ids != np.r_[-1, ids[:-1]])
-    if not keep.any() or probabilities.max(1)[keep].mean() < 0.50:
-        return ""
-    return "".join(alphabet[i] for i in ids[keep]).strip()
+    scores = probabilities.max(1)[keep]
+    score = float(scores.mean()) if scores.size else 0.
+    if score < .50:
+        return "", score
+    chars = [alphabet[i] for i in ids[keep]]
+    if amount:
+        # Both reads have to agree on currency. Evaluate the weakest digit,
+        # sign or decimal separately from spacing and the currency glyph.
+        score = min((float(s) for ch, s in zip(chars, scores) if ch not in " ￥¥"), default=0.)
+    return "".join(chars).strip(), score
+
+
+def decode(rec, alphabet, crop):
+    return decode_scored(rec, alphabet, crop)[0]
 
 
 def detect(det, image):
@@ -70,6 +81,71 @@ def read_lines(boxes):
         row.append((left, width, text))
     if row:
         yield " ".join(item[2] for item in sorted(row))
+
+
+def read_amount(patch, rec, alphabet, label):
+    """Validate a right-aligned amount twice, including its sign and currency."""
+    # A lone zero often has no detection box. Locate red ink on the ORIGINAL
+    # row, even if the label and the price were combined into one text box.
+    ink = patch[:, :, 2].astype("int16") - patch[:, :, 0] > 45
+    if not ink.any():
+        ink = patch.max(axis=2) < 145
+    ys, xs = np.where(ink)
+    if len(ys) < 8:
+        return
+    top, bottom, left, right = ys.min(), ys.max()+1, xs.min(), xs.max()+1
+    # A cut-off sign, leading digit or decimal is not safe to infer.
+    if not top or not left or bottom == patch.shape[0] or right == patch.shape[1]:
+        return
+    if bottom-top < 6 or right-left < bottom-top:
+        return
+    values = []
+    # Currency + one digit is particularly sensitive to a few pixels of
+    # margin. Only these small fields warrant a bounded extra pass.
+    reads = [(1, "color"), (3, "blue")]
+    if label in ("待付款", "运费") and right-left < 4*(bottom-top):
+        reads.extend([(0, "blue"), (0, "contrast"), (6, "blue"), (6, "color")])
+    for pad, channel in reads:
+        crop = patch[max(0, top-pad):bottom+pad, max(0, left-pad):right+pad]
+        if channel == "blue":
+            crop = cv2.cvtColor(crop[:, :, 0], cv2.COLOR_GRAY2BGR)
+        elif channel == "contrast":
+            crop = 255 - cv2.convertScaleAbs(255 - crop, alpha=2.3)
+        text, score = decode_scored(rec, alphabet, crop, amount=True)
+        # List views often render the label and price in the same colour.
+        # Never remove another label, a unit price, or an extra digit.
+        value = text.replace(" ", "").removeprefix(label).lstrip(":：")
+        if score < .80 or not re.fullmatch(r"[+\-−]?[￥¥](?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?:\.[0-9]{1,2})?", value):
+            continue
+        if values and values[0][0] != value:
+            return
+        values.append((value, score))
+        if len(values) == 2:
+            return value, min(values[0][1], score)
+
+
+def amount_review(layout, source, rec, alphabet):
+    """Read only rows anchored by an order label. Never rewrite first-pass text."""
+    h, w = source.shape[:2]
+    anchors = re.compile(r"^(?:共\d+件商品)?(商品总额|总金额|总额|运费|待付款|实付(?:款|金额)?)(?![\u4e00-\u9fff])")
+    remaining = 40
+    for box in layout:
+        match = anchors.match(box["text"].replace(" ", ""))
+        if not match:
+            continue
+        center = box["y"] + box["h"]/2
+        y = round(h * center)
+        pad = min(240, max(round(.03 * w), round(1.25 * h * box["h"])))
+        left = round(w * .55)
+        if pad < 4 or w-left > 2000:
+            continue
+        result = read_amount(source[max(0, y-pad):y+pad+1, left:], rec, alphabet, match[1])
+        if result:
+            label = "实付款" if match[1].startswith("实付") else match[1]
+            yield {"label": label, "value": result[0], "y": round(center, 6), "score": round(result[1], 4)}
+        remaining -= 1
+        if not remaining:
+            break
 
 
 def date_review(boxes, image, rec, alphabet, month):
@@ -102,21 +178,27 @@ def date_review(boxes, image, rec, alphabet, month):
     return "\n".join(read_lines(revised))
 
 
-def order_bands(source, rec, alphabet):
+def order_bands(source, rec, alphabet, header_count):
     """Tiny order lists: locate repeated red totals and compare with the item column."""
     h, w = source.shape[:2]
     right = source[:, round(w * .64):]
     red = right[:, :, 2].astype('int16') - right[:, :, 0] > 30
     ys = np.flatnonzero(red.sum(1) >= max(2, round(w * .015)))
     if not len(ys):
-        return []
+        return [], []
     centers = [round(g.mean()) for g in np.split(ys, np.flatnonzero(np.diff(ys) > 2)+1)]
-    if not 3 <= len(centers) <= 40:
-        return []
+    if not 3 <= len(centers) <= 40 or header_count >= len(centers):
+        return [], []
     gaps = np.diff(centers)
     step = np.median(gaps)
     if not .36*w <= step <= .7*w or np.max(abs(gaps-step)) > step*.12:
-        return []
+        return [], []
+    # Red totals are near the bottom of each card. Keep one region per card
+    # even if its number is unreadable, so manual review cannot shift rows.
+    edges = [max(0., centers[0] - .82*step)]
+    edges.extend(min(h, y + .18*step) for y in centers)
+    regions = [{"top": round(float(a)/h, 6), "bottom": round(float(b)/h, 6)}
+               for a, b in zip(edges, edges[1:])]
 
     def price(y, left, right, pad, channel=None):
         patch = source[max(0,y-pad):y+pad+1, round(w*left):round(w*right)]
@@ -124,7 +206,8 @@ def order_bands(source, rec, alphabet):
             return None
         if channel is not None:
             patch = cv2.cvtColor(patch[:, :, channel], cv2.COLOR_GRAY2BGR)
-        crop = cv2.resize(patch, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC)
+        zoom = min(6, 960/patch.shape[1])
+        crop = cv2.resize(patch, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
         label = decode(rec, alphabet, crop).replace(" ", "")
         match = re.fullmatch(r"[￥¥YV]?([1-9]\d{0,6}\.\d{1,2})", label)
         return float(match[1]) if match else None
@@ -150,9 +233,14 @@ def order_bands(source, rec, alphabet):
             result.append(consistent[0])
         elif len(votes) == 1 and next(iter(votes)) in unit:
             result.append(next(iter(votes)))
+        elif len(consistent) == 1 and unit - {None} == set(consistent):
+            # Resolve a tie only if the item column AND two wider readings
+            # agree. It still stays a candidate, never the paid amount.
+            wider = [price(y, .76, .96, size) for size in (pad, larger)]
+            result.append(consistent[0] if wider == consistent * 2 else None)
         else:
             result.append(None)
-    return result
+    return result, regions
 
 
 def recognize(data, compact=False, plans=False, bill_width=960, review=False):
@@ -180,6 +268,7 @@ def recognize(data, compact=False, plans=False, bill_width=960, review=False):
     # Use an overlap at both ends. Only the tile owning the center emits each box.
     step = min(1024, (320_000 // width // 32) * 32)
     boxes = []
+    layout = []
     count = 0
     for start in range(0, height, step):
         offset = max(0, start - 96)
@@ -194,7 +283,7 @@ def recognize(data, compact=False, plans=False, bill_width=960, review=False):
                 raise ValueError("too many regions")
             pad = round(.65 * a * b / (a + b))
             crop = image[max(0, y-pad):y+b+pad, max(0, x-pad):x+a+pad]
-            text = decode(rec, alphabet, crop)
+            text, score = decode_scored(rec, alphabet, crop)
             # Detect on bounded tiles, recover small unreadable regions from original pixels.
             if not text and scale < .85 and count <= 400:
                 x0, x1 = max(0, x-pad), x+a+pad
@@ -202,17 +291,24 @@ def recognize(data, compact=False, plans=False, bill_width=960, review=False):
                 original = source[y0*h//height:(y1*h+height-1)//height,
                                   x0*w//width:(x1*w+width-1)//width]
                 if original.size:
-                    text = decode(rec, alphabet, original)
+                    text, score = decode_scored(rec, alphabet, original)
             if text and text not in ("<", ">", "›"):
                 boxes.append((center, x, a, b, text))
+                if review:
+                    layout.append({"x": round(x/width, 6), "y": round(y/height, 6),
+                                   "w": round(a/width, 6), "h": round(b/height, 6),
+                                   "text": text, "score": round(score, 4)})
     text = "\n".join(read_lines(boxes))
     if not review:
         return text
-    output = {"text": text}
+    layout.sort(key=lambda box: (box["y"] + box["h"]/2, box["x"]))
+    output = {"text": text, "boxes": layout,
+              "amounts": list(amount_review(layout, source, rec, alphabet))}
     header = "\n".join(text.splitlines()[:6])
     period = re.search(r"20\d{2}[-./年](1[0-2]|0?[1-9])", header)
-    if plans and w < 384 and h >= 3*w and "预售订单" in header and "订单编号" not in text:
-        output["bands"] = order_bands(source, rec, alphabet)
+    if plans and h >= 3*w and "预售订单" in header.replace(" ", ""):
+        count = len(re.findall(r"订单(?:编号|号)", text.replace(" ", "")))
+        output["bands"], output["bandRegions"] = order_bands(source, rec, alphabet, count)
     elif not plans and period and "中信" in header and h >= 3*w:
         output["dates"] = date_review(boxes, image, rec, alphabet, int(period[1]))
     return json.dumps(output, ensure_ascii=False)

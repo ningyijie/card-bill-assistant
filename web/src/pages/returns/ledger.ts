@@ -7,7 +7,7 @@ interface Entry {
 }
 export interface Plan extends Entry {
   source: string; expected: number; due: string; notify: boolean;
-  fromBill?: boolean;
+  fromBill?: boolean; orderKey?: string;
 }
 export interface Receipt extends Entry {
   allocations: { planId: number; amount: number }[];
@@ -20,10 +20,16 @@ export function dayOffset(date: string, due: string) {
 export const reviewIncome = (s: string) => /工资|薪酬|结息|利息|理财|赎回|退款|退货|冲正|撤销|红包|返现|贷款发放|代发/.test(normal(s));
 export interface ReturnRule { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
 export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[] }
-export type Draft = Omit<Entry, 'id'> & {
-  source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean; screenshot?: number;
-  unitPrice?: number;
+type CaptureRow = {
+  position?: number; region?: { top: number; bottom: number };
+  review?: string; unitPrice?: number; orderKey?: string;
 };
+export type Draft = Omit<Entry, 'id'> & CaptureRow & {
+  source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean; screenshot?: number;
+  confirmed?: boolean; original?: File;
+  captureRef?: { id: string; page: number; row: number };
+};
+export const requiresReview = (row: Draft) => !!row.review && !row.confirmed;
 export type Editor = { kind: Kind; id?: number; draft: Draft };
 export const money = (value: number) => formatMoney(value / 100);
 export const normal = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
@@ -72,20 +78,39 @@ export function identity(row: Omit<Entry, 'id'>, kind: Kind) {
 export function preview(data: Ledger, editor: Editor, rows: Draft[], days: number) {
   const { kind, id } = editor;
   const receipts = kind === 'receipts';
-  const seen = new Set(data[kind].filter(row => row.id !== id).map(row => identity(row, kind)));
+  const existing = data[kind].filter(row => row.id !== id);
+  const seen = new Set(existing.map(row => identity(row, kind)));
+  // 旧记录没有订单指纹，仍用原有明细判重。同一订单金额不同，两笔都留在界面核对。
+  const legacy = new Set(existing.filter(row => !('orderKey' in row && row.orderKey)).map(row => identity(row, kind)));
+  const orders = new Set<string>();
+  const amounts = new Map<string, number>();
+  const conflicts = new Set<string>();
+  if (!receipts) {
+    const stored = data.plans.filter(p => p.id !== id);
+    for (const row of stored) if (row.orderKey) orders.add(row.orderKey);
+    for (const row of [...stored, ...rows]) {
+      if (!row.orderKey) continue;
+      if (amounts.has(row.orderKey) && amounts.get(row.orderKey) !== row.amount) conflicts.add(row.orderKey);
+      amounts.set(row.orderKey, row.amount);
+    }
+  }
   const plans = balances(data, receipts ? id : undefined);
   return rows.map(row => {
     const rule = !receipts ? matchTitle(row.description, data.rules) : undefined;
     const destination = id || row.destinationEdited ? row.destination : row.destination || rule?.destination || '';
     const account = normal(destination);
     const key = identity({ ...row, destination }, kind);
-    const duplicate = seen.has(key);
+    const order = !receipts && row.orderKey;
+    const conflict = !!order && conflicts.has(order);
+    const duplicate = !conflict && !!row.amount && (order ? orders.has(order) || legacy.has(key) : seen.has(key));
+    if (order) orders.add(order);
+    else legacy.add(key);
     seen.add(key);
     const candidates = receipts ? plans.filter(p => p.left > 0 && p.date <= row.date &&
       (!account || !p.destination || normal(p.destination) === account))
       .map(p => ({ ...p })) : [];
     const exact = candidates.filter(p => p.left === row.amount);
-    const auto = !duplicate && row.planIds === undefined && exact.length === 1 &&
+    const auto = !requiresReview(row) && !duplicate && row.planIds === undefined && exact.length === 1 &&
       !!account && normal(exact[0].destination) === account && !reviewIncome(row.description) &&
       Math.abs(dayOffset(row.date, exact[0].due)) <= defaultWindow &&
       !rows.some(other => other !== row && other.planIds === undefined && other.date >= exact[0].date &&
@@ -95,7 +120,8 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     const sum = selected.reduce((n, p) => n + p.left, 0);
     const due = dueOn(row, rule?.days ?? days);
     const expected = row.expected ?? row.amount;
-    const error = !row.date || row.date > data.today ? '请核对交易日期'
+    const error = conflict ? '同一订单出现不同金额，请核对原图及已有记录，移除有误的草稿'
+      : !validDate(row.date) || row.date > data.today ? '请核对交易日期'
       : !row.description.trim() ? '请填写交易摘要'
       : !row.amount ? '请填写交易金额'
       : !receipts && (!expected || !due || due < row.date) ? '请核对应回金额和日期'
@@ -103,35 +129,52 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
       : selected.length > 1 && new Set(selected.map(p => normal(p.destination)).filter(Boolean)).size > 1 ? '收款卡不同，不能合并匹配'
       : selected.length > 1 && sum !== row.amount ? '合并回款需等于所选待收合计 ' + money(sum)
       : selected.length === 1 && sum < row.amount ? '回款超过所选待收，请核对金额或选择多笔' : '';
-    if (!duplicate && !error) for (const p of plans) {
+    if (!duplicate && !error && !requiresReview(row)) for (const p of plans) {
       if (planIds.includes(p.id)) p.left -= selected.length === 1 ? row.amount : p.left;
     }
-    return { duplicate, error, auto, candidates, exact, selected, rule, value: { ...row, destination, expected, due, planIds } };
+    return { duplicate, conflict, error, auto, candidates, exact, selected, rule, value: { ...row, destination, expected, due, planIds } };
   });
 }
 
+function validDate(date: string) {
+  const stamp = Date.parse(date);
+  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === date;
+}
+
+// 图片和核对信息只在本次编辑中使用，提交时显式选择字段。
+export function entryInput(kind: Kind, row: ReturnType<typeof preview>[number]['value']) {
+  const { date, amount, description, destination, planIds, source, due, expected, notify, orderKey, captureRef } = row;
+  const base = { date, amount, description, destination, ...(captureRef ? { captureRef } : {}) };
+  return kind === 'receipts' ? { ...base, planIds } : { ...base, source, due, expected, notify, ...(orderKey ? { orderKey } : {}) };
+}
+
 export interface Capture {
+  total?: number;
   status: 'processing' | 'ready';
   pages: {
     index: number; error?: string; warning?: string; duplicateOf?: number;
     fields: { tail?: string; bankName?: string };
-    transactions: { date: string; description: string; amount: number; tail?: string; unitPrice?: number }[];
+    transactions: (CaptureRow & { date: string; description: string; amount: number; tail?: string })[];
   }[];
 }
 
-export function readDrafts(capture: Capture, kind: Kind, accounts: string[], destination: string) {
+export function readDrafts(capture: Capture, kind: Kind, accounts: string[], destination: string, files: File[] = [], id?: string) {
   const warnings: string[] = [];
   const drafts = capture.pages.flatMap(page => {
     if (page.duplicateOf) warnings.push('第 ' + page.index + ' 张与第 ' + page.duplicateOf + ' 张相同，已跳过');
     else if (!page.transactions.length) warnings.push('第 ' + page.index + ' 张 · ' + (page.error || page.warning || '未识别到对应人民币流水，请手填或裁剪后重试'));
     else if (page.warning) warnings.push('第 ' + page.index + ' 张 · ' + page.warning);
-    return page.transactions.map(row => {
+    return page.transactions.map((row, index): Draft => {
       const tail = row.tail || page.fields.tail;
       const matches = tail ? accounts.filter(name => name.includes(tail) && (!page.fields.bankName || name.includes(page.fields.bankName))) : [];
       const label = matches.length === 1 ? matches[0] : tail ? (page.fields.bankName || '尾号') + tail : '';
-      const date = /^\d{4}-\d\d-\d\d$/.test(row.date) ? row.date : '';
+      const date = validDate(row.date) ? row.date : '';
+      const captureRef = id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+        ? { id, page: page.index, row: index + 1 } : undefined;
       return { ...blank(date, kind === 'receipts' ? label || destination : destination),
         ...(kind === 'plans' && row.unitPrice && !row.amount ? { unitPrice: Math.round(row.unitPrice * 100) } : {}),
+        captureRef, original: files[page.index - 1], position: row.position ?? index + 1, region: row.region,
+        review: row.review, orderKey: kind === 'plans' ? row.orderKey : undefined,
         source: kind === 'plans' ? label : '', screenshot: page.index, amount: Math.round(row.amount * 100), description: row.description };
     });
   });

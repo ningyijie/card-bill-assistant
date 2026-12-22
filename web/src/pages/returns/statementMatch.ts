@@ -1,4 +1,4 @@
-import { balances, dayOffset, identity, normal, reviewIncome, type Draft, type Ledger, type Plan } from './ledger';
+import { balances, dayOffset, identity, normal, reviewIncome, requiresReview, type Draft, type Ledger, type Plan } from './ledger';
 
 export function distanceText(offset: number) {
   return offset === 0 ? '到期当天' : (offset < 0 ? '提前 ' : '晚到 ') + Math.abs(offset) + ' 天';
@@ -52,7 +52,8 @@ export function matchStatement(data: Ledger, input: Draft[], destination: string
     candidates.sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || a.plan.id - b.plan.id);
     const first = candidates[0];
     let reason = '';
-    if (priorAmounts.has(row.date + '/' + row.amount)) reason = '已有同日同额到账，请核对是否重复';
+    if (requiresReview(row)) reason = row.review!;
+    else if (priorAmounts.has(row.date + '/' + row.amount)) reason = '已有同日同额到账，请核对是否重复';
     else if (reviewIncome(row.description)) reason = '摘要可能与回款无关';
     else if (assigned && account !== normal(assigned)) reason = '截图收款卡与所选卡不符';
     else if (!account || !first.plan.destination) reason = '收款卡未明确';

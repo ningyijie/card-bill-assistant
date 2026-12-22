@@ -1,8 +1,9 @@
+import { reviewShipment, parseReturnScreenshot } from '../src/modules/returns/screenshot';
 import { recentBillEvents } from '../src/modules/bills/screenshot-log';
 import { describe, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
 import { needsStatementRetry, retryStatementDates, unmatchedChannelAmounts, combineScreenshotTransactions, parseScreenshotText, retryScreenshotRows } from '../src/modules/bills/screenshot-parser';
-import { createScreenshotCapture, getScreenshotCapture, readScreenshotUpload } from '../src/modules/bills/screenshot-upload';
+import { createScreenshotCapture, getScreenshotCapture, readScreenshotUpload, recordReturnSave } from '../src/modules/bills/screenshot-upload';
 
 const recognize = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile: recognize }));
@@ -151,6 +152,40 @@ describe('截图识别', () => {
     for (const bad of [more.replace('4.00', '-4.00'), more.replaceAll('1111', '2222'), more.replace('4笔', '3笔')]) {
       expect(retryScreenshotRows(first, parseScreenshotText(bad))).toBeNull();
     }
+  });
+
+  it('待出库仅复读缺失零值，核对订单、日期与两处金额，拒绝未付、退款和冲突', async () => {
+    vi.stubEnv('SCREENSHOT_OCR_PYTHON', '/opt/ocr/bin/python');
+    const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000a0000000a', 'hex');
+    const detail = '订单详情\n编号：JD-20261222-123 待出库\n旅行礼品券5000元\n商品总额 ￥4951\n运费 +￥0\n总金额：￥4951\n待付款：￥0\n下单时间：2026-12-22 12:26:45';
+    const blank = detail.replace(' +￥0', '');
+    const missingBoth = blank.replace('待付款：￥0', '待付款：');
+    recognize.mockReset().mockImplementation((_bin, args, _opts, done) => ({
+      stdin: { on: () => undefined, end: () => queueMicrotask(() => done(null,
+        args.includes('--compact') ? detail : JSON.stringify({ text: missingBoth }))) },
+    }));
+    try {
+      const id = createScreenshotCapture(3, [{ name: 'detail.png', data: png }], 'plans');
+      await vi.waitFor(() => expect(getScreenshotCapture(3, id).status).toBe('ready'));
+      expect(getScreenshotCapture(3, id).pages[0].transactions).toMatchObject([{ amount: 4951, date: '2026-12-22' }]);
+      expect(recognize).toHaveBeenCalledTimes(2);
+      const edited = { captureRef: { id, page: 1, row: 1 }, description: '用户更正的商品', amount: 495100, date: '2026-12-22' };
+      recordReturnSave(42,'plans',[edited]);
+      expect(recentBillEvents(42).find(e=>e.batch===id.slice(0,8))).toBeUndefined();
+      recordReturnSave(3,'plans',[edited]);
+      const saved = recentBillEvents(3)[0];
+      expect(saved).toMatchObject({purpose:'plans', submitted:1, corrected:1, status:'saved'});
+      expect(JSON.stringify(saved)).not.toContain('用户更正的商品');
+      expect(parseReturnScreenshot(blank, 'plans').warning).toContain('未读到运费');
+      expect(parseReturnScreenshot(missingBoth, 'plans').transactions).toEqual([]);
+      const read = vi.fn(async () => detail);
+      for (const bad of [detail.replace('123', '456'), detail.replaceAll('4951', '5000'),
+        detail.replace('￥0\n下单', '￥1\n下单'), detail + '\n已退款']) {
+        expect((await reviewShipment(blank, async () => bad))?.transactions).toEqual([]);
+        await reviewShipment(bad, read);
+      }
+      expect(read).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('未出账长截图明显缺行时仅串行补读一次，并显示补读后的笔数', async () => {

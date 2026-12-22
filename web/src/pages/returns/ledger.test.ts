@@ -88,3 +88,31 @@ it('收款卡未指定时必须手选关联，明确指定不同卡的计划不�
   expect(preview(unknown, editor, [row], 10)[0].auto).toBe(false);
   expect(preview(unknown, editor, [{ ...row, planIds: [1] }], 10)[0].error).toBe('');
 });
+
+it('订单指纹区分同日同价同摘要的不同订单，同号改标题仍判重，金额冲突整组核对', () => {
+  const one = 'a'.repeat(64);
+  const two = 'b'.repeat(64);
+  const first = { ...plan, orderKey: one };
+  const plus = { ...plan, orderKey: two };
+  const changed = { ...first, description: '不同的识别摘要' };
+  const diff = { ...first, amount: first.amount + 1 };
+  const create: Editor = { kind: 'plans', draft: first };
+  const empty = { ...data, plans: [] };
+  const prior = { ...data, plans: [first] };
+  expect(preview(empty, create, [first, plus, changed], 10).map(r => r.duplicate)).toEqual([false, false, true]);
+  expect(preview(prior, create, [changed, plus], 10).map(r => r.duplicate)).toEqual([true, false]);
+  expect(preview(prior, create, [diff], 10)[0]).toMatchObject({ conflict: true, duplicate: false });
+  expect(preview(empty, create, [diff, first], 10).every(r => r.conflict && r.error)).toBe(true);
+  expect(preview(data, create, [first], 10)[0].duplicate).toBe(true);
+  expect(preview(prior, create, [plan], 10)[0].duplicate).toBe(true);
+});
+
+it('对照原图确认前不自动匹配或预占到账，补日期时不拿今天替代无效日期', () => {
+  const review = { ...row, review: '请核对收支方向' };
+  expect(preview(data, editor, [review], 10)[0].auto).toBe(false);
+  expect(preview(data, editor, [{ ...review, confirmed: true }], 10)[0].auto).toBe(true);
+  const result = readDrafts({ status: 'ready', pages: [{ index: 1, fields: {}, transactions: [
+    { date: '2026-02-31', description: '候选', amount: 0, position: 7, review: '请核对原图' },
+  ] }] }, 'plans', [], '');
+  expect(result.drafts[0]).toMatchObject({ date: '', position: 7, review: '请核对原图' });
+});
