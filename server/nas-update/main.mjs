@@ -9,6 +9,7 @@ const path = storage + '/state.json';
 const socket = control + '/nas.sock';
 const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, 'utf8')) : { history: [] };
 let busy = false;
+let retryHint;
 function persist() {
   fs.writeFileSync(path + '.tmp', JSON.stringify(state), { mode: 0o600 });
   fs.renameSync(path + '.tmp', path);
@@ -54,7 +55,8 @@ async function run(expected) {
   state.error = '';
   try {
     transition('preparing');
-    const ctx = await context();
+    const ctx = await context({ onRetry: message => { retryHint = message; } });
+    retryHint = undefined;
     const current = metadata(ctx.app.Config.Labels);
     transition('checking');
     const next = await latest(ctx.repo);
@@ -74,7 +76,7 @@ async function run(expected) {
   } catch (error) {
     transition(state.job ? 'manual' : 'failed', { error: state.job
       ? '自动恢复失败，请在绿联 Docker 检查 app 和原容器。' : state.phase === 'preparing' ? preparationError(error) : (failures[state.phase] || '检查或升级失败。') });
-  } finally { busy = false; }
+  } finally { busy = false; retryHint = undefined; }
 }
 
 fs.rmSync(socket, { force: true });
@@ -82,7 +84,7 @@ const server = http.createServer({ maxHeaderSize: 2048, requestTimeout: 5000 }, 
   const status = () => {
     const { job, ...view } = state;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ ...view, enabled: true, busy, phase: state.phase || 'idle' }));
+    res.end(JSON.stringify({ ...view, enabled: true, busy, retryHint, phase: state.phase || 'idle' }));
   };
   if (req.method === 'GET' && req.url === '/status') return status();
   const digest = req.url.match(/^\/install\/(sha256:[0-9a-f]{64})$/)?.[1];

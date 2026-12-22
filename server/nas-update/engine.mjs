@@ -1,9 +1,11 @@
 import http from 'node:http';
+import { hostname, networkInterfaces } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { createWriteStream } from 'node:fs';
-import { rename, rm, readdir } from 'node:fs/promises';
+import { readFile, rename, rm, readdir } from 'node:fs/promises';
 import { label, repoPattern } from './release.mjs';
 
 const enc = encodeURIComponent;
@@ -46,7 +48,7 @@ export function preparationError(error) {
   if (error?.message === 'metadata') return 'app 镜像缺少有效的版本或迁移标记，请核对是否使用定制版镜像。';
   if (['EACCES', 'EPERM', 'ENOENT', 'ECONNREFUSED'].includes(error?.code))
     return 'updater 无法连接 Docker，请检查它的 docker.sock 挂载和访问权限。';
-  if (error?.message === 'Docker 404') return 'Docker 找不到对应容器，请检查 updater 是否使用默认主机名、项目是否正在重建。';
+  if (error?.message === 'Docker 404') return 'Docker 返回 404，请确认项目重建完成后重新检查。';
   if (/^Docker \d{3}$/.test(error?.message)) return 'Docker 接口返回 ' + error.message.slice(7) + '，请检查更新服务与 Docker 的连接。';
   return '读取部署信息失败，请确认项目服务均已启动后重新检查。';
 }
@@ -65,26 +67,97 @@ export function checkServices(self, app, db) {
     throw new DeploymentError('app 的 DATABASE_URL 不符合网页升级要求，请核对数据库服务名、端口和库名。不要发送密码。');
 }
 
-// 从更新器自身的 Compose 标签定位项目，不接受页面指定的镜像、服务名、路径或命令。
-export async function context() {
-  const self = await inspect(process.env.HOSTNAME);
+class DiscoveryError extends DeploymentError {}
+
+async function identity() {
+  const mounts = await readFile('/proc/self/mountinfo', 'utf8').catch(() => '');
+  return { mounts, hostname: hostname(), interfaces: Object.values(networkInterfaces()).flat() };
+}
+
+// 只读取内核报告的本容器文件挂载，不采信可被 Compose 覆写的 HOSTNAME 环境变量。
+function mountedId(mounts) {
+  const ids = new Set();
+  for (const line of mounts.split('\n')) {
+    const [, , , root, target] = line.split(' ', 5);
+    const match = root?.match(/\/containers\/([a-f0-9]{64})\/(hostname|hosts|resolv\.conf)$/);
+    if (match && target === '/etc/' + match[2]) ids.add(match[1]);
+  }
+  if (ids.size > 1) throw new DeploymentError('updater 的容器标识冲突，已停止检查。请核对更新服务的挂载。');
+  return [...ids][0];
+}
+
+async function lookup(read, path, stage) {
+  try { return await read(path); }
+  catch (error) {
+    if (error.message === 'Docker 404') throw new DiscoveryError(stage + '时 Docker 返回 404');
+    throw error;
+  }
+}
+
+function list(read, label, stage) {
+  const filters = enc(JSON.stringify({ label: [compose + label] }));
+  return lookup(read, '/containers/json?all=1&filters=' + filters, stage);
+}
+
+async function details(read, key, service) {
+  const item = await lookup(read, '/containers/' + enc(key) + '/json', '读取 ' + service + ' 容器');
+  if (!id.test(item.Id) || item.Id !== key || item.Config.Labels?.[compose + 'service'] !== service)
+    throw new DeploymentError(service + ' 的容器标识或 Compose 服务标签不匹配，已停止检查。');
+  if (item.State?.Status !== 'running') throw new DiscoveryError(service + ' 容器未运行');
+  return item;
+}
+
+async function locateUpdater(read, local) {
+  const key = mountedId(local.mounts);
+  if (key) return details(read, key, 'updater');
+
+  // 部分 NAS 不展示宿主机挂载路径。容器名可重复使用，必须由本地网卡和主机名共同确认。
+  const items = await list(read, 'service=updater', '查询 updater 列表');
+  const matches = items.filter(c => c.State === 'running' && id.test(c.Id) &&
+    c.Labels?.[compose + 'service'] === 'updater' &&
+    Object.values(c.NetworkSettings?.Networks ?? {}).some(net => local.interfaces.some(n =>
+      !n.internal && n.address && n.mac && n.mac !== '00:00:00:00:00:00' &&
+      net.IPAddress === n.address && net.MacAddress?.toLowerCase() === n.mac.toLowerCase())));
+  if (matches.length !== 1) throw new DiscoveryError('通过本机网卡匹配到 ' + matches.length + ' 个 updater 容器');
+  const self = await details(read, matches[0].Id, 'updater');
+  if (!local.hostname || self.Config.Hostname !== local.hostname)
+    throw new DeploymentError('updater 主机名与本机网络身份不一致，已停止检查。请核对 Docker 挂载和项目网络。');
+  return self;
+}
+
+async function discover(read, local) {
+  const self = await locateUpdater(read, local);
   const project = self.Config.Labels[compose + 'project'];
   const repo = self.Config.Image.replace(/:nas-custom$/, '');
-  if (!project || self.Config.Labels[compose + 'service'] !== 'updater')
-    throw new DeploymentError('updater 缺少正确的 Compose 项目或服务标签，请从原项目启动更新服务。');
+  if (!project) throw new DeploymentError('updater 缺少 Compose 项目标签，请从原项目启动更新服务。');
   if (!repoPattern.test(repo) || self.Config.Image !== repo + ':nas-custom')
     throw new DeploymentError('updater 镜像地址不符合要求，请使用阿里云 ACR 仓库的 nas-custom 标签。');
-  const filters = enc(JSON.stringify({ label: [compose + 'project=' + project] }));
-  const items = await api('/containers/json?all=1&filters=' + filters);
+  const items = await list(read, 'project=' + project, '查询 Compose 项目');
   const find = async name => {
-    const matches = items.filter(c => c.Labels[compose + 'service'] === name && !c.Names.some(n => n.endsWith('-nas-previous')));
-    if (matches.length !== 1) throw new DeploymentError('当前 Compose 项目中找到 ' + matches.length + ' 个 ' + name + ' 容器，请核对项目和服务名。');
-    if (matches[0].State !== 'running') throw new DeploymentError(name + ' 容器未运行，请等待启动完成后重新检查。');
-    return inspect(matches[0].Id);
+    const matches = items.filter(c => c.Labels?.[compose + 'project'] === project &&
+      c.Labels[compose + 'service'] === name && !c.Names.some(n => n.endsWith('-nas-previous')));
+    if (matches.length !== 1) throw new DiscoveryError('当前 Compose 项目中找到 ' + matches.length + ' 个 ' + name + ' 容器');
+    const item = await details(read, matches[0].Id, name);
+    if (item.Config.Labels[compose + 'project'] !== project)
+      throw new DeploymentError(name + ' 的 Compose 项目标签发生变化，已停止检查。');
+    return item;
   };
   const app = await find('app'), db = await find('db');
   checkServices(self, app, db);
   return { repo, app, db };
+}
+
+// 仅重试只读查询，每轮重新定位所有服务，不重放备份、停机或切换操作。
+export async function context({ read = api, local = identity, wait = delay, onRetry = () => {} } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await discover(read, await local()); }
+    catch (error) {
+      if (!(error instanceof DiscoveryError)) throw error;
+      if (attempt === 2) throw new DeploymentError(error.message + '，已重试 2 次。请确认原项目的 updater、app 和 db 各有一个运行中的容器，重建完成后重新检查。');
+      onRetry(error.message + '，正在重新定位容器（' + (attempt + 1) + '/2）。');
+      await wait(attempt === 0 ? 1000 : 3000);
+    }
+  }
 }
 
 // 只支持本项目的标准卷和单个 Compose 网络，遇到额外宿主机挂载或权限时保留原容器。

@@ -38,6 +38,8 @@ services:
       - skins:/app/data/skins
       - control:/app/data/update:ro
   updater:
+    # Deliberately different from the container name and ID, as on some NAS systems.
+    hostname: nas-update-probe
     image: fixture.aliyuncs.com/test/assistant:nas-custom
     user: "0:0"
     command: ["node","nas-update/main.mjs"]

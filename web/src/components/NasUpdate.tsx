@@ -10,7 +10,7 @@ const phases: Record<string, string> = {
 };
 type State = {
   enabled: boolean; phase: string; daily: boolean; checked?: number; busy: boolean; bytes?: number;
-  target?: string; error?: string; cleanup?: boolean;
+  target?: string; error?: string; retryHint?: string; cleanup?: boolean;
   release?: { version: string; notes: string; digest: string; available: boolean; compatible: boolean };
   history?: { at: number; version?: string; phase: string; error?: string; backup?: string }[];
 };
@@ -82,7 +82,8 @@ export default function NasUpdate({ version }: { version: string }) {
           title={failure ? (failure.version ? '上次安装未完成' : '上次检查未完成') + ' · ' + time(failure.at) :
             state.phase === 'ready' ? release?.available ? '发现新版本 v' + release.version : '当前已是最新版本' :
             (phases[state.phase] || state.phase) + (state.phase === 'pulling' && state.bytes ? ' · 已下载 ' + Math.round(state.bytes / 1048576) + ' MB' : '')}
-          description={state.error || (state.cleanup ? '旧容器未能自动清理，请检查绿联 Docker。' : undefined)} />}
+          description={state.error || state.retryHint || (state.cleanup ? '旧容器未能自动清理，请检查绿联 Docker。' : undefined)} />}
+        {state.error?.startsWith('Docker 找不到对应容器') && <Typography.Text type="secondary">这是旧版更新器的提示。请在绿联 Docker 原项目中一并更新 updater 和 app，再点击「检查更新」。保留数据库及数据卷。</Typography.Text>}
         {legacy && <Typography.Text type="secondary">此记录没有具体失败项。请点击「检查更新」重新核对，不会自动安装。若仍显示相同提示，请确认绿联 Docker 中的 updater 也已更新。</Typography.Text>}
         {release?.available && !state.busy && <>
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{release.notes}</div>

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { label, latest, newer } from '../server/nas-update/release.mjs';
-import { spec, checkServices, preparationError } from '../server/nas-update/engine.mjs';
+import { context, spec, checkServices, preparationError } from '../server/nas-update/engine.mjs';
 import { install } from '../server/nas-update/install.mjs';
 
 const app = {
@@ -60,4 +60,102 @@ test('deployment errors identify the failed check without exposing Docker config
   assert.throws(()=>checkServices(self, {...current,Config:{...current.Config,Env:['DATABASE_URL=secret']}},db),is(/DATABASE_URL/));
   assert.throws(()=>spec({...app,HostConfig:{...app.HostConfig,SecurityOpt:['secret']}}), is(/安全配置/));
   assert.doesNotMatch(preparationError(Error('secret')), /secret/);
+});
+
+function deployment() {
+  const service = 'com.docker.compose.service', project = 'com.docker.compose.project';
+  const volume = { Type:'volume', Name:'control', Destination:'/app/data/update', RW:true };
+  const network = { IPAddress:'172.25.0.3', MacAddress:'02:42:ac:19:00:03' };
+  const item = (name, letter, group = 'main') => ({
+    Id: letter.repeat(64), Names: ['/' + group + '-' + name + '-1'], State: 'running',
+    Labels: { [service]:name, [project]: group }, NetworkSettings: { Networks: { default:network } },
+  });
+  const updater = item('updater','d'), primary = item('app','a'), db = item('db','b');
+  const other = item('updater','e','other');
+  other.NetworkSettings = { Networks:{ default:{ ...network, IPAddress:'172.26.0.3' } } };
+  const items = [other, item('app','f','other'), updater, primary, db];
+  const local = { hostname:'custom', interfaces:[{ internal:false,address:network.IPAddress,mac:network.MacAddress }],
+    mounts:'8 1 8:1 /@docker/containers/' + updater.Id + '/hostname /etc/hostname rw - ext4 /dev/sda1 rw' };
+  const waits = [], hints = [], queries = [];
+  const read = async path => {
+    queries.push(path);
+    if (path.startsWith('/containers/json?')) return items;
+    const c = items.find(i => path === '/containers/' + i.Id + '/json');
+    if (!c) throw Error('Docker 404');
+    return { Id:c.Id, State:{Status:c.State}, Mounts:[{...volume, RW:c === updater}],
+      Config:{ Labels:c.Labels, Image:c===db?'mysql:8.4':app.Config.Image, Hostname:'custom',
+        Env:c===db?['MYSQL_DATABASE=due_reminder','MYSQL_USER=reminder']:['DATABASE_URL=mysql://reminder:secret@db:3306/due_reminder'] } };
+  };
+  const options = { read, local:async()=>local, wait:async ms=>waits.push(ms), onRetry:text=>hints.push(text) };
+  return { options, local, updater, primary, db, other, items, waits, hints, queries, read };
+}
+
+test('kernel mount identity wins over stale hostname and excludes a different Compose project', async () => {
+  const f = deployment();
+  f.local.hostname = 'old-name';
+  const previous = { ...f.primary, Names:['/main-app-1-nas-previous'], Id:'c'.repeat(64) };
+  f.items.push(previous);
+  const result = await context(f.options);
+  assert.equal(result.app.Id, f.primary.Id);
+  assert.equal(result.db.Id, f.db.Id);
+  assert.equal(f.queries[0], '/containers/' + f.updater.Id + '/json');
+  assert.deepEqual(f.waits, []);
+});
+
+test('custom hostname with no mount info requires unique matching IP and MAC and hostname', async () => {
+  const f = deployment();
+  f.local.mounts = '';
+  assert.equal((await context(f.options)).app.Id, f.primary.Id);
+  f.local.hostname = 'unrelated';
+  await assert.rejects(context(f.options), /网络身份/);
+  f.local.hostname = 'custom';
+  f.other.NetworkSettings = f.updater.NetworkSettings;
+  await assert.rejects(context(f.options), /2 个 updater.*重试 2 次/);
+  f.local.interfaces = [];
+  await assert.rejects(context(f.options), /0 个 updater/);
+});
+
+test('refresh all component IDs after Docker 404 during a rebuild', async () => {
+  const f = deployment();
+  const old = f.primary.Id;
+  f.options.read = async path => {
+    if (path === '/containers/' + old + '/json') {
+      f.primary.Id = 'c'.repeat(64);
+      throw Error('Docker 404');
+    }
+    return f.read(path);
+  };
+  assert.equal((await context(f.options)).app.Id, f.primary.Id);
+  assert.deepEqual(f.waits,[1000]);
+  assert.match(f.hints[0], /app.*404/);
+  assert.equal(f.queries.filter(q=>q.includes(f.updater.Id)).length,2);
+});
+
+test('stop after two retries and show only the failing service, not configuration', async () => {
+  for (const name of ['updater','app','db']) {
+    const f = deployment();
+    const missing = name === 'app' ? f.primary : f[name];
+    f.options.read = async path => {
+      if (path.includes(missing.Id)) throw Error('Docker 404');
+      return f.read(path);
+    };
+    await assert.rejects(context(f.options), error => {
+      const message = preparationError(error);
+      assert.ok(message.includes('读取 ' + name + ' 容器') && message.includes('404'));
+      assert.doesNotMatch(message, /secret|mysql:|[a-f0-9]{64}/);
+      return true;
+    });
+    assert.deepEqual(f.waits,[1000,3000]);
+  }
+});
+
+test('conflicting mount IDs and permanent Docker permissions never trigger retries', async () => {
+  const f = deployment();
+  f.local.mounts += '\n' + f.local.mounts.replace(f.updater.Id, f.other.Id);
+  await assert.rejects(context(f.options), /标识冲突/);
+  assert.equal(f.queries.length,0);
+  const denied = Object.assign(Error('secret'), { code:'EACCES' });
+  await assert.rejects(context({...deployment().options,wait:f.options.wait,read:async()=>{throw denied;}}),
+    error => preparationError(error).includes('docker.sock'));
+  assert.deepEqual(f.waits,[]);
 });

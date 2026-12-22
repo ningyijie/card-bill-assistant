@@ -43,3 +43,12 @@ it('保留旧更新器失败时间并区分上次成功检查，不自动安装'
   expect(screen.queryByText('立即更新')).toBeNull();
   expect(post).not.toHaveBeenCalled();
 });
+
+it('显示后台定位重试进度，期间禁止重复提交检查和安装', async () => {
+  vi.spyOn(api,'get').mockResolvedValue({ enabled:true, phase:'preparing', busy:true,
+    retryHint:'读取 app 容器时 Docker 返回 404，正在重新定位容器（1/2）。' });
+  render(<NasUpdate version="0.9.4-0.17" />);
+  expect(await screen.findByText(/正在重新定位容器/)).toBeTruthy();
+  expect(screen.getByText('检查更新').closest('button')?.disabled).toBe(true);
+  expect(screen.queryByText('立即更新')).toBeNull();
+});

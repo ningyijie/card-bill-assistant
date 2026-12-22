@@ -19,6 +19,8 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: server/package-lock.json
+      - name: Check NAS updater discovery and rollback
+        run: node --test scripts/nas-update.test.mjs
       - name: Check bill OCR and return imports before publishing
         working-directory: server
         env:
