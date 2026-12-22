@@ -135,7 +135,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
           </Flex>}
         </Flex>
         <div className="monthly-secondary">小管家本地识别，每批最多 10 张。请核对日期、方向和卡尾，确认后仅记入回款跟踪。
-          {!receipt && '支持订单详情和预售订单列表，按已完成订单的实付款逐笔识别。默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
+          {!receipt && '支持订单详情和预售订单列表。已完成订单取实付款，待出库且待付款为零的订单核对总额后生成草稿。默认全额回款，标题规则优先，未匹配时使用上方天数。'}</div>
       </>}
       {warnings.map(text => <Alert key={text} type="warning" title={text} />)}
       {rows.map((row, i) => {
@@ -147,7 +147,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved }
           </Flex>}
           {!!row.unitPrice && !row.amount && <Alert className="wide" type="warning" title="实付款不清晰，请核对原订单后填写"
             description={<Button size="small" disabled={!!busy} onClick={() => update(i, { amount: row.unitPrice })}>
-              按单价填入 {money(row.unitPrice)}
+              核对后填入 {money(row.unitPrice)}
             </Button>} />}
           <label>{receipt ? '到账日' : '消费日'}<Input type="date" max={data.today} value={row.date}
             onChange={e => update(i, { date: e.target.value })} /></label>

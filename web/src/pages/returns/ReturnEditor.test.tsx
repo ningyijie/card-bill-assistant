@@ -24,7 +24,7 @@ it('被遮挡的末单单价需要主动确认，未确认不计合计或保存�
   expect(await screen.findByText('核对第 2 笔实付')).toBeTruthy();
   expect(screen.getByText('消费合计 ¥30.00')).toBeTruthy();
   expect(screen.queryByText('确认保存 2 笔')).toBeNull();
-  fireEvent.click(screen.getByText('按单价填入 ¥11,880.00'));
+  fireEvent.click(screen.getByText('核对后填入 ¥11,880.00'));
   expect(screen.getByText('消费合计 ¥11,910.00')).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('确认保存 2 笔'));

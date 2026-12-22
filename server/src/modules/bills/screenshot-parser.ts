@@ -294,9 +294,42 @@ export function parseScreenshotText(raw: string, bankNames: readonly string[] = 
   };
 }
 
+type ParsedPage = ReturnType<typeof parseScreenshotText>;
+
+export function needsStatementRetry(page: ParsedPage, text: string) {
+  if (!page.unbilled) return false;
+  return (page.expectedCount != null && page.expectedCount > page.transactions.length) ||
+    (page.expectedSpend != null && Math.round(page.expectedSpend * 100) !== spendCents(page.transactions)) ||
+    unmatchedChannelAmounts(text, page.transactions).length > 0;
+}
+
+// 局部重读只能补同一笔缺失的日期。相邻有效日期界定范围，绝不按上下行猜日期。
+export function retryStatementDates(first: ParsedPage, second: ParsedPage) {
+  const rows = first.transactions;
+  if (!rows.length || rows.length !== second.transactions.length || first.fields.period !== second.fields.period ||
+      first.fields.bankName !== '中信银行' || second.fields.bankName !== first.fields.bankName ||
+      first.fields.tail !== second.fields.tail || first.fields.amount !== second.fields.amount) return null;
+  const filled: number[] = [];
+  const transactions = rows.map((row, i) => {
+    const next = second.transactions[i];
+    if (row.date || !dateValue(next.date) || next.description !== row.description || next.amount !== row.amount) return row;
+    const before = rows.slice(0, i).reverse().find(r => r.date)?.date;
+    const after = rows.slice(i + 1).find(r => r.date)?.date;
+    if (!before || !after || !isValidYmd(before) || !isValidYmd(after) || before < next.date || next.date < after ||
+        fromYmd(before).getTime() - fromYmd(after).getTime() > 86400000) return row;
+    filled.push(i + 1);
+    return { ...row, date: next.date };
+  });
+  if (!filled.length || transactions.some((r, i) => i && r.date && transactions[i-1].date && transactions[i-1].date < r.date)) return null;
+  const missing = transactions.flatMap((r, i) => r.date && r.description ? [] : [i + 1]);
+  const note = missing.length ? '第 ' + missing.join('、') + ' 笔缺少日期或商户，请补填。' : '';
+  return { transactions, warning: '已复读第 ' + filled.join('、') + ' 笔日期，请核对。' + note +
+    (first.warning ?? '').replace(/\d+ 笔缺少日期或商户，请补填。/, '') };
+}
+
 // 二次识别只补缺，不把两次 OCR 的商户错字当成两笔。所有原记录必须按原顺序完整匹配。
 export function retryScreenshotRows(first: ReturnType<typeof parseScreenshotText>, second: ReturnType<typeof parseScreenshotText>) {
-  const expected = first.expectedCount;
+  const expected = first.expectedCount ?? second.expectedCount;
   if (!first.unbilled || !second.unbilled || !expected || (second.expectedCount != null && second.expectedCount !== expected)
     || second.transactions.length <= first.transactions.length || second.transactions.length > expected
     || (first.fields.currency && second.fields.currency && first.fields.currency !== second.fields.currency)) return null;

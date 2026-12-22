@@ -90,6 +90,26 @@ describe('回款截图', () => {
     }
   });
 
+  it('待出库详情仅在待付款为零、汇总一致时按订单总额生成待核对消费', () => {
+    const detail = [
+      '订单详情', '联系售后·提交工单', '编号：JD-20261222-123 待出库', '旅行礼品券5000元',
+      '旅行大额代金券', '5000', '商品图 ¥4951', '商品总额 ￥4951', '运费 +￥0',
+      '总额：￥4951', '待付款：￥0', '下单时间：2026-12-2212:26:45',
+    ].join('\n');
+    const result = parseReturnScreenshot(detail, 'plans');
+    expect(result.transactions).toEqual([{ date: '2026-12-22', amount: 4951, description: '旅行礼品券5000元 · 订单尾号22-123' }]);
+    expect(result.warning).toContain('核对实际付款');
+    expect(parseReturnScreenshot(detail.replace('总额：￥4951', '总金额：\n￥4,951.00')
+      .replace('待付款：￥0', '待付款：￥0.00'), 'plans').transactions).toEqual(result.transactions);
+    expect(parseReturnScreenshot(detail, 'receipts').transactions).toEqual([]);
+    for (const invalid of [detail.replace('待付款：￥0', '待付款：￥0.01'), detail.replace('待付款：￥0', ''),
+      detail.replace('总额：￥4951', '总额：￥5000'), detail.replace('运费 +￥0', '运费 +￥10'),
+      detail.replace('待出库', '待支付'), detail.replace('下单时间', '发货时间'), detail + '\n已退款',
+      detail + '\n已取消', detail + '\n总额：￥123', detail + '\n编号：JD-20261222-456 待出库']) {
+      expect(parseReturnScreenshot(invalid, 'plans').transactions).toEqual([]);
+    }
+  });
+
   it('订单详情合并重复编号，只取实付款，区分券面值、商品价和下单日期', () => {
     const detail = [
       '<订单详情 ☆ 0', '已完成 订单号：2026010200001234PO', '收货地址示例', '1000元酒店预订代券',
@@ -201,4 +221,24 @@ describe('储蓄卡流水截图', () => {
     expect(() => allocate(batch, [{ ...plan, allocations: [] }])).toThrow(/待收/);
     expect(allocate(receipt, [{ ...plan, allocations: [] }])).toHaveLength(1);
   });
+});
+
+it('缩略图按原图顺序保留候选、缺口和被遮挡末单，不从模糊金额直接入账', () => {
+  const text = '预售订单\n全部\n1000\n11880.0\nY1880';
+  const bands = [120, null, 120, null];
+  const result = parseReturnScreenshot(text, 'plans', [], bands);
+  expect(result.transactions.map(t => [t.date, t.amount, t.unitPrice])).toEqual([
+    ['', 0, 120], ['', 0, 120], ['', 0, 11880],
+  ]);
+  expect(result.warning).toContain('第 2 笔');
+  expect(parseReturnScreenshot(text, 'receipts', [], bands).transactions).toEqual([]);
+  expect(parseReturnScreenshot(text + '\n退款中', 'plans', [], bands).transactions).toEqual([]);
+});
+
+it('多笔训练包独立识别，不把商品名课时数量当成金额', () => {
+  const lines = ['预售订单', '全部 已完成 已退款'];
+  const amounts = [14240, 21360, 7120];
+  amounts.forEach((n, i) => lines.push('已完成 订单编号:20260102000020' + i + 'PO',
+    '私教20课时进阶训练包 | 1V1定制 | 原...', '￥' + n + '.0 ×1', '共1件商品 实付款：￥' + n + '.0'));
+  expect(parseReturnScreenshot(lines.join('\n'), 'plans').transactions.map(t => t.amount)).toEqual(amounts);
 });

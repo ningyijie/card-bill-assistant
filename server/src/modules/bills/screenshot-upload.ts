@@ -5,7 +5,7 @@ import { basename } from 'node:path';
 import * as yauzl from 'yauzl';
 import { ApiError } from '../../lib/errors';
 import { listParsers } from '../../parsers/registry';
-import { parseScreenshotText, retryScreenshotRows, unmatchedChannelAmounts } from './screenshot-parser';
+import { parseScreenshotText, retryScreenshotRows, retryStatementDates, needsStatementRetry, unmatchedChannelAmounts } from './screenshot-parser';
 import { parseReturnScreenshot, type CapturePurpose } from '../returns/screenshot';
 
 export const SCREENSHOT_UPLOAD_LIMIT = 24 * 1024 * 1024;
@@ -151,21 +151,28 @@ function recognizeImage(data: Buffer, mode?: 'compact' | 'plans' | 'statement' |
     if (python) {
       // 长账单先用内置引擎缩小复读，再决定是否降级。备用引擎可能读不到交易总笔数。
       const statement = mode === 'statement';
-      const limit = statement && pixels >= 2_000_000 ? 60_000 : 30_000;
+      const limit = ((statement || mode === 'detail') && pixels >= 2_000_000) ||
+        (mode === 'plans' && info.height >= 3 * info.width) ? 60_000 : 30_000;
       const longBill = statement && isLongBill(info);
+      const review = statement || mode === 'plans';
       const read = (arg?: string) => runOcr(data, python,
-        ['-I', 'ocr/recognize.py', ...(arg ? ['--' + arg] : [])], limit);
-      const text = await read(statement ? (longBill ? 'long-bill' : undefined) : mode === 'detail' ? undefined : mode).catch(error => {
+        ['-I', 'ocr/recognize.py', ...(review ? ['--review'] : []), ...(arg ? ['--' + arg] : [])], limit);
+      const raw = await read(statement ? (longBill ? 'long-bill' : undefined) : mode === 'detail' ? undefined : mode).catch(error => {
         reason = error instanceof OcrFailure ? error.reason : '识别组件启动失败';
         return '';
       });
-      if (text.trim()) return { text, fallback: false, reason: undefined };
+      // Older workers emit plain text. Only the local OCR process supplies layout metadata.
+      const unpack = (value: string): { text: string; dates?: string; bands?: (number | null)[] } =>
+        review && value.startsWith('{"text":') ? JSON.parse(value) : { text: value };
+      const primary = unpack(raw);
+      if (primary.text.trim()) return { ...primary, fallback: false, reason: undefined };
       if (statement && info.width > 330 && !['未找到识别组件', '处理器不支持当前指令', '识别组件启动失败'].includes(reason)) {
         const compact = await read(longBill ? 'small-bill' : 'compact').catch(error => {
           reason += '，复读' + (error instanceof OcrFailure ? error.reason : '失败');
           return '';
         });
-        if (compact.trim()) return { text: compact, fallback: false, compact: true, reason };
+        const small = unpack(compact);
+        if (small.text.trim()) return { ...small, fallback: false, compact: true, reason };
       }
     }
     if (mode === 'compact' || mode === 'detail') return { text: '', fallback: false, reason };
@@ -201,16 +208,22 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
         const { text, fallback, reason: primaryReason } = result;
         const compact = 'compact' in result && result.compact;
         reason = primaryReason;
-        Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames) : parseScreenshotText(text, bankNames));
+        Object.assign(page, purpose ? parseReturnScreenshot(text, purpose, bankNames, 'bands' in result ? result.bands : undefined) : parseScreenshotText(text, bankNames));
         if (!purpose) page.diagnostic = {
           engine: compact ? '内置 OCR（缩小复读）' : process.env.SCREENSHOT_OCR_PYTHON && !fallback ? '内置 OCR' : 'Tesseract',
           first: page.transactions.length, unmatched: [],
         };
         let reviewText = text;
-        // 已出现明显漏行时才串行复读，不增加并发模型数。复读失败保留首轮预览。
-        if (!purpose && !compact && !fallback && page.unbilled && page.expectedCount && process.env.SCREENSHOT_OCR_PYTHON
-          && page.expectedCount > page.transactions.length && (page.expectedCount - page.transactions.length > 1
-            || (text.match(/尾\s*号/g)?.length ?? 0) > page.transactions.length)) {
+        // 同一行的日期局部复读和整页补漏互斥。只读缺失字段，不覆盖原始交易。
+        if (page.diagnostic && 'dates' in result && result.dates && result.dates !== text && page.fields.bankName === '中信银行') {
+          const second = parseScreenshotText(result.dates, bankNames);
+          const repaired = retryStatementDates(page, second);
+          page.diagnostic.retry = second.transactions.length;
+          page.diagnostic.accepted = !!repaired;
+          if (repaired) Object.assign(page, repaired);
+        }
+        if (!purpose && !compact && !fallback && process.env.SCREENSHOT_OCR_PYTHON &&
+            needsStatementRetry(page, text)) {
           const info = imageInfo(file.data);
           const longBill = info && isLongBill(info);
           const retry = await recognizeImage(file.data, longBill ? 'detail' : 'compact');

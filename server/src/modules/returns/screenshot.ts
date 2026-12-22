@@ -43,8 +43,36 @@ function orderId(value: string) {
   return value.replace(/\s/g, '').toUpperCase().replace(/P0$/, 'PO');
 }
 
+// 待出库不代表已支付。仅为零待付且汇总相符的单笔订单提供核对草稿。
+function shipmentDraft(text: string): OrderDraft | undefined {
+  const compact = text.replace(/[ \t]/g, '');
+  const headers = [...compact.matchAll(/^(?:订单)?编号:([A-Z0-9-]{8,48})\n?待出库$/gim)];
+  if (headers.length !== 1 || (compact.match(/编号|订单号/g) ?? []).length !== 1 ||
+      (compact.match(/待出库/g) ?? []).length !== 1 || /取消|关闭|未支付|未付款|退货|已完成|实付|抵扣|减免|优惠金额/.test(compact)) return;
+  const cleared = compact.replace(/^待付款:?\n?¥?0(?:\.0{1,2})?元?$/m, '');
+  if (cleared === compact || excludedOrder.test(cleared)) return;
+
+  const amounts = new Map<string, number>();
+  const entries = compact.matchAll(/^(商品总额|运费|总金额|总额):?\n?\+?¥?((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)元?$/gm);
+  for (const [, label, value] of entries) {
+    if (amounts.has(label)) return;
+    amounts.set(label, Number(value.replace(/,/g, '')));
+  }
+  const amount = amounts.get('总金额') ?? amounts.get('总额');
+  if (amounts.size !== 3 || !amount || amount >= 21474836.48 ||
+      amounts.get('运费') !== 0 || amounts.get('商品总额') !== amount) return;
+  const times = [...compact.matchAll(/^下单时间:?\n?(20\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?(?:\d{1,2}:\d{2}(?::\d{2})?)?$/gm)];
+  if (times.length !== 1) return;
+  const [, year, month, day] = times[0];
+  const date = [year, month.padStart(2, '0'), day.padStart(2, '0')].join('-');
+  if (!isValidYmd(date)) return;
+  const title = compact.slice(compact.indexOf('待出库') + 3).trimStart().split('\n')[0];
+  const name = /^[\p{Script=Han}A-Za-z0-9·()]{1,48}券(?:\d+(?:\.\d{1,2})?元)?$/u.test(title) ? title : '订单消费';
+  return { date, amount, description: mask(name) + ' · 订单尾号' + orderId(headers[0][1]).slice(-6) };
+}
+
 // 订单列表一单可能同时显示商品单价、件数和实付款。按编号分段，只取本单的实付合计。
-function orderDrafts(text: string, purpose: CapturePurpose) {
+function orderDrafts(text: string, purpose: CapturePurpose, bands?: (number | null)[]) {
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
   const headers = lines.flatMap((line, index) => {
     const match = line.match(/^(.{0,10}?)订单(?:编号|号)\s*:?\s*(.*)$/);
@@ -59,6 +87,13 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
   const transactions: OrderDraft[] = [];
   const fields: ScreenshotFields = { currency: 'CNY' };
   if (purpose === 'receipts') return { fields, transactions, warning: '订单截图仅用于记消费，请上传实际到账流水。' };
+  if (detail && /待出库/.test(text)) {
+    const draft = shipmentDraft(text);
+    if (draft) transactions.push(draft);
+    return { fields, transactions, warning: draft
+      ? '待出库订单显示待付款为零，暂按订单总额和下单日期填入，请核对实际付款金额和日期后保存。'
+      : '待出库订单需核对编号、下单时间、商品总额、运费和待付款，请上传完整订单或支付凭证。' };
+  }
   if (detail) {
     // 详情页的状态栏和订单信息区会重复展示同一编号，第二个编号不能截断实付款。
     const ids = headers.map(h => orderId(h.id || lines[h.index + 1] || ''));
@@ -69,6 +104,21 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
   }
   if (!headers.length && !excludedOrder.test(text.replace(/全部\s*已完成\s*已退款/, ''))) {
     const unitPrice = obscuredLastPrice(lines);
+    // 缩略图编号已无法验证。保留原顺序和缺口，不把识别候选当作实付。
+    if (bands && bands.length >= 3 && bands.length <= 40 && bands.some(v => v && v > 0)) {
+      const skipped: number[] = [];
+      bands.forEach((amount, i) => {
+        const price = amount ?? (i === bands.length - 1 ? unitPrice : undefined);
+        if (!price || !Number.isFinite(price) || price <= 0 || price >= 21474836.48) {
+          skipped.push(i + 1);
+          return;
+        }
+        transactions.push({ date: '', amount: 0, unitPrice: price, description: '预售订单 · 原图第' + (i + 1) + '笔' });
+      });
+      return { fields, transactions, warning: '检测到 ' + bands.length + ' 个订单区域，仅提取 ' + transactions.length +
+        ' 个待核对金额。编号和状态不清，请确认未退款、日期和实付。' +
+        (skipped.length ? '第 ' + skipped.join('、') + ' 笔金额不清，请分段上传或手动补录。' : '') };
+    }
     if (unitPrice) return {
       fields, transactions: [{ date: '', description: '预售订单', amount: 0, unitPrice }],
       warning: '图片模糊，仅找到末笔候选。请核对订单是否已完成、消费日和实付款，其他订单请分段上传清晰截图。',
@@ -126,7 +176,7 @@ function orderDrafts(text: string, purpose: CapturePurpose) {
 }
 
 // 截图只产生核对草稿。信用卡账单以支出为正，收支流水以入账为正。
-export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, banks: string[] = []): ReturnCapture {
+export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, banks: string[] = [], bands?: (number | null)[]): ReturnCapture {
   const text = raw.normalize('NFKC').replace(/([\p{Script=Han}])[^\S\n]+(?=[\p{Script=Han}])/gu, '$1')
     .replace(/[−–—]/g, '-').replace(/([+-])\s*¥\s*/g, '$1').replace(/¥\s*([+-])/g, '$1');
   const { fields, transactions } = parseScreenshotText(text, banks);
@@ -134,7 +184,7 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
   const incoming = purpose === 'receipts';
   const result = { fields, transactions: rows };
   if ((fields.currency && fields.currency !== 'CNY') || /美元|港币|USD|HKD|\$|€/.test(text)) return result;
-  const orders = orderDrafts(text, purpose);
+  const orders = orderDrafts(text, purpose, bands);
   if (orders) return orders;
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
   const statement = incoming && debitStatement(lines, mask);

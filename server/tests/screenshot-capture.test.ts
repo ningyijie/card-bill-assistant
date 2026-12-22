@@ -1,7 +1,7 @@
 import { recentBillEvents } from '../src/modules/bills/screenshot-log';
 import { describe, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
-import { unmatchedChannelAmounts, combineScreenshotTransactions, parseScreenshotText, retryScreenshotRows } from '../src/modules/bills/screenshot-parser';
+import { needsStatementRetry, retryStatementDates, unmatchedChannelAmounts, combineScreenshotTransactions, parseScreenshotText, retryScreenshotRows } from '../src/modules/bills/screenshot-parser';
 import { createScreenshotCapture, getScreenshotCapture, readScreenshotUpload } from '../src/modules/bills/screenshot-upload';
 
 const recognize = vi.hoisted(() => vi.fn());
@@ -314,4 +314,25 @@ describe('截图识别', () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+it('中信局部复读须同卡同笔、金额和方向一致，缺失日期不能跨越相邻日期', () => {
+  const raw = '中信银行悦卡（1234）\n2026-12账单\n商店 9.90\n12-13 11:11\n商店 -2.50\n12-00 11:00\n商店 9.90\n12-12 10:10';
+  const first = parseScreenshotText(raw);
+  const repaired = raw.replace('12-00', '12-13');
+  expect(retryStatementDates(first, parseScreenshotText(repaired))?.transactions[1]).toMatchObject({
+    date: '2026-12-13', amount: -2.5,
+  });
+  for (const bad of [raw.replace('12-00', '12-14'), repaired.replace('-2.50', '2.50'), repaired.replace('1234', '4321')]) {
+    expect(retryStatementDates(first, parseScreenshotText(bad))).toBeNull();
+  }
+});
+
+it('只少一笔或笔数相同金额不符仍复查，差额不能当成新交易', () => {
+  const raw = '未出账单\n交易笔数：2笔 总支出金额：105.00\n支付宝-商店 52.00\n2026-12-14 尾号1111';
+  const page = parseScreenshotText(raw);
+  expect(needsStatementRetry(page, raw)).toBe(true);
+  expect(needsStatementRetry({ ...page, expectedCount: 1 }, raw)).toBe(true);
+  expect(retryScreenshotRows(page, page)).toBeNull();
+  expect(page.transactions).toHaveLength(1);
 });
