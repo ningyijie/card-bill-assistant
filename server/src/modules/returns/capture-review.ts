@@ -1,5 +1,4 @@
-import { isValidYmd } from '../../lib/dates';
-import { normalizeCapture, orderId, orderKey, parseReturnScreenshot, reviewShipment,
+import { normalizeCapture, orderDate, orderHeaders, orderId, orderKey, parseReturnScreenshot, reviewShipment,
   type CapturePurpose, type OrderDraft, type ReturnCapture } from './screenshot';
 
 export interface Layout {
@@ -67,13 +66,6 @@ function readSummary(layout: Layout, issues: Set<string>) {
   return { text: lines.join('\n'), found, used };
 }
 
-function detailDate(text: string) {
-  const stamp = text.match(/(?:付款|支付|下单)(?:日期|时间)\s*:?\s*(20\d{2})[-年./](\d\d?)[-月./](\d\d?)/);
-  if (!stamp) return '';
-  const day = [stamp[1], stamp[2].padStart(2, '0'), stamp[3].padStart(2, '0')].join('-');
-  return isValidYmd(day) ? day : '';
-}
-
 // A partial detail never becomes a paid transaction by inference. Exclude
 // explicit non-payments and conflicting orders even when a price is legible.
 function partialDetail(text: string, values: Map<string, number>, issues: Set<string>): OrderDraft | undefined {
@@ -81,7 +73,7 @@ function partialDetail(text: string, values: Map<string, number>, issues: Set<st
       (values.get('待付款') ?? 0) > 0 || values.get('实付款') === 0) return;
   const ids = [...text.matchAll(/(?:订单号|(?:订单)?编号)[ :]*([A-Za-z0-9-]{8,48})/g)].map(m => orderId(m[1]));
   if (new Set(ids).size > 1) return;
-  const date = detailDate(text);
+  const { date } = orderDate(text, '', true);
   if (!ids.length) issues.add('missing_id');
   if (!date) issues.add('missing_date');
   if (!date && !ids.length && !values.size) return;
@@ -116,17 +108,24 @@ function locate(layout: Layout, rows: OrderDraft[]) {
   }
 }
 
+// A floating button can obscure the decimal suffix. Require agreement between
+// the visible whole yuan, a local reread and the sole item's price. The draft
+// still needs explicit review, as the covered digits cannot be verified.
+function obscuredPayment(block: string, price: number, reread: string) {
+  const text = normalize(block).replace(/-*END-*$/i, '').trimEnd();
+  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费/.test(text) ||
+      (text.match(/实付/g) ?? []).length !== 1 || !Number.isInteger(price)) return;
+  const visible = text.match(/实付(?:款|金额)?:?\n?¥(\d{1,8}|\d{1,3}(?:,\d{3})+)\.[^\d.,¥+\-\s]{0,2}$/);
+  const local = cents(reread);
+  if (visible && local === price * 100 && cents(visible[1]) === local) return local / 100;
+}
+
 function completeList(layout: Layout, result: ReturnCapture, issues: Set<string>) {
   const text = normalizeCapture(layout.text);
   const rows = result.transactions;
   const bands = layout.bands;
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
-  const headers = lines.flatMap((line, index) => {
-    const header = line.match(/^(.{0,10}?)订单(?:编号|号)\s*:?\s*(.*)$/);
-    if (!header) return [];
-    const separate = !header[1].trim() && /^(已完成|已退款|已取消|待支付|待付款|退款中|交易关闭)$/.test(lines[index - 1]);
-    return [{ start: separate ? index - 1 : index, id: orderId(header[2] || lines[index+1] || '') }];
-  });
+  const headers = orderHeaders(lines);
   if (bands && bands.length >= 3 && bands.length <= 40 && !headers.length &&
       !blocked.test(text.replace(/全部\s*已完成\s*已退款/, '')) && !foreign.test(text)) {
     const existing = new Map(rows.map(row => [Number(row.description.match(/原图第(\d+)笔/)?.[1]), row]));
@@ -166,14 +165,17 @@ function completeList(layout: Layout, result: ReturnCapture, issues: Set<string>
       }
       continue;
     }
-    if (!item && /已完成/.test(block) && !/实付(?:款|金额)?[: ]*¥?0(?:\.0+)?(?:元|$)/m.test(block)) {
-      const missing: OrderDraft = { date: detailDate(block), amount: 0, orderKey: key,
-        description: '预售订单 · 原图第' + (i+1) + '笔', position: i+1, review: '实付款或编号不清晰，请核对后补填' };
+    if (!item && /已完成/.test(block) && !/实付(?:款|金额)?\s*:?\s*¥?\s*0(?:\.0+)?\s*(?:元|$)/m.test(block)) {
+      const { date, source } = orderDate(block, key ? header.id : '', true);
+      const review = date && source === 'id' ? '日期由订单编号推算，请核对日期并补填实付款' : '实付款或编号不清晰，请核对后补填';
+      const missing: OrderDraft = { date, amount: 0, orderKey: key,
+        description: '预售订单 · 原图第' + (i+1) + '笔', position: i+1, review };
       rows.push(missing);
       if (key) byId.set(key, missing);
     }
   }
   const retained = rows.filter(row => !row.orderKey || !excluded.has(row.orderKey));
+  let recovered = 0;
   if (starts.length === headers.length) for (const row of retained) {
     if (!row.position) continue;
     const first = starts[row.position - 1];
@@ -181,7 +183,19 @@ function completeList(layout: Layout, result: ReturnCapture, issues: Set<string>
     const region = { top: Math.max(0, first.y - first.h), bottom: starts[row.position]?.y ?? 1 };
     row.region = region;
     const local = layout.amounts?.filter(a => a.label === '实付款' && a.y >= first.y && a.y < region.bottom && a.score >= .8);
-    if (local?.length === 1 && row.amount && cents(local[0].value) !== Math.round(row.amount * 100)) {
+    if (local?.length !== 1) continue;
+    if (!row.amount && row.unitPrice && row.orderKey && (!bands?.length || bands.length === headers.length)) {
+      const header = headers[row.position - 1];
+      const block = lines.slice(header.bodyStart, headers[row.position]?.start).join('\n');
+      if (header.status !== '已完成' || headers.filter(h => h.id === header.id).length !== 1) continue;
+      const payment = obscuredPayment(block, row.unitPrice, local[0].value);
+      if (payment) {
+        row.amount = payment;
+        delete row.unitPrice;
+        row.review = '实付款小数位不清，局部识别与单价一致，请核对金额和消费日期';
+        recovered++;
+      }
+    } else if (row.amount && cents(local[0].value) !== Math.round(row.amount * 100)) {
       row.amount = 0;
       delete row.unitPrice;
       row.review = '两次识别的实付款不同，请核对';
@@ -227,6 +241,10 @@ function completeList(layout: Layout, result: ReturnCapture, issues: Set<string>
   result.transactions = retained.sort((a,b) => (a.position ?? 0) - (b.position ?? 0));
   if (retained.some(row => !row.amount)) {
     result.warning = '部分实付款或订单信息不清晰，请核对后补填。已排除明确未付和退款的订单。';
+  } else if (recovered) {
+    result.warning = recovered + ' 笔实付款已根据局部识别结果预填。请核对金额和日期，未显示付款日期时按订单编号推算。' +
+      (headers.length > retained.length ? '已跳过未完成、退款或重复的订单。' : '') +
+      (retained.some(row => !row.date) ? '缺少消费日，请补填。' : '');
   } else if (excluded.size && !retained.length) result.warning = '已排除退款或未支付的订单。';
 }
 

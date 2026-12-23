@@ -28,11 +28,15 @@ function orderAmount(value: string) {
 function singleItemPrice(block: string) {
   if (/共\s*(?!1\s*件)\d+\s*件|优惠|抵扣|折扣|减免/.test(block)) return;
   const goods = block.split(/共\s*1\s*件商品|实付/, 1)[0];
-  const items = [...goods.matchAll(/(?:^|\s)¥?[ \t]*(\d{1,8}(?:,\d{3})*\.\d{1,2})\s*[×xX*]\s*(\d+)[ \t]*$/gm)];
-  if (items.length) return items.length === 1 && items[0][2] === '1' ? orderAmount(items[0][1]) : undefined;
+  // 整元价格必须带人民币符号，避免把商品名中的券面值或课时数当单价。
+  const items = [...goods.matchAll(/(?:^|\s)(¥?)[ \t]*(\d{1,8}(?:,\d{3})*(?:\.\d{1,2})?)\s*[×xX*]\s*(\d+)[ \t]*$/gm)];
+  if (items.length) {
+    const [, currency, price, quantity] = items[0];
+    return items.length === 1 && quantity === '1' && (currency || price.includes('.')) ? orderAmount(price) : undefined;
+  }
   // 数量在最右侧，有时单独一列漏读，此时要求有明确的「共1件商品」。
   if (!/共\s*1\s*件商品/.test(block) || /[×xX*]\s*\d/.test(goods)) return;
-  const prices = [...goods.matchAll(/¥\s*(\d{1,8}(?:,\d{3})*\.\d{1,2})[ \t]*$/gm)];
+  const prices = [...goods.matchAll(/¥\s*(\d{1,8}(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*$/gm)];
   if (prices.length === 1) return orderAmount(prices[0][1]);
 }
 
@@ -89,16 +93,30 @@ function shipmentDraft(text: string) {
   return { id, draft, missingDue, missingShipping };
 }
 
-// 订单列表一单可能同时显示商品单价、件数和实付款。按编号分段，只取本单的实付合计。
-function orderDrafts(text: string, purpose: CapturePurpose, bands?: (number | null)[], annotate = false) {
-  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
-  const headers = lines.flatMap((line, index) => {
+export function orderHeaders(lines: string[]) {
+  return lines.flatMap((line, index) => {
     const match = line.match(/^(.{0,10}?)订单(?:编号|号)\s*:?\s*(.*)$/);
     if (!match) return [];
     const status = match[1].trim();
     const separate = !status && /^(已完成|已退款|已取消|待支付|待付款|退款中|交易关闭)$/.test(lines[index - 1]);
-    return [{ index, start: separate ? index - 1 : index, status: separate ? lines[index - 1] : status, id: match[2] }];
+    return [{ start: separate ? index - 1 : index, status: separate ? lines[index - 1] : status,
+      id: orderId(match[2] || lines[index + 1] || ''), bodyStart: index + (match[2] ? 1 : 2) }];
   });
+}
+
+// 主解析和缺失行补位都只从本单取日期，实付是否完整不影响日期。
+export function orderDate(block: string, id: string, detail = false) {
+  const paid = block.match(/(?:付款|支付)(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/);
+  const placed = detail ? block.match(/下单(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/) : null;
+  const parts = paid ?? placed ?? id.match(/^(20\d{2})(\d{2})(\d{2})\d{4,}/);
+  const day = parts ? [parts[1], parts[2].padStart(2, '0'), parts[3].padStart(2, '0')].join('-') : '';
+  return { date: isValidYmd(day) ? day : '', source: paid ? 'paid' : placed ? 'placed' : 'id' };
+}
+
+// 订单列表一单可能同时显示商品单价、件数和实付款。按编号分段，只取本单的实付合计。
+function orderDrafts(text: string, purpose: CapturePurpose, bands?: (number | null)[], annotate = false) {
+  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+  const headers = orderHeaders(lines);
   const list = /共\s*\d+\s*件商品/.test(text) || headers.some(h => h.status === '已完成' && /实付/.test(text));
   const detail = /订单详情/.test(text) || (/订单信息/.test(text) && /下单时间|商品总额/.test(text));
   if (!detail && !/预售订单/.test(text) && !(headers.length && list)) return;
@@ -117,7 +135,7 @@ function orderDrafts(text: string, purpose: CapturePurpose, bands?: (number | nu
   }
   if (detail) {
     // 详情页的状态栏和订单信息区会重复展示同一编号，第二个编号不能截断实付款。
-    const ids = headers.map(h => orderId(h.id || lines[h.index + 1] || ''));
+    const ids = headers.map(h => h.id);
     if (excludedOrder.test(text) || new Set(ids).size !== 1 || headers[0]?.status !== '已完成' || headers.slice(1).some(h => h.status)) {
       return { fields, transactions, warning: '请上传单笔已完成、未退款且订单号一致的订单详情。' };
     }
@@ -150,8 +168,8 @@ function orderDrafts(text: string, purpose: CapturePurpose, bands?: (number | nu
   const byId = new Map<string, OrderDraft>();
   for (const [i, header] of headers.entries()) {
     if (header.status !== '已完成') continue;
-    const body = lines.slice(header.index + 1, headers[i + 1]?.start);
-    const id = orderId(header.id || body.shift() || '');
+    const body = lines.slice(header.bodyStart, headers[i + 1]?.start);
+    const id = header.id;
     if (!/^[A-Z0-9-]{8,48}$/.test(id) || byId.get(id)?.amount) continue;
     const block = body.join('\n').replace(/[- \t]*END[- \t]*$/i, '').trimEnd();
     if (excludedOrder.test(block)) continue;
@@ -165,15 +183,9 @@ function orderDrafts(text: string, purpose: CapturePurpose, bands?: (number | nu
     const review = !amount || (price && price !== amount && digits && !digits.includes('.') &&
       (String(price).startsWith(digits) || String(price).endsWith(digits) || amount > price));
     if (review && (!price || (!/实付|共\s*1\s*件商品/.test(block) && i !== headers.length - 1))) continue;
-    const paid = block.match(/(?:付款|支付)(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/);
-    const placed = detail ? block.match(/下单(?:时间|日期)\s*:?\s*(20\d{2})[年./-](\d\d?)[月./-](\d\d?)/) : null;
-    const parts = paid ?? placed ?? id.match(/^(20\d{2})(\d{2})(\d{2})\d{4,}/);
-    const day = parts ? [parts[1], parts[2].padStart(2, '0'), parts[3].padStart(2, '0')].join('-') : '';
-    const date = isValidYmd(day) ? day : '';
-    if (!paid && date) {
-      if (placed) ordered = true;
-      else inferred = true;
-    }
+    const { date, source } = orderDate(block, id, detail);
+    if (date && source === 'placed') ordered = true;
+    if (date && source === 'id') inferred = true;
     // 详情页可能有收件人和地址，只取明确的商品名或券名。
     const product = detail ? body.find(line => /^(商品名称|商品说明)[:\s]|代金?券$/.test(line))
       ?.replace(/^商品(?:名称|说明)[:\s]+/, '') ?? '' : body[0] ?? '';

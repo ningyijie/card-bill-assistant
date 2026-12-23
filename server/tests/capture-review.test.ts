@@ -111,3 +111,53 @@ it('复读超时不丢失日期，未付状态不补零', async () => {
   expect(result.issues).toContain('retry_failed');
   expect(result.page.transactions).toMatchObject([{amount:0,date:'2025-05-19',review:expect.stringContaining('待付款')}]);
 });
+
+describe('预售订单局部实付复读', () => {
+  const last = ['已完成', '订单编号：2025051800004321PO', '1000元酒店代金券',
+    '￥9,900 ×1', '共1件商品 实付款：￥9900.不', '— END —'].join('\n');
+  const box = (y: number) => ({ x:.5, y, w:.3, h:.02, text:'订单编号', score:.96 });
+  const local = { label:'实付款', value:'￥9900', y:.9, score:.97 };
+  const layout = { boxes:[box(.6)], amounts:[local] };
+  const review = (tail: string, extra: Partial<Layout> = {}) => read('预售订单\n' + tail, { ...layout, ...extra });
+
+  it('同一单局部金额、单件价格和可见整数位一致时预填，保留强制核对', async () => {
+    const first = '已完成 订单编号:2025051900001234PO\n商品甲\n实付款:￥5940\n';
+    const result = await review(first + last, { boxes:[box(.1), box(.6)] });
+    expect(result.page.transactions).toMatchObject([
+      { position:1, amount:5940, date:'2025-05-19' },
+      { position:2, amount:9900, date:'2025-05-18', review:expect.any(String), orderKey:orderKey('2025051800004321PO') },
+    ]);
+    expect(result.page.transactions[1].unitPrice).toBeUndefined();
+    expect(result.reviewCount).toBe(1);
+    expect(result.issues).toEqual(['manual_review']);
+    expect(result.page.warning).not.toContain('补填');
+  });
+
+  it('缺少可信复读、跨订单、重复或读数不同都不填金额', async () => {
+    for (const amounts of [[], [{...local, y:.59}], [{...local, score:.79}], [local, local],
+      [{...local, value:'￥9900.01'}], [{...local, label:'商品总额'}]]) {
+      expect((await review(last, {amounts})).page.transactions).toMatchObject([{amount:0, date:'2025-05-18'}]);
+    }
+    const repeated = await review(last + '\n' + last, {boxes:[box(.1),box(.6)]});
+    expect(repeated.page.transactions).toMatchObject([{amount:0}]);
+  });
+
+  it('不从折扣、多件、运费、券面值、残缺整数或被换行的角分推断实付', async () => {
+    for (const text of [last.replace('×1','×2'), last.replace('×1','×1\n优惠50元'),
+      last.replace('×1','×1\n运费￥10'), last.replace('￥9,900 ×1','9900 ×1'),
+      last.replace('9900.不','990.不'), last.replace('9900.不','9900.\n95')]) {
+      expect((await review(text)).page.transactions).toMatchObject([{amount:0, date:'2025-05-18'}]);
+    }
+    for (const text of [last.replace('已完成','已退款'), last.replace('已完成','待支付'),
+      last.replace('￥9900.不','\n￥0.00')]) {
+      expect((await review(text)).page.transactions).toEqual([]);
+    }
+  });
+
+  it('单价也缺失时保留本单有效日期，真实支付时间优先，不复制邻单日期', async () => {
+    const partial = last.replace('￥9,900 ×1', '');
+    expect((await review(partial)).page.transactions).toMatchObject([{amount:0, date:'2025-05-18'}]);
+    expect((await review(partial.replace('20250518', '20250230'))).page.transactions[0].date).toBe('');
+    expect((await review(partial + '\n支付时间:2025-05-20')).page.transactions[0].date).toBe('2025-05-20');
+  });
+});

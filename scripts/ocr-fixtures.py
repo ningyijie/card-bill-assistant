@@ -14,7 +14,7 @@ out.mkdir(exist_ok=True)
 red = "#d82732"
 
 
-def render(name, rows, width=640):
+def render(name, rows, width=640, *, back_to_top=False):
     scale = width / 640
     height = 80 * len(rows) + 32
     image = Image.new("RGB", (width, round(height * scale)), "white")
@@ -27,6 +27,15 @@ def render(name, rows, width=640):
             draw.text((round((608 if i else 32) * scale), round(center * scale)), label,
                       font=font, fill=color, anchor="rm" if i else "lm")
         draw.line((24, round((center + 40) * scale), width - 24, round((center + 40) * scale)), "#e8ecf0")
+    if back_to_top:
+        # Draw over real text. The last digit remains partly visible to a
+        # close-up read, but the arrow can be mistaken for a character.
+        overlay = ImageDraw.Draw(image, "RGBA")
+        x, y = width - 26, image.height - 51
+        overlay.ellipse((x-23, y-23, x+23, y+23), fill=(65, 65, 65, 150))
+        overlay.line([(x, y+10), (x, y-8)], "white", width=2)
+        overlay.line([(x-8, y), (x, y-8), (x+8, y)], "white", width=2)
+        overlay.line([(x-8, y-12), (x+8, y-12)], "white", width=2)
     image.quantize(128).save(out / (name + ".png"), optimize=True)
 
 
@@ -82,3 +91,16 @@ for index in range(18):
         ("共1件商品", "实付款：" if index == 17 else "实付款：￥126.50", red),
     ])
 render("long-orders", long_orders)
+
+# The same five orders with and without a floating back-to-top button.
+short_orders = [("预售订单",)]
+for index, price in enumerate(["126.50", "329.50", "126.50", "640.0", "9900"]):
+    paid = price if "." in price else price + ".0"
+    day = "20250519" if index < 4 else "20250518"
+    short_orders.extend([
+        ("已完成", f"订单编号：{day}0002{index+10:04d}"),
+        ("测试商品", f"￥{price} ×1"),
+        ("共1件商品 实付款：", f"￥{paid}", red),
+    ])
+render("orders-clear", short_orders)
+render("orders-button", short_orders, back_to_top=True)
