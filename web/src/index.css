@@ -1273,6 +1273,11 @@ select {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+
+  /* 下拉框会从屏幕外移动到输入框边缘，定位测量必须同步生效。 */
+  .ant-select-dropdown {
+    transition: none !important;
+  }
 }
 
 .desktop-header-actions { display: flex; align-items: center; gap: 16px; }

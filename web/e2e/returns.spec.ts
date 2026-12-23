@@ -134,6 +134,7 @@ for (const width of [390, 1440]) test('按标题设置回款日并启用账单�
 for (const width of [390, 1440]) test('回款截图内新增常用卡并统一两笔消费的回款设置 ' + width, async ({ page, request }, info) => {
   await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
   await page.setViewportSize({ width, height: width < 500 ? 844 : 980 });
+  await page.emulateMedia({ reducedMotion: width < 500 ? 'reduce' : 'no-preference' });
   const account = '招行储蓄卡 1234';
   let destinations: string[] = [];
   await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-15', plans: [], receipts: [], destinations } }));
@@ -162,7 +163,10 @@ for (const width of [390, 1440]) test('回款截图内新增常用卡并统一�
   await manager.getByRole('button', { name: '保存收款卡' }).click();
   await expect(manager).toHaveCount(0);
   await group.getByRole('combobox', { name: /收款卡/ }).click();
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(account).click();
+  const option = page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(account);
+  await expect(option).toBeInViewport();
+  await option.click();
+  await expect(option).toBeHidden();
   await expect(dialog.getByRole('button', { name: /2026-12-25 · 招行储蓄卡 1234/ })).toHaveCount(2);
   expect(await dialog.locator('.ant-modal-body').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath('shared-' + width + '.png'), animations: 'disabled' });
