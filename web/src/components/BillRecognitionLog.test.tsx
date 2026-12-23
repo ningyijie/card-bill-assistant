@@ -11,13 +11,14 @@ describe('截图识别日志', () => {
     get.mockResolvedValueOnce([
       { time, status: 'ok', batch: 'abcd0001', first: 2, preview: 2 },
       { time, status: 'review', purpose: 'plans', batch: 'abcd0002', engine: '内置 OCR', model: 'PP-OCRv5 Mobile',
-        first: 2, regions: 4, reviewCount: 1, preview: 3, issues: ['missing_shipping', 'missing_due', 'missing_unit_price', 'missing_paid_read', 'untrusted'] },
+        first: 2, regions: 4, reviewCount: 1, preview: 3, issues: ['missing_shipping', 'missing_due', 'missing_unit_price', 'missing_paid_read', 'partial_paid_review', 'untrusted'] },
       { time, status: 'saved', purpose: 'plans', batch: 'abcd0002', submitted: 3, corrected: 1 },
       { time, status: 'error', purpose: 'receipts', batch: 'abcd0003', reason: '识别超过 30 秒' },
     ]);
     render(<BillRecognitionLog onClose={() => {}} />);
     expect(await screen.findByText(/运费未读清 · 待付款未读清/)).toBeTruthy();
     expect(screen.getByText(/未读清商品单价 · 未能核实实付款/)).toBeTruthy();
+    expect(screen.getByText(/实付小数位不清，已按单价预填/)).toBeTruthy();
     expect(screen.queryByText(/untrusted/)).toBeNull();
     expect(screen.getByText(/PP-OCRv5 Mobile.*局部复读 4 处.*预览 3 笔.*待核对 1 笔/)).toBeTruthy();
     expect(screen.getByText(/人工更正 1 笔/)).toBeTruthy();

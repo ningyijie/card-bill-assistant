@@ -1,8 +1,9 @@
 """Render fictitious Chinese OCR examples with Pillow. No screenshots or account data as inputs.
 
 To intentionally refresh the checked-in fixtures, run
-    python3 scripts/ocr-fixtures.py /path/to/a/Chinese/font.ttc
-CI consumes the same PNGs on every run and needs no fonts or Pillow.
+    python3 scripts/ocr-fixtures.py font.ttc [jpeg-regular.ttc jpeg-bold.ttc]
+The committed examples use Hiragino Sans GB, STHeiti Light and STHeiti Medium.
+CI consumes the same PNGs and JPEGs on every run and needs no fonts or Pillow.
 """
 from pathlib import Path
 import sys
@@ -122,3 +123,53 @@ for variant, item in [
     render("orders-button-" + variant, short_orders[:-2] + [item, short_orders[-1]], back_to_top=True)
 render("orders-button-voucher", short_orders[:-2] + [("", "×1"), short_orders[-1]],
        back_to_top=True, voucher_price="￥9900.0")
+
+
+def mobile_orders():
+    """Five fictitious orders at phone resolution, with and without an overlapping arrow."""
+    regular, bold = sys.argv[2:4] or (sys.argv[1], sys.argv[1])
+    image = Image.new("RGB", (884, 2685), "white")
+    draw = ImageDraw.Draw(image)
+    scale = image.width / 421
+    line_width = round(scale)
+    crimson = "#b21e30"
+
+    def point(*coords):
+        return tuple(round(v * scale) for v in coords)
+
+    def word(x, y, text, size=14, color="#666666", anchor="lm", strong=False):
+        font = ImageFont.truetype(bold if strong else regular, round(size * scale))
+        draw.text(point(x, y), text, font=font, fill=color, anchor=anchor)
+
+    word(40, 88, "预售订单", 19, "#262626")
+    word(30, 141, "全部      已完成      已退款")
+    for i, price in enumerate([2970, 5940, 6930, 5940, 9900]):
+        top = i * 210.55 + 190
+        draw.rectangle(point(14, top, 407, top+186), outline="#ccc", width=line_width)
+        draw.rectangle(point(14, top, 407, top+37), fill="#f7f7f7", outline="#ccc", width=line_width)
+        word(26, top+19, "已完成", 14, crimson)
+        word(395, top+19, f"订单编号：20250216000050{i}1PO", anchor="rm")
+        word(115, top+64, "1000 元全国酒店预订代金券", 15)
+        word(115, top+123, f"￥ {price}.0", 15, strong=True)
+        word(393, top+123, "× 1", anchor="rm")
+        word(319, top+159, "共1件商品  实付款：", 13, "#333", "rm")
+        word(393, top+159, f"￥ {price}.0", 15, crimson, "rm", strong=True)
+        draw.rectangle(point(28, top+54, 106, top+133), fill="#ff633b")
+        word(34, top+68, "旅行大额代金券", 7.8, "#fff")
+        draw.rectangle(point(32, top+80, 102, top+121), fill="#fff")
+        word(67, top+87, "可叠加官方优惠使用", 5.4, "#222", "mm", strong=True)
+        word(67, top+101, "1000", 16, "#f41", "mm", strong=True)
+        word(67, top+115, "酒店订单总额超出1000元部分为差价", 4, "#333", "mm")
+    word(211, 1248, "-- END --", 15, "#b87832", "mm")
+    image.save(out / "orders-mobile-plain.jpg", quality=97)
+
+    arrow = ImageDraw.Draw(image, "RGBA")
+    x, y = 390, 1193
+    arrow.ellipse(point(x-20, y-20, x+20, y+20), fill=(65, 65, 65, 100))
+    arrow.line([point(x, y+9), point(x, y-5)], "white", width=line_width)
+    arrow.line([point(x-6, y), point(x, y-6), point(x+6, y)], "white", width=line_width)
+    arrow.line([point(x-6, y-8), point(x+6, y-8)], "white", width=line_width)
+    image.save(out / "orders-mobile-arrow.jpg", quality=97)
+
+
+mobile_orders()

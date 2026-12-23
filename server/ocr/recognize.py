@@ -83,22 +83,28 @@ def read_lines(boxes):
         yield " ".join(item[2] for item in sorted(row))
 
 
-def read_amount(patch, rec, alphabet, label):
-    """Validate a monetary field twice, including its sign and currency."""
-    # A lone zero often has no detection box. Locate red ink on the ORIGINAL
-    # row, even if the label and the price were combined into one text box.
-    ink = patch[:, :, 2].astype("int16") - patch[:, :, 0] > 45
-    if not ink.any():
-        ink = patch.max(axis=2) < 145
+def amount_bounds(ink):
     ys, xs = np.where(ink)
     if len(ys) < 8:
         return
     top, bottom, left, right = ys.min(), ys.max()+1, xs.min(), xs.max()+1
     # A cut-off sign, leading digit or decimal is not safe to infer.
-    if not top or not left or bottom == patch.shape[0] or right == patch.shape[1]:
+    if not top or not left or bottom == ink.shape[0] or right == ink.shape[1]:
         return
     if bottom-top < 6 or right-left < bottom-top:
         return
+    return top, bottom, left, right
+
+
+def read_amount(patch, rec, alphabet, label, *, observations=None):
+    """Validate a monetary field twice, including its sign and currency."""
+    # A lone zero often has no detection box. Locate red ink on the ORIGINAL
+    # row, even if the label and the price were combined into one text box.
+    ink = patch[:, :, 2].astype("int16") - patch[:, :, 0] > 45
+    bounds = amount_bounds(ink if ink.any() else patch.max(axis=2) < 145)
+    if not bounds:
+        return
+    top, bottom, left, right = bounds
     values = []
     reads = [(1, "color"), (3, "blue")]
     if label == "单价":
@@ -126,6 +132,8 @@ def read_amount(patch, rec, alphabet, label):
         # List views often render the label and price in the same colour.
         # Never remove another label, a unit price, or an extra digit.
         value = text.replace(" ", "").removeprefix(label).lstrip(":：")
+        if observations is not None:
+            observations.append(value)
         if score < .80 or not re.fullmatch(r"[+\-−]?[￥¥](?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?:\.[0-9]{1,2})?", value):
             continue
         if values and values[0][0] != value:
@@ -135,7 +143,37 @@ def read_amount(patch, rec, alphabet, label):
             return value, min(values[0][1], score)
 
 
-def amount_review(layout, source, rec, alphabet):
+def merge_payment_labels(layout, h, w):
+    """Join only adjacent fragments of an order's payment label on one line."""
+    joined, removed = {}, set()
+    for i, first in enumerate(layout):
+        if not re.fullmatch(r"(?:共\d+件商品)?实", first["text"].replace(" ", "")):
+            continue
+        cy = first["y"] + first["h"]/2
+        # The detector's box covers the core of a glyph. Compare the gap in
+        # pixels with the text height, not with the height of the screenshot.
+        right = (j for j, box in enumerate(layout) if box["x"] > first["x"]
+                 and abs(box["y"] + box["h"]/2 - cy) <= first["h"]*.6)
+        j = min(right, key=lambda index: layout[index]["x"], default=None)
+        if j is None:
+            continue
+        second = layout[j]
+        gap = (second["x"] - first["x"] - first["w"])*w
+        size = max(first["h"], second["h"])
+        if (j in removed or not re.match(r"^付(?:款|金额)(?:[:：￥¥]|$)", second["text"].replace(" ", ""))
+                or min(first["score"], second["score"]) < .8 or min(first["h"], second["h"]) < .6*size
+                or abs(second["y"] + second["h"]/2 - cy) > .45*size
+                or not -.1*size*h <= gap <= 3.25*size*h):
+            continue
+        top = min(first["y"], second["y"])
+        joined[i] = {"text": first["text"] + second["text"], "score": min(first["score"], second["score"]),
+                     "x": first["x"], "w": round(second["x"] + second["w"] - first["x"], 6),
+                     "y": top, "h": round(max(first["y"]+first["h"], second["y"]+second["h"]) - top, 6)}
+        removed.add(j)
+    return [joined.get(i, b) for i, b in enumerate(layout) if i not in removed]
+
+
+def amount_review(layout, source, rec, alphabet, damaged=None):
     """Read only rows anchored by an order label. Never rewrite first-pass text."""
     h, w = source.shape[:2]
     anchors = re.compile(r"^(?:共\d+件商品)?(商品总额|总金额|总额|运费|待付款|实付(?:款|金额)?)(?![\u4e00-\u9fff])")
@@ -150,16 +188,51 @@ def amount_review(layout, source, rec, alphabet):
         left = round(w * .55)
         if pad < 4 or w-left > 2000:
             continue
-        result = read_amount(source[max(0, y-pad):y+pad+1, left:], rec, alphabet, match[1])
+        patch = source[max(0, y-pad):y+pad+1, left:]
+        observed = [] if damaged is not None and match[1].startswith("实付") else None
+        result = read_amount(patch, rec, alphabet, match[1], observations=observed)
         if result:
             label = "实付款" if match[1].startswith("实付") else match[1]
             yield {"label": label, "value": result[0], "y": round(center, 6), "score": round(result[1], 4)}
+        elif observed:
+            # Reuse the same original payment crop and all readings, including
+            # weak ones. Do not run a second page pass or consult another row.
+            damaged[center] = (patch, observed)
         remaining -= 1
         if not remaining:
             break
 
 
-def order_unit_review(layout, source, rec, alphabet, presale):
+def payment_prefix(rec, alphabet, summary, patch, observed):
+    """An obscured decimal can corroborate the integer part, never a payment."""
+    # Reject signs, multiple amounts, conflicting digits and readable decimals,
+    # even when the original local reads failed the confidence threshold.
+    suffix = r"\.(?!.*[万亿负减])[a-zA-Z\u4e00-\u9fff↑⬆⇧]{0,2}"
+    fragment = re.fullmatch(r"(?:共1件商品)?实付(?:款|金额)?[:：]?[￥¥]([1-9][0-9]{0,7})" + suffix, summary)
+    if not fragment or any(s and not re.fullmatch(r"[￥¥]?" + fragment[1] + suffix, s) for s in observed):
+        return
+    # A translucent gray floating button obscures color and brightness. Retain
+    # only the red contrast, without reconstructing any missing pixels.
+    red = patch[:, :, 2].astype("int16") - patch[:, :, 0]
+    ink = red > 45
+    bounds = amount_bounds(ink)
+    if not bounds:
+        return
+    top, bottom, left, right = bounds
+    if abs(top + bottom - len(patch)) > bottom-top or not ink[top:bottom].any(axis=1).all():
+        return
+    score = 1.
+    for pad, factor in ((1, 2), (3, 3)):
+        area = red[max(0, top-pad):bottom+pad, max(0, left-pad):right+pad]
+        crop = cv2.cvtColor(255 - np.clip(factor*area, 0, 255).astype("uint8"), cv2.COLOR_GRAY2BGR)
+        value, confidence = decode_scored(rec, alphabet, crop, amount=True)
+        if confidence < .85 or not re.fullmatch(r"[￥¥]" + fragment[1] + r"\.", value.replace(" ", "")):
+            return
+        score = min(score, confidence)
+    return "￥" + fragment[1], score
+
+
+def order_unit_review(layout, source, rec, alphabet, presale, damaged=None):
     """Read the separate unit-price field only when a list total is damaged."""
     h, w = source.shape[:2]
     pad = round(.033*w)
@@ -223,6 +296,10 @@ def order_unit_review(layout, source, rec, alphabet, presale):
             continue
         if y-pad <= center(layout[start])*h or y+pad >= anchor["y"]*h:
             continue
+        if damaged and paid in damaged:
+            prefix = payment_prefix(rec, alphabet, summary, *damaged[paid])
+            if prefix:
+                yield {"label": "实付整数部分", "value": prefix[0], "y": round(paid, 6), "score": round(prefix[1], 4)}
         # read_amount requires two agreeing reads with a currency symbol.
         # Keep this evidence separate from the payment, even if they agree.
         result = read_amount(source[y-pad:y+pad+1, round(w*left):round(w*right)], rec, alphabet, "单价")
@@ -387,15 +464,20 @@ def recognize(data, compact=False, plans=False, bill_width=960, review=False):
     if not review:
         return text
     layout.sort(key=lambda box: (box["y"] + box["h"]/2, box["x"]))
-    output = {"text": text, "boxes": layout,
-              "amounts": list(amount_review(layout, source, rec, alphabet))}
     header = "\n".join(text.splitlines()[:6])
     period = re.search(r"20\d{2}[-./年](1[0-2]|0?[1-9])", header)
     presale = "预售订单" in header.replace(" ", "")
-    if plans and not re.search(r"订单(?:详情|信息)", text.replace(" ", "")):
-        output["amounts"].extend(order_unit_review(layout, source, rec, alphabet, presale))
+    compact_text = text.replace(" ", "") if plans else ""
+    count = len(re.findall(r"订单(?:编号|号)", compact_text))
+    order_list = plans and (presale or count >= 2) and not re.search(r"订单(?:详情|信息)", compact_text)
+    damaged = {} if order_list else None
+    if order_list:
+        layout = merge_payment_labels(layout, h, w)
+    output = {"text": text, "boxes": layout,
+              "amounts": list(amount_review(layout, source, rec, alphabet, damaged))}
+    if order_list:
+        output["amounts"].extend(order_unit_review(layout, source, rec, alphabet, presale, damaged))
     if plans and h >= 3*w and presale:
-        count = len(re.findall(r"订单(?:编号|号)", text.replace(" ", "")))
         output["bands"], output["bandRegions"] = order_bands(source, rec, alphabet, count)
     elif not plans and period and "中信" in header and h >= 3*w:
         output["dates"] = date_review(boxes, image, rec, alphabet, int(period[1]))

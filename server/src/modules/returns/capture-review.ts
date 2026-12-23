@@ -120,14 +120,23 @@ function reviewListPayment(row: OrderDraft, block: string, boxes: Box[], reading
   if (counts.length > 1 || counts.some(c => c !== '共1件') ||
       quantities.length > 1 || quantities.some(q => q[1] !== '1')) return false;
   if (!row.unitPrice && !counts.length && !quantities.length) return false;
-  if ((text.match(/实付/g) ?? []).length !== 1) return false;
+  if ((text.match(/实付/g) ?? []).length !== 1) {
+    issues.add('unclear_paid_label');
+    return false;
+  }
   const paid = readings.filter(r => r.label === '实付款');
+  const fragments = readings.filter(r => r.label === '实付整数部分');
   const anchors = boxes.filter(b => /实付/.test(normalize(b.text)));
-  if (anchors.length > 1 || paid.length > 1) return false;
+  if (anchors.length > 1 || paid.length + fragments.length > 1) {
+    issues.add('unclear_paid_label');
+    return false;
+  }
   const anchor = anchors[0];
   const paymentY = anchor ? anchor.y + anchor.h / 2 : paid[0]?.y;
-  if (!paymentY || (anchor && paid.length && Math.abs(paid[0].y - paymentY) > anchor.h)) {
-    issues.add('missing_paid_read');
+  const reading = paid[0] ?? fragments[0];
+  if (!paymentY || (anchor && reading && Math.abs(reading.y - paymentY) > anchor.h)) {
+    issues.add('unclear_paid_label');
+    row.review = '未能定位本单实付款，请核对日期并对照原图填写实付';
     return false;
   }
 
@@ -136,11 +145,15 @@ function reviewListPayment(row: OrderDraft, block: string, boxes: Box[], reading
   // Never discard a settlement label, a numeric discount or a currency value.
   for (const b of items) {
     const caption = normalize(b.text);
-    if (b.x + b.w <= .45 && /^[\p{Script=Han}]{2,12}优惠(?:使用|可用)$/u.test(caption)) {
+    if ((b.x + b.w <= .45 && /^[\p{Script=Han}]{2,12}优惠(?:使用|可用)$/u.test(caption)) ||
+        (b.x + b.w <= .26 && /^可叠加[\p{Script=Han}]{0,5}优惠(?:使|使用|可用)?!?$/u.test(caption))) {
       text = text.replace(caption, '');
     }
   }
-  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费/.test(text)) return false;
+  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费/.test(text)) {
+    issues.add('settlement_adjustment');
+    return false;
+  }
   const prices = readings.filter(r => r.label === '单价' && r.y < (anchor?.y ?? paymentY));
   const candidates = items.filter(b => b.x >= .24 && /^¥[\d,.]+(?:[×xX*][1Iil丨|]?)?$/.test(normalize(b.text)));
   if (prices.length > 1 || candidates.length > 1) return false;
@@ -158,12 +171,27 @@ function reviewListPayment(row: OrderDraft, block: string, boxes: Box[], reading
   const visible = text.match(/实付(?:款|金额)?:?\n?¥(\d{1,8}|\d{1,3}(?:,\d{3})+)(\.\d{0,2})?[^\d.,¥+\-\s万亿]{0,2}$/);
   const shown = visible && cents(visible[1] + (visible[2] === '.' ? '' : visible[2] ?? ''));
   const local = paid.length ? cents(paid[0].value) : undefined;
+  const fragment = fragments[0];
   if ((visible && shown !== price) || (item && boxed !== price) ||
-      (prices.length && cents(prices[0].value) !== price) || (paid.length && local !== price)) {
+      (prices.length && cents(prices[0].value) !== price) || (paid.length && local !== price) ||
+      (fragment && cents(fragment.value) !== price)) {
     issues.add('amount_conflict');
     delete row.unitPrice;
     row.review = '单价与实付款读数不一致，请核对支付凭证并填写实付';
     return false;
+  }
+  // A cropped decimal is never a complete payment. Only suggest a whole-yuan
+  // single-item price when a separate crop of the same payment line corroborates
+  // every integer digit and there is no readable fractional digit to overwrite.
+  if (fragment && fragment.score >= .85 && anchor && anchor.score >= .8 &&
+      prices.length === 1 && prices[0].score >= .85 && price % 100 === 0 &&
+      (counts.length || quantities.length) && shown === price && visible?.[2] === '.' &&
+      /^¥[1-9]\d{0,7}$/.test(normalize(fragment.value))) {
+    row.amount = price / 100;
+    delete row.unitPrice;
+    row.review = '实付小数位被遮挡，整数部分与单价一致。已按单价预填，请核对实际支付金额和消费日期';
+    issues.add('partial_paid_review');
+    return true;
   }
   if (!local || !visible) {
     row.unitPrice = price / 100;

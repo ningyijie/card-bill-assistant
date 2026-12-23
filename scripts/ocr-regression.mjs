@@ -10,8 +10,8 @@ const fixtures = process.env.OCR_FIXTURES ?? '../scripts/ocr-fixtures';
 const owner = 1;
 assert.ok(process.env.SCREENSHOT_OCR_PYTHON, 'Need the packaged OCR engine');
 
-async function capture(names, purpose) {
-  const files = names.map(name => ({ name: name + '.png', data: readFileSync(fixtures + '/' + name + '.png') }));
+async function capture(names, purpose, extension = '.png') {
+  const files = names.map(name => ({ name: name + extension, data: readFileSync(fixtures + '/' + name + extension) }));
   const id = createScreenshotCapture(owner, files, purpose);
   const deadline = Date.now() + 150_000;
   let batch;
@@ -88,6 +88,19 @@ for (const page of obscured) {
     assert.ok(page.event.regions >= 6, 'Read five payments and independently recheck the obscured order’s unit price');
   }
 }
+
+const [plain, arrow] = await capture(['orders-mobile-plain', 'orders-mobile-arrow'], 'plans', '.jpg');
+for (const page of [plain, arrow]) {
+  assert.deepEqual([page.event.format, page.event.width, page.event.height], ['JPEG', 884, 2685], page.name);
+  assert.deepEqual(page.transactions.map(row => row.amount), [2970, 5940, 6930, 5940, 9900], page.name);
+  assert.equal(page.transactions.reduce((sum, row) => sum + row.amount, 0), 31680, page.name);
+  assert.ok(page.transactions.every(row => row.date === '2025-02-16' && row.orderKey), page.name);
+  assert.equal(new Set(page.transactions.map(row => row.orderKey)).size, 5, page.name);
+}
+assert.deepEqual(arrow.transactions.map(row => row.orderKey), plain.transactions.map(row => row.orderKey));
+assert.ok(plain.transactions.every(row => !row.review), 'Clear mobile orders should not require review');
+assert.deepEqual(arrow.transactions.filter(row => row.review).map(row => row.position), [5],
+  'The obscured fifth payment must be prefilled for review, not silently approved');
 
 const [receipts] = await capture(['receipts'], 'receipts');
 assert.deepEqual(summary(receipts), [['2025-05-20', 32950, '6666'], ['2025-05-19', 45678, '6666']],

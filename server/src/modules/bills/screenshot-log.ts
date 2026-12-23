@@ -7,6 +7,7 @@ const issueCodes = new Set([
   'amount_conflict', 'date_conflict', 'status_conflict', 'low_confidence', 'count_mismatch', 'unmatched',
   'incomplete', 'excluded', 'empty', 'retry_failed', 'fallback', 'manual_review',
   'missing_unit_price', 'missing_paid_read',
+  'partial_paid_review', 'unclear_paid_label', 'settlement_adjustment',
 ]);
 const safeReason = /^(?:复读|备用识别)?(?:未找到识别组件|识别超过 (?:30|60) 秒|识别进程被系统终止|处理器不支持当前指令|识别结果过长|识别进程异常退出|内置识别未返回文字|未配置内置识别|识别组件启动失败|图片校验或处理失败|失败)$/;
 const count = z.number().int().nonnegative().optional();

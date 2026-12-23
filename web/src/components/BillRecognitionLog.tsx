@@ -20,6 +20,8 @@ const labels: Record<string, string> = {
 const issues: Record<string, string> = {
   missing_amount: '缺少金额', missing_date: '缺少日期', missing_id: '缺少订单编号', missing_status: '订单状态不清',
   missing_unit_price: '未读清商品单价', missing_paid_read: '未能核实实付款',
+  partial_paid_review: '实付小数位不清，已按单价预填', unclear_paid_label: '无法定位唯一实付款',
+  settlement_adjustment: '发现优惠或费用信息，需核实实付',
   missing_shipping: '运费未读清', missing_due: '待付款未读清', amount_conflict: '金额冲突', date_conflict: '日期冲突',
   status_conflict: '状态冲突', low_confidence: '部分字段不清晰', count_mismatch: '笔数与截图不符', unmatched: '有金额未配对',
   incomplete: '信息不全', excluded: '已跳过不符合条件的记录', empty: '未提取到记录',

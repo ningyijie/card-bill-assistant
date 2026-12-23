@@ -124,6 +124,39 @@ describe('预售订单局部实付复读', () => {
   const item = { ...box(.8), text:'￥9900×|', score:.84 };
   const price = { label:'单价', value:'￥9900.0', y:.81, score:.98 };
   const missingItem = last.replace('￥9,900 ×1', '');
+  const fragment = { label:'实付整数部分', value:'￥9900', y:.9, score:.94 };
+
+  it('同一实付行的整数复读和独立单价一致时仅预填，保留小数位核对提示', async () => {
+    const check = async (tail:string, readings=[price, fragment]) =>
+      review(tail, {boxes:[box(.6), item, summary], amounts:readings});
+    for (const tail of [torn, torn.replace('实付款', '实 付款'), torn.replace('9900.不', '9900.')]) {
+      const result = await check(tail);
+      expect(result.page.transactions).toMatchObject([{amount:9900, review:expect.stringContaining('小数位')}]);
+      expect(result.issues).toEqual(['partial_paid_review','manual_review']);
+      expect(result.reviewCount).toBe(1);
+      expect(result.page.transactions[0].unitPrice).toBeUndefined();
+    }
+    for (const readings of [[fragment], [price, {...fragment,score:.83}], [price,{...fragment,y:.79}],
+      [price,{...fragment,value:'￥990'}], [price,fragment,local], [price,fragment,fragment],
+      [{...price,score:.8},fragment], [{...price,value:'￥9900.05'},fragment]]) {
+      expect((await check(torn,readings)).page.transactions[0].amount).toBe(0);
+    }
+    for (const suffix of ['990.不', '9900.1不', '9900.05不', '9900.万','9900.\n33']) {
+      expect((await check(torn.replace('9900.不',suffix))).page.transactions[0].amount).toBe(0);
+    }
+    for (const extra of ['优惠￥20','运费￥1','共2件商品','×2','实付￥200']) {
+      expect((await check(torn.replace('共1件',extra+'\n共1件'))).page.transactions[0].amount).toBe(0);
+    }
+    for (const state of ['已取消','已退款','未支付']) {
+      expect((await check(torn.replace('已完成',state))).page.transactions).toEqual([]);
+    }
+  });
+
+  it('实付标题无法定位时明确记录原因，不能跨行采用金额', async () => {
+    const result = await review(torn, {boxes:[box(.6),item], amounts:[price,fragment]});
+    expect(result.page.transactions[0].amount).toBe(0);
+    expect(result.issues).toContain('unclear_paid_label');
+  });
 
   it('首轮没取到单价时，商品框或独立复读均可核对同一订单的金额', async () => {
     for (const result of [
@@ -153,6 +186,11 @@ describe('预售订单局部实付复读', () => {
     }
     const misplaced = await review(text, {boxes:[box(.6), {...promo, x:.6}, item, summary]});
     expect(misplaced.page.transactions[0].amount).toBe(0);
+    expect(misplaced.issues).toContain('settlement_adjustment');
+    const caption = '可叠加官方优惠使';
+    const clipped = await review(text.replace(promo.text, caption),
+      {boxes:[box(.6), {...promo,text:caption}, item, summary], amounts:[price,fragment]});
+    expect(clipped.page.transactions).toMatchObject([{amount:9900,review:expect.stringContaining('小数位')}]);
   });
 
   it('不借用相邻订单的数字，不把券面值或可疑的局部读数当实付', async () => {
