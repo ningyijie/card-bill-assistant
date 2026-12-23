@@ -1,5 +1,97 @@
 import { expect, test } from '@playwright/test';
 
+test('新增消费刷新日合计，同日超过 12 笔不拆页，月份切换后重新统计', async ({ page, request }) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  const plans = Array.from({ length: 24 }, (_, i) => ({
+    id: i + 1, date: i < 12 ? '2026-12-23' : '2026-11-' + i, amount: 25000, expected: 25000,
+    due: '2027-01-02', description: '酒店券 · 订单尾号' + (100000 + i), destination: '', source: '', notify: true,
+  }));
+  await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-23', plans, receipts: [] } }));
+  await page.route('**/api/returns/plans', route => {
+    const [row] = route.request().postDataJSON();
+    plans.push({ ...row, id: plans.length + 1 });
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/returns');
+  const days = page.locator('.rd-day');
+  const first = days.first().locator('.rd-day-toggle');
+  await expect(days).toHaveCount(12);
+  await expect(first).toContainText('¥3,000.00');
+  await page.getByRole('button', { name: '记消费' }).click();
+  const editor = page.getByRole('dialog', { name: '记录消费' });
+  await editor.getByPlaceholder('商户或订单简称').fill('酒店券');
+  await editor.getByLabel('消费金额').fill('14.50');
+  await editor.getByRole('button', { name: '确认保存 1 笔' }).click();
+  await expect(first).toContainText('13 笔');
+  await expect(first).toContainText('¥3,014.50');
+  await expect(days.first().locator('.rd-title-toggle')).toContainText('¥3,014.50');
+  await page.locator('.return-panel .ant-pagination-next').click();
+  await expect(days).toHaveCount(1);
+  await expect(days.first()).toHaveAttribute('aria-label', '2026-11-12 消费汇总');
+  await page.getByRole('combobox', { name: '回款统计月份' }).click();
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('2026-12').click();
+  await expect(first).toContainText('¥3,014.50');
+  await expect(page.locator('.return-panel .ant-pagination')).toHaveCount(0);
+});
+
+for (const width of [390, 1440]) test('按消费日汇总同名订单，按卡筛选并展开原单 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });
+  await page.setViewportSize({ width, height: width < 500 ? 844 : 980 });
+  const product = '全国酒店预订代金券';
+  const plans = [2970, 5940, 6930, 5940, 9900, 4951, 2970, 1250, 2350].map((price, i) => ({
+    id: i + 1, amount: price * 100, expected: (i === 7 ? 1200 : price) * 100,
+    date: i < 6 ? '2026-12-22' : i < 8 ? '2026-12-21' : '2026-12-18',
+    description: i === 5 || i === 8 ? '旅行礼品券' : i === 7 ? '出行服务' : product + ' · 订单尾号10000' + i,
+    due: i < 6 ? '2027-01-01' : i < 8 ? '2026-12-31' : '2026-12-28',
+    destination: i < 5 ? '工行储蓄卡' : '招行储蓄卡', source: '示例消费卡', notify: true,
+  }));
+  const receipts = [1, 2, 7, 9].map(id => ({
+    id, description: '到账 ' + id, date: '2026-12-27', amount: plans[id-1].amount,
+    destination: plans[id-1].destination, allocations: [{ planId: id, amount: plans[id-1].amount }],
+  }));
+  await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-28', plans, receipts } }));
+  await page.goto('/returns');
+  const days = page.locator('.rd-day');
+  const day = page.getByRole('region', { name: '2026-12-22 消费汇总' });
+  const title = day.getByRole('button', { name: new RegExp(product) });
+  await expect(days).toHaveCount(3);
+  await expect(days.first()).toHaveAttribute('aria-label', '2026-12-22 消费汇总');
+  await expect(day.locator('.rd-day-toggle')).toContainText('¥36,631.00');
+  await expect(title).toHaveCount(1);
+  await expect(title).toContainText('5 笔');
+  await expect(title).toContainText('¥31,680.00');
+  await expect(title).toContainText('¥22,770.00');
+  await expect(day.locator('.return-record')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('daily-' + width + '.png'), animations: 'disabled' });
+  if (width === 390) await page.setViewportSize({ width, height: 1460 });
+  await page.locator('.return-panel').screenshot({ path: info.outputPath('groups-' + width + '.png'), animations: 'disabled' });
+  if (width === 390) await page.setViewportSize({ width, height: 844 });
+  await title.click();
+  await expect(day.locator('.return-record')).toHaveCount(5);
+  await expect(day.getByText(product + ' · 订单尾号100004')).toBeVisible();
+  await day.getByRole('button', { name: '登记到账' }).first().click();
+  await expect(page.getByRole('dialog', { name: '记录回款' })).toBeVisible();
+  await page.getByRole('button', { name: /取\s*消/ }).click();
+  await page.getByRole('button', { name: '全部收起' }).click();
+  await expect(title).toHaveCount(0);
+  await expect(days).toHaveCount(3);
+  await page.getByRole('button', { name: '全部展开' }).click();
+  if (width === 390) for (const narrow of [320, 375, 430, 390]) {
+    await page.setViewportSize({ width: narrow, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(narrow);
+    expect(await page.locator('.return-daily').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await page.getByRole('combobox', { name: '筛选收款卡' }).click();
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('工行储蓄卡').click();
+  await expect(days).toHaveCount(1);
+  await expect(day.locator('.rd-day-toggle')).toContainText('¥31,680.00');
+  await page.getByText('逐笔明细', { exact: true }).click();
+  await expect(page.locator('.return-record')).toHaveCount(5);
+  await page.getByText('按日汇总', { exact: true }).click();
+  await expect(title).toBeVisible();
+});
+
 for (const width of [390, 1440]) test('回款跟踪，核对截图并收齐 ' + width, async ({ page, request }, info) => {
   await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
   await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });
