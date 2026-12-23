@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { App } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
@@ -6,6 +6,43 @@ import { blank } from './ledger';
 import { ReturnEditor } from './ReturnEditor';
 
 afterEach(() => vi.restoreAllMocks());
+
+it('按截图设置回款日与收款卡，追加上传不串图，单笔例外仍保留，保存只提交业务数据', async () => {
+  const date = '2026-12-20';
+  const capture = (a: string, b: string) => ({ status: 'ready', pages: [{ index: 1, fields: {}, transactions: [
+    { date, description: a, amount: 8 }, { date, description: b, amount: 9 },
+  ] }] });
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id: 'img' });
+  vi.spyOn(api, 'get').mockResolvedValueOnce(capture('消费甲', '消费乙')).mockResolvedValueOnce(capture('消费丙', '消费丁'));
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  render(<App><ReturnEditor editor={{ kind: 'plans', draft: blank(date) }}
+    data={{ today: date, plans: [], receipts: [], rules: [{ id: 1, keyword: '消费乙', days: 14, destination: '规则卡', billFrom: null }] }}
+    cards={[]} destinations={['常用卡']} close={vi.fn()} saved={vi.fn()} /></App>);
+  const upload = () => fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['img'], 'orders.jpg', { type: 'image/jpeg' })] },
+  });
+  const set = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+  upload();
+  const first = within(await screen.findByRole('region', { name: '第 1 张回款设置' }));
+  expect(screen.getByText('2027-01-03 · 规则卡')).toBeTruthy();
+  set(first.getByLabelText('预计回款日'), '2027-01-01');
+  set(first.getByRole('combobox'), '常用卡');
+  expect(screen.getAllByText('2027-01-01 · 常用卡')).toHaveLength(2);
+  fireEvent.click(screen.getAllByText('单独调整')[1]);
+  set(within(screen.getByDisplayValue('消费乙').closest('.return-draft')! as HTMLElement)
+    .getByRole('combobox', { name: /收款卡/ }), '例外卡');
+  set(first.getByRole('combobox'), '新卡');
+  upload();
+  const second = within(await screen.findByRole('region', { name: '第 2 张回款设置' }));
+  expect(second.getByRole('combobox')).toHaveProperty('value', '');
+  set(second.getByRole('combobox'), '卡二');
+  set(second.getByLabelText('预计回款日'), '2027-01-04');
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('确认保存 4 笔'));
+  expect(save).toHaveBeenCalledWith('/api/returns/plans', ['新卡', '例外卡', '卡二', '卡二'].map((destination, i) =>
+    expect.objectContaining({ destination, due: i < 2 ? '2027-01-01' : '2027-01-04' })));
+  for (const item of save.mock.calls[0][1] as object[]) expect(item).not.toHaveProperty('shared');
+});
 
 it('被遮挡的末单单价需要主动确认，未确认不计合计或保存，核对后应回金额随实付更新', async () => {
   const date = '2026-01-01';

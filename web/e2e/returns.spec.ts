@@ -131,6 +131,49 @@ for (const width of [390, 1440]) test('按标题设置回款日并启用账单�
   await expect(dialog).toHaveCount(0);
 });
 
+for (const width of [390, 1440]) test('回款截图内新增常用卡并统一两笔消费的回款设置 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width, height: width < 500 ? 844 : 980 });
+  const account = '招行储蓄卡 1234';
+  let destinations: string[] = [];
+  await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-15', plans: [], receipts: [], destinations } }));
+  await page.route('**/api/returns/destinations', route => {
+    expect(route.request().postDataJSON()).toEqual({ previous: [], destinations: [account] });
+    destinations = [account];
+    return route.fulfill({ json: { destinations } });
+  });
+  await page.route('**/api/bill-images?purpose=plans', route => route.fulfill({ json: { id: 'orders' } }));
+  await page.route('**/api/bill-images/orders', route => route.fulfill({ json: { status: 'ready', pages: [
+    { index: 1, fields: {}, transactions: [
+      { date: '2026-12-12', description: '订单 A', amount: 100 },
+      { date: '2026-12-13', description: '订单 B', amount: 200 },
+    ] },
+  ] } }));
+  await page.route('**/api/returns/plans', route => route.fulfill({ json: { ok: true } }));
+  await page.goto('/returns');
+  await page.getByRole('button', { name: '记消费' }).click();
+  const dialog = page.getByRole('dialog', { name: '记录消费' });
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'orders.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
+  const group = dialog.getByRole('region', { name: '第 1 张回款设置' });
+  await group.getByLabel('预计回款日').fill('2026-12-25');
+  await dialog.getByRole('button', { name: '管理收款卡' }).click();
+  const manager = page.getByRole('dialog', { name: '常用收款卡' });
+  await manager.getByLabel('新增收款卡').fill(account);
+  await manager.getByRole('button', { name: '保存收款卡' }).click();
+  await expect(manager).toHaveCount(0);
+  await group.getByRole('combobox', { name: /收款卡/ }).click();
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(account).click();
+  await expect(dialog.getByRole('button', { name: /2026-12-25 · 招行储蓄卡 1234/ })).toHaveCount(2);
+  expect(await dialog.locator('.ant-modal-body').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: info.outputPath('shared-' + width + '.png'), animations: 'disabled' });
+  const submitted = page.waitForRequest(req => req.url().endsWith('/api/returns/plans'));
+  await dialog.getByRole('button', { name: '确认保存 2 笔' }).click();
+  expect((await submitted).postDataJSON()).toMatchObject([10000, 20000].map(amount => ({ amount, due: '2026-12-25', destination: account })));
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: '收款卡', exact: true }).click();
+  await expect(manager.getByLabel('第 1 张收款卡简称')).toHaveValue(account);
+});
+
 test('回款跟踪在窄屏切换月份和长卡名后保持在视口内', async ({ page, request }) => {
   await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
   await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });

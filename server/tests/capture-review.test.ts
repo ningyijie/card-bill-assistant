@@ -25,6 +25,25 @@ describe('按原图字段核对', () => {
     expect(result.reviewCount).toBe(1);
   });
 
+  it.each(['运费 +* 0', '运费 +× 0'])('%s 仅在局部复读确认零运费时恢复订单金额', async freight => {
+    const text = pending.replace('运费 +￥0', freight);
+    const result = await read(text, { amounts: [amounts[1]] });
+    expect(result.issues).not.toContain('amount_conflict');
+    expect(result.page.transactions).toMatchObject([{
+      amount: 4951, date: '2025-05-19', review: '待付款为零，请核对实际支付金额和日期', orderKey: orderKey('JD-20250519-123'),
+    }]);
+    const missing = await read(text);
+    expect(missing.issues).not.toContain('amount_conflict');
+    expect(missing.page.transactions).toMatchObject([{ amount: 0, review: expect.stringContaining('运费未读清') }]);
+    const mismatch = await read(text, { amounts: [{ ...amounts[1], value: '+￥1' }] });
+    expect(mismatch.issues).toContain('amount_conflict');
+    expect(mismatch.page.transactions[0].amount).toBe(0);
+    for (const invalid of ['运费 +* 0.01', '运费 +× 1', '运费 -* 0']) {
+      const conflict = await read(text.replace(freight, invalid), { amounts });
+      expect(conflict.page.transactions[0].amount).toBe(0);
+    }
+  });
+
   it('编号冒号、时间标点偏差不丢金额，复读未确认或冲突只保留可靠字段', async () => {
     const varied = pending.replace('编号：', '编号 ').replace('26:45','26.45');
     expect((await read(varied)).page.transactions[0].amount).toBe(4951);

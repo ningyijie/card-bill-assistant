@@ -37,13 +37,15 @@ const summary = page => page.transactions.map(row => [row.date, Math.round(row.a
 const [shipping, small, decimal, missing, completed, refunded, unpaid, list, duplicate, conflict] = await capture(
   ['shipping', 'shipping-small', 'pending', 'missing', 'completed', 'refunded', 'unpaid', 'list', 'completed', 'conflict'], 'plans');
 
-for (const page of [shipping, small, decimal]) {
+const [spaced] = await capture(['shipping-spaced'], 'plans');
+for (const page of [shipping, small, decimal, spaced]) {
   assert.deepEqual(summary(page), [['2025-05-16', 45678, undefined]], page.name);
   assert.ok(page.transactions[0].review, page.name + ' must require user review');
   assert.match(page.transactions[0].orderKey, /^[a-f0-9]{64}$/);
   assert.equal(page.transactions[0].orderKey, shipping.transactions[0].orderKey);
 }
 assert.ok(shipping.event.regions > 0, 'No local amount recognition');
+assert.ok(!spaced.event.issues?.includes('missing_shipping'), 'Spaced freight amount was not confirmed');
 assert.deepEqual(summary(missing), [['2025-05-16', 0, undefined]], 'Never infer payment from a missing amount due');
 assert.ok(missing.transactions[0].review);
 assert.deepEqual(summary(completed), [['2025-05-17', 32950, undefined]], 'Use actual payment, not face value');

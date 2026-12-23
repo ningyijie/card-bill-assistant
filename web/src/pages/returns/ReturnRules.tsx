@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, App, AutoComplete, Button, Checkbox, Flex, Input, InputNumber, Modal, Popconfirm, Tag } from 'antd';
 import { api } from '../../api/client';
 import { defaultDays, normal, type Ledger, type ReturnRule } from './ledger';
+import { DestinationField } from './ReturnSchedule';
 
 const newRule = (): ReturnRule => ({ id: 0, keyword: '', days: defaultDays, destination: '', billFrom: null });
 const path = '/api/returns/rules';
@@ -63,9 +64,8 @@ export function ReturnRules({ data, destinations, refresh, close }: {
           <InputNumber aria-label="规则天数" min={0} max={3650} precision={0} value={draft.days}
             onChange={days => change({ ...draft, days: days ?? defaultDays })} />
         </label>
-        <label className="wide">默认收款卡（可选）
-          <AutoComplete allowClear value={draft.destination} maxLength={80} placeholder="手填储蓄卡简称，如 招行储蓄卡 1234"
-            options={destinations.map(value => ({ value }))} onChange={destination => change({ ...draft, destination: destination || '' })} />
+        <label>默认收款卡（可选）
+          <DestinationField value={draft.destination} accounts={destinations} onChange={destination => change({ ...draft, destination })} />
         </label>
         <div className="monthly-secondary wide">同类消费自动带出这张卡，可逐笔修改或清空。无需在卡片管理中建卡，请勿填写完整卡号。</div>
         <Checkbox className="wide" checked={draft.billFrom !== null}

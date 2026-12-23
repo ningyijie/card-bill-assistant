@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Alert, App, AutoComplete, Button, Checkbox, Flex, Input, InputNumber, Modal, Select } from 'antd';
 import { api } from '../../api/client';
-import { blank, defaultDays, entryInput, money, preview, requiresReview, type Draft, type Editor, type Ledger } from './ledger';
+import { blank, defaultDays, entryInput, groupPurchases, money, preview, requiresReview, type Draft, type Editor, type Ledger } from './ledger';
+import { DestinationField, Schedule, SharedSchedule } from './ReturnSchedule';
 import { DraftSource } from './DraftSource';
 import { captureDrafts } from './capture';
 import { StatementImport, type StatementBatch } from './StatementImport';
@@ -24,8 +25,9 @@ function Amount({ label, value, warn, onChange }: { label: string; value: number
   </label>;
 }
 
-export function ReturnEditor({ editor, data, cards, destinations, close, saved, refresh }: {
+export function ReturnEditor({ editor, data, cards, destinations, close, saved, refresh, manage }: {
   editor: Editor; data: Ledger; cards: string[]; destinations: string[]; close: () => void; saved: () => void; refresh?: () => Promise<boolean>;
+  manage?: () => void;
 }) {
   const { message } = App.useApp();
   const { kind, id } = editor;
@@ -37,6 +39,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const pageOffset = useRef(0);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const jump = (index: number) => rowRefs.current[index]?.scrollIntoView?.({ block: 'start' });
   const active = useRef(true);
@@ -61,7 +64,9 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
     setError('');
     setWarnings([]);
     try {
-      const result = await captureDrafts(files, kind, receipt ? destinations : cards, receipt ? '' : rows[0].destination, active, setBusy);
+      const seed = !imports && rows.length === 1 && !rows[0].amount && !rows[0].description ? rows[0] : undefined;
+      const result = await captureDrafts(files, kind, receipt ? destinations : cards,
+        receipt ? '' : editor.draft.destination, active, setBusy);
       if (!active.current) return;
       const { drafts, warnings } = result;
       const untouched = rows.length === 1 && rows[0] === editor.draft;
@@ -82,7 +87,8 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
       if (untouched && receipt && drafts.length === 1 && editor.draft.planIds?.length &&
         (!editor.draft.destination || drafts[0].destination === editor.draft.destination)) drafts[0].planIds = editor.draft.planIds;
       if (drafts.length + keep.length > 100) throw new Error('超过 100 笔，请分批上传或裁剪截图');
-      setRows([...keep, ...drafts]);
+      setRows([...keep, ...(receipt ? drafts : groupPurchases(drafts, pageOffset.current, seed))]);
+      pageOffset.current += files.length;
     } catch (e) { setError(reason(e)); } finally { setBusy(''); }
   }
 
@@ -110,11 +116,6 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
       jump(0);
     } catch (e) { setError(reason(e)); } finally { setBusy(''); }
   }
-
-  const accountInput = (i: number, key: 'source' | 'destination') => <AutoComplete
-    allowClear value={checked[i].value[key]} maxLength={80} placeholder={key === 'source' ? '可选，选择或输入' : '可手填储蓄卡简称'}
-    options={(key === 'source' ? cards : destinations).map(value => ({ value }))}
-    onChange={v => update(i, key === 'source' ? { source: v || '' } : { destination: v || '', destinationEdited: true })} />;
 
   if (batch) return <StatementImport data={data} destinations={destinations} initial={batch} account={rows[0].destination}
     close={close} saved={saved} refresh={refresh} manual={drafts => { setRows(drafts); setWarnings([]); setError(''); setBatch(null); }} />;
@@ -144,16 +145,19 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
             void upload(Array.from(e.target.files || [])); e.target.value = '';
           }} />
           <Button onClick={() => fileRef.current?.click()} loading={!!busy}>{busy || (receipt ? '上传回款截图' : '上传消费截图')}</Button>
+          {!receipt && manage && <Button type="link" className="return-manage" size="small" onClick={manage}>管理收款卡</Button>}
           {receipt && !imports && !rows[0].amount && !rows[0].description && rows.length === 1 &&
             <Button disabled={!!busy} onClick={() => setBatch({ drafts: [], warnings: [] })}>匹配储蓄卡流水</Button>}
-          {!receipt && <Flex align="center" gap={6}>消费后
-            <InputNumber aria-label="默认回款天数" min={0} max={3650} precision={0} value={days} onChange={n => setDays(n ?? 0)} /> 天回款
-          </Flex>}
         </Flex>
-        <div className="monthly-secondary">本地识别，每批最多 10 张。{receipt
-          ? '请核对收支方向、日期和收款卡。'
-          : '支持订单详情和预售列表。默认全额回款，标题规则优先。'}</div>
       </>}
+      {!id && !receipt ? <Flex wrap align="center" gap={6} className="return-default-days">
+        消费后<InputNumber aria-label="默认回款天数" min={0} max={3650} precision={0} value={days} onChange={n => setDays(n ?? 0)} /> 天回款
+        <span className="monthly-secondary">标题规则优先</span>
+      </Flex> : <Flex wrap align="center" gap={4}>
+        {!id && <span className="monthly-secondary">本地识别，每批最多 10 张。请核对日期和方向。</span>}
+        {manage && <Button type="link" className="return-manage" size="small" onClick={manage}>管理收款卡</Button>}
+      </Flex>}
+      {!id && !receipt && !imports && <span className="monthly-secondary">本地识别，每批最多 10 张。默认全额回款。</span>}
       {imports && <div className="return-summary">
         <strong>可保存 {valid.length} 笔</strong>
         <span>待核对 {pendingCount} 笔</span>
@@ -173,10 +177,17 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
       </details>}
       {warnings.map((text, index) => <Alert key={index} type="warning" title={text} />)}
       {rows.map((row, i) => {
-        const { duplicate, value, candidates, auto, exact, selected, rule, error: problem } = checked[i];
+        const { duplicate, value, candidates, auto, exact, selected, error: problem } = checked[i];
         const needsCheck = requiresReview(row);
         const flagged = !duplicate && imports && (!!problem || needsCheck);
-        return <div key={i} className={'return-draft' + (flagged ? ' return-flagged' : '')} ref={el => { rowRefs.current[i] = el; }}>
+        const page = row.screenshot;
+        return <Fragment key={!receipt && page ? page + '-' + row.position : i}>
+        {row.shared && page && page !== rows[i-1]?.screenshot && <SharedSchedule page={page} accounts={destinations}
+          items={checked.filter(item => item.value.screenshot === page)} change={shared => {
+            setError('');
+            setRows(current => current.map(r => r.screenshot === page ? { ...r, shared, confirmed: false } : r));
+          }} />}
+        <div className={'return-draft' + (flagged ? ' return-flagged' : '')} ref={el => { rowRefs.current[i] = el; }}>
           {(row.screenshot || rows.length > 1) && <Flex wrap gap={6} className="wide" align="center">
             {row.screenshot ? <DraftSource row={row} /> : <strong>第 {i + 1} 笔</strong>}
             {rows.length > 1 && <Button size="small" type="text" style={{ marginInlineStart: 'auto' }} danger disabled={!!busy}
@@ -196,9 +207,9 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
           <Amount label={receipt ? '到账金额' : '消费金额'} value={row.amount} warn={flagged && (!row.amount || /金额|付款|实付|支付/.test(row.review ?? ''))} onChange={amount => update(i, { amount })} />
           <label className={receipt ? '' : 'wide'}>交易摘要<Input maxLength={120} status={flagged && !row.description.trim() ? 'warning' : undefined} value={row.description}
             placeholder={receipt ? '付款方或备注' : '商户或订单简称'} onChange={e => update(i, { description: e.target.value })} /></label>
-          {!receipt && <label>消费卡{accountInput(i, 'source')}</label>}
-          <label>收款卡（可选）{accountInput(i, 'destination')}</label>
-          {rows.length > 1 && i === 0 && value.destination && <Button className="wide" onClick={() => setRows(rows.map(r => ({ ...r, destination: value.destination, destinationEdited: true, confirmed: false })))}>
+          {receipt && <label>收款卡（可选）<DestinationField accounts={destinations} value={value.destination}
+            onChange={destination => update(i, { destination, destinationEdited: true })} /></label>}
+          {rows.length > 1 && i === 0 && value.destination && !rows.some(r => r.shared) && <Button className="wide" onClick={() => setRows(rows.map(r => ({ ...r, destination: value.destination, destinationEdited: true, confirmed: false })))}>
             所有记录使用此收款卡
           </Button>}
           {receipt ? <div className="wide return-matches">
@@ -213,14 +224,10 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
               : selected.length === 1 && selected[0].left > row.amount ? '部分到账，仍待收 ' + money(selected[0].left - row.amount)
               : problem || '将结清所选消费'}</div>
           </div> : <>
-            {rule && <Flex className="wide" align="center" wrap gap={6}>
-              <span>匹配「{rule.keyword}」· 消费后 {rule.days} 天</span>
-              {rule.destination && value.destination !== rule.destination && <Button type="link" size="small"
-                onClick={() => update(i, { destination: rule.destination, destinationEdited: true })}>使用规则收款卡</Button>}
-              {row.due && <Button type="link" size="small" onClick={() => update(i, { due: undefined })}>按规则重算日期</Button>}
-            </Flex>}
-            <label>预计回款日<Input type="date" min={row.date} value={value.due} onChange={e => update(i, { due: e.target.value || undefined })} /></label>
+            <label>消费卡<AutoComplete allowClear value={value.source} maxLength={80} placeholder="可选，选择或输入"
+              options={cards.map(value => ({ value }))} onChange={v => update(i, { source: v || '' })} /></label>
             <Amount label="应回金额" value={value.expected} onChange={expected => update(i, { expected })} />
+            <Schedule row={row} checked={checked[i]} accounts={destinations} update={patch => update(i, patch)} />
             <Checkbox className="wide" checked={row.notify} onChange={e => update(i, { notify: e.target.checked })}>
               到期当天及逾期每天通过已启用的通知渠道提醒，收齐后停止
             </Checkbox>
@@ -231,7 +238,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
           </Checkbox>}
           {duplicate && <Alert className="wide" type="warning" title={row.orderKey ? '此订单已存在或与前面的记录重复，保存时跳过。' :
             '疑似重复，保存时将跳过。若为不同交易，请在摘要加上时间或流水尾号。'} />}
-        </div>;
+        </div></Fragment>;
       })}
       {!id && rows.length < 100 && <Button disabled={!!busy} onClick={() => setRows([...rows, blank(data.today, rows[0].destination)])}>再加一笔</Button>}
     </div>

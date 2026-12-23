@@ -19,7 +19,8 @@ export function dayOffset(date: string, due: string) {
 }
 export const reviewIncome = (s: string) => /工资|薪酬|结息|利息|理财|赎回|退款|退货|冲正|撤销|红包|返现|贷款发放|代发/.test(normal(s));
 export interface ReturnRule { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
-export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[] }
+export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[]; destinations?: string[] }
+export type SharedReturn = { due?: string; destination?: string };
 type CaptureRow = {
   position?: number; region?: { top: number; bottom: number };
   review?: string; unitPrice?: number; orderKey?: string;
@@ -27,12 +28,34 @@ type CaptureRow = {
 export type Draft = Omit<Entry, 'id'> & CaptureRow & {
   source: string; expected?: number; due?: string; notify: boolean; planIds?: number[]; destinationEdited?: boolean; screenshot?: number;
   confirmed?: boolean; original?: File;
+  shared?: SharedReturn;
   captureRef?: { id: string; page: number; row: number };
 };
 export const requiresReview = (row: Draft) => !!row.review && !row.confirmed;
 export type Editor = { kind: Kind; id?: number; draft: Draft };
 export const money = (value: number) => formatMoney(value / 100);
 export const normal = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+export function uniqueAccounts(names: string[]) {
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const key = normal(name);
+    if (key && !seen.has(key)) seen.set(key, name.trim());
+  }
+  return [...seen.values()];
+}
+
+// 追加上传时页码从 1 重新开始。界面按整次录入编号，日志仍使用原 captureRef。
+export function groupPurchases(drafts: Draft[], offset: number, seed?: Draft) {
+  const counts = new Map<number, number>();
+  for (const row of drafts) if (row.screenshot) counts.set(row.screenshot, (counts.get(row.screenshot) ?? 0) + 1);
+  return drafts.map(row => {
+    if (!row.screenshot) return row;
+    const screenshot = offset + row.screenshot;
+    const defaults = { due: seed?.due, destination: seed?.destinationEdited ? seed.destination : undefined };
+    if (counts.get(row.screenshot)! > 1) return { ...row, screenshot, shared: defaults };
+    return { ...row, screenshot, due: defaults.due, destination: defaults.destination ?? row.destination, destinationEdited: seed?.destinationEdited };
+  });
+}
 export function matchTitle(description: string, rules: ReturnRule[] = []) {
   const title = normal(description);
   let best: ReturnRule | undefined;
@@ -42,7 +65,7 @@ export function matchTitle(description: string, rules: ReturnRule[] = []) {
   }
   return best;
 }
-export const dueOn = (row: Draft, days: number) => row.due ?? (row.date ? dayjs(row.date).add(days, 'day').format('YYYY-MM-DD') : '');
+export const dueOn = (row: Draft, days: number) => row.due ?? row.shared?.due ?? (row.date ? dayjs(row.date).add(days, 'day').format('YYYY-MM-DD') : '');
 export const blank = (date: string, destination = ''): Draft => ({ date, description: '', amount: 0, destination, source: '', notify: true });
 
 export function balances(data: Ledger, omitReceipt?: number) {
@@ -97,7 +120,8 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
   const plans = balances(data, receipts ? id : undefined);
   return rows.map(row => {
     const rule = !receipts ? matchTitle(row.description, data.rules) : undefined;
-    const destination = id || row.destinationEdited ? row.destination : row.destination || rule?.destination || '';
+    const destination = id || row.destinationEdited ? row.destination :
+      row.shared?.destination ?? (row.destination || rule?.destination || '');
     const account = normal(destination);
     const key = identity({ ...row, destination }, kind);
     const order = !receipts && row.orderKey;

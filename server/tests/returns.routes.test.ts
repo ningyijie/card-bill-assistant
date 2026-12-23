@@ -1,10 +1,11 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import router from '../src/routes/returns.routes';
 
 const db = vi.hoisted(() => ({
+  appSetting: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn(), deleteMany: vi.fn() },
   returnRule: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   billTransaction: { findMany: vi.fn() },
   returnPlan: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -15,7 +16,10 @@ vi.mock('../src/lib/prisma', () => ({
   prisma: { ...db, $transaction: (ops: unknown[] | ((client: typeof db) => Promise<void>)) =>
     Array.isArray(ops) ? Promise.all(ops) : ops(db) },
 }));
-vi.mock('../src/routes/middleware', () => ({ requireAuth: (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock('../src/routes/middleware', () => ({ requireAuth: (req: { adminId: number }, _res: unknown, next: () => void) => {
+  req.adminId = 7;
+  next();
+} }));
 
 const app = express();
 app.use(express.json(), router);
@@ -30,10 +34,51 @@ beforeAll(async () => {
   url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
 });
 afterAll(() => { server.close(); });
+beforeEach(() => { vi.clearAllMocks(); });
 const send = (path: string, payload: unknown, method = 'POST') =>
   fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 const plan = { date: '2025-01-01', amount: 9900, destination: '工行1234', description: '消费', expected: 9800, due: '2025-01-08' };
 const receipt = { date: '2025-01-08', amount: 5000, destination: plan.destination, description: '到账', planIds: [1] };
+
+it('常用收款卡按账号和顺序保存，改名和清空不改写历史记录和规则', async () => {
+  const saved = Array.from({ length: 50 }, (_, i) => '示例储蓄卡 ' + String(i).padStart(4, '0'));
+  const response = await send('/destinations', { previous: [], destinations: saved.map(s => ' ' + s + ' ') }, 'PUT');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ destinations: saved });
+  const prefix = 'nas.returns.destinations.v1.7.';
+  const rows = db.appSetting.createMany.mock.lastCall![0].data;
+  expect(rows).toEqual(saved.map((value, i) => ({ key: prefix + String(i).padStart(2, '0'), value })));
+  db.appSetting.findMany.mockResolvedValueOnce(rows);
+  db.returnPlan.findMany.mockResolvedValueOnce([]);
+  db.returnReceipt.findMany.mockResolvedValueOnce([]);
+  db.returnRule.findMany.mockResolvedValueOnce([]);
+  expect(await (await fetch(url + '/')).json()).toMatchObject({ destinations: saved });
+  expect(db.appSetting.findMany).toHaveBeenLastCalledWith({
+    where: { key: { startsWith: prefix } }, orderBy: { key: 'asc' }, select: { value: true },
+  });
+  const updated = ['招行 1234'];
+  db.appSetting.findMany.mockResolvedValueOnce(rows);
+  expect((await send('/destinations', { previous: saved, destinations: updated }, 'PUT')).status).toBe(200);
+  db.appSetting.findMany.mockResolvedValueOnce([{ value: updated[0] }]);
+  expect((await send('/destinations', { previous: updated, destinations: [] }, 'PUT')).status).toBe(200);
+  expect(db.appSetting.deleteMany).toHaveBeenLastCalledWith({ where: { key: { startsWith: prefix } } });
+  expect(db.appSetting.createMany).toHaveBeenCalledTimes(2);
+  expect(db.returnPlan.update).not.toHaveBeenCalled();
+  expect(db.returnReceipt.update).not.toHaveBeenCalled();
+  expect(db.returnRule.update).not.toHaveBeenCalled();
+});
+
+it('拒绝重复、空白、过长简称和完整卡号，旧页面不能覆盖新列表', async () => {
+  for (const destinations of [[' '], ['工行 Ａ １２３４', '工行a1234'], ['卡'.repeat(81)],
+    ['６２２２－００００ ００００ ００００'], ['6222·0000·0000·0000'], Array.from({ length: 51 }, (_, i) => '卡' + i)]) {
+    expect((await send('/destinations', { destinations, previous: [] }, 'PUT')).status).toBe(400);
+  }
+  expect((await send('/destinations', { destinations: [] }, 'PUT')).status).toBe(400);
+  db.appSetting.findMany.mockResolvedValueOnce([{ value: '招行 1234' }]);
+  expect((await send('/destinations', { previous: ['建行 1234'], destinations: [] }, 'PUT')).status).toBe(409);
+  expect(db.appSetting.deleteMany).not.toHaveBeenCalled();
+  expect(db.appSetting.createMany).not.toHaveBeenCalled();
+});
 
 it('回款规则按规范化的标题去重，开启自动登记后才扫描账单', async () => {
   const rule = { keyword: '星辰 Ａ', days: 15 };

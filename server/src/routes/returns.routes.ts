@@ -4,7 +4,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { ymd } from '../lib/dates';
 import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { prisma } from '../lib/prisma';
-import { allocate, compatibleDestinations, fingerprint, orderFingerprint, storedOrderKey, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
+import { allocate, compatibleDestinations, destinationInput, fingerprint, orderFingerprint, storedOrderKey, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
 import { recordReturnSave } from '../modules/bills/screenshot-upload';
 import { requireAuth, type AuthedRequest } from './middleware';
 import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
@@ -12,13 +12,23 @@ import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rule
 const router = Router();
 router.use(requireAuth);
 
-router.get('/', asyncHandler(async (_req, res) => {
-  const [plans, receipts, rules] = await prisma.$transaction([
+// 每个简称单独存放，避免超过 AppSetting.value 的 191 字符限制。键中不含卡信息。
+const destinationPrefix = (req: AuthedRequest) => `nas.returns.destinations.v1.${req.adminId}.`;
+const destinationQuery = (prefix: string) => ({
+  where: { key: { startsWith: prefix } }, orderBy: { key: 'asc' }, select: { value: true },
+} as const);
+
+router.get('/', asyncHandler(async (req, res) => {
+  const [plans, receipts, rules, names] = await prisma.$transaction([
     prisma.returnPlan.findMany({ include: { billMatch: { select: { planId: true } } }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
     prisma.returnReceipt.findMany({ omit: { fingerprint: true }, include: { allocations: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     prisma.returnRule.findMany({ orderBy: ruleOrder, omit: { normalized: true } }),
+    prisma.appSetting.findMany(destinationQuery(destinationPrefix(req))),
   ]);
-  res.json({ plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, orderKey: storedOrderKey(key), fromBill: !!billMatch })), receipts, rules, today: ymd() });
+  res.json({
+    plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, orderKey: storedOrderKey(key), fromBill: !!billMatch })),
+    receipts, rules, destinations: names.map(row => row.value), today: ymd(),
+  });
 }));
 
 type Tx = Prisma.TransactionClient;
@@ -34,6 +44,24 @@ async function write(fn: (tx: Tx) => Promise<void>) {
     throw err;
   }
 }
+
+router.put('/destinations', asyncHandler(async (req, res) => {
+  const { destinations, previous } = destinationInput.parse(req.body);
+  const prefix = destinationPrefix(req);
+  const query = destinationQuery(prefix);
+  await write(async tx => {
+    const current = await tx.appSetting.findMany(query);
+    if (current.length !== previous.length || current.some(({ value }, i) => value !== previous[i])) {
+      throw new ApiError(409, '常用收款卡已变更，请刷新后重新核对');
+    }
+    // 只更新下拉候选，原消费、到账和规则保留当时的简称。
+    await tx.appSetting.deleteMany({ where: query.where });
+    if (destinations.length) await tx.appSetting.createMany({
+      data: destinations.map((value, i) => ({ key: prefix + String(i).padStart(2, '0'), value })),
+    });
+  });
+  res.json({ destinations });
+}));
 
 async function savePlan(tx: Tx, row: PlanInput, id?: number) {
   const { captureRef: _ref, orderKey, ...fields } = row;

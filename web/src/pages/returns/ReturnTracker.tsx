@@ -6,10 +6,12 @@ import { cardDisplayLabel } from '../../lib/cardDisplay';
 import '../offers/monthly-benefits.css';
 import { Alert, App, Button, Empty, Flex, Pagination, Popconfirm, Select, Spin, Tag } from 'antd';
 import { api } from '../../api/client';
+import { ReloadOutlined } from '../../skins/icons';
 import { useResource } from '../../lib/useResource';
-import { balances, blank, money, normal, totals, type Editor, type Kind, type Ledger, type Plan, type Receipt } from './ledger';
+import { balances, blank, money, normal, totals, uniqueAccounts, type Editor, type Kind, type Ledger, type Plan, type Receipt } from './ledger';
 import { ReturnEditor } from './ReturnEditor';
 import { ReturnRules } from './ReturnRules';
+import { ReturnDestinations } from './ReturnDestinations';
 import './returns.css';
 
 export default function ReturnsPage() {
@@ -30,6 +32,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const { message } = App.useApp();
   const [editor, setEditor] = useState<Editor>();
   const [showRules, setShowRules] = useState(false);
+  const [showDestinations, setShowDestinations] = useState(false);
   const [query, setQuery] = useSearchParams();
   const requested = query.get('view') ?? '';
   const tab = ['due','open','receipts','done','pending'].includes(requested) ? requested : 'all';
@@ -44,8 +47,9 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
     ? { kind: action as Kind, draft: initial } : undefined);
   const plans = balances(data);
   const all = [...plans, ...data.receipts];
-  const destinations = [...new Set(all.map(r => r.destination).filter(Boolean))];
-  const accounts = [...new Set([...destinations, ...(data.rules ?? []).map(rule => rule.destination).filter(Boolean)])];
+  const history = uniqueAccounts([...all, ...(data.rules ?? [])].map(r => r.destination));
+  const accounts = uniqueAccounts([...(data.destinations ?? []), ...history]);
+  const manage = () => setShowDestinations(true);
   const months = [...new Set(all.map(r => r.date.slice(0, 7)))].sort().reverse();
   const scoped = (r: { destination: string; date: string }) => (account === 0 ? !r.destination : !account || normal(r.destination) === normal(account)) && r.date.startsWith(month);
   const receipts = data.receipts.filter(scoped);
@@ -77,13 +81,14 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
           options={[{ value: '', label: '全部月份' }, ...months.map(value => ({ value, label: value }))]} />
         <Select aria-label="筛选收款卡" value={account} onChange={a => { setAccount(a); setPage(1); }}
           options={[{ value: '', label: '全部收款卡' }, ...(all.some(r => !r.destination) ? [{ value: 0 as const, label: '未指定收款卡' }] : []),
-            ...destinations.map(value => ({ value, label: value }))]} />
+            ...accounts.map(value => ({ value, label: value }))]} />
+        <Button aria-label="刷新" title="刷新" icon={<ReloadOutlined />} loading={loading} onClick={refresh} />
       </Flex>
       <Flex gap={8} wrap>
         <Button onClick={() => start('plans')}>记消费</Button>
         <Button type="primary" onClick={() => start('receipts')}>记回款</Button>
         <Button onClick={() => setShowRules(true)}>回款规则</Button>
-        <Button loading={loading} onClick={refresh}>刷新</Button>
+        <Button onClick={manage}>收款卡</Button>
       </Flex>
     </Flex>
     {error && <Alert type="error" title={error} />}
@@ -160,9 +165,11 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       {count > 12 && <Pagination simple current={first / 12 + 1} onChange={setPage} total={count} pageSize={12} showSizeChanger={false} />}
     </section>
     {showRules && <ReturnRules data={data} destinations={accounts} refresh={refresh} close={() => setShowRules(false)} />}
-    {activeEditor && <ReturnEditor refresh={refresh} editor={activeEditor} data={data} cards={cards} destinations={accounts}
+    {activeEditor && <ReturnEditor refresh={refresh} editor={activeEditor} data={data} cards={cards} destinations={accounts} manage={manage}
       close={() => { setEditor(undefined); if (action) go(tab); }} saved={() => {
         setEditor(undefined); setMonth(''); setAccount(''); go(activeEditor.kind === 'receipts' ? 'receipts' : 'all'); void refresh();
       }} />}
+    {showDestinations && <ReturnDestinations saved={data.destinations ?? []} history={history}
+      close={() => setShowDestinations(false)} refresh={refresh} />}
   </>;
 }

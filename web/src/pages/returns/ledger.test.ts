@@ -1,5 +1,18 @@
 import { expect, it } from 'vitest';
-import { balances, blank, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
+import { balances, blank, groupPurchases, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
+
+it('上传前选择的卡和回款日可用于单笔和多笔截图，恢复自动后重新匹配标题规则', () => {
+  const draft = { ...blank('2026-12-10', '预选卡'), due: '2026-12-28', destinationEdited: true };
+  const ledger = { ...data, rules: [{ id: 1, keyword: '示例', days: 4, destination: '规则卡', billFrom: null }] };
+  const rows = groupPurchases([1, 1, 2].map((screenshot, i) => ({
+    ...blank('2026-12-09'), description: '示例' + i, amount: 200, screenshot,
+  })), 2, draft);
+  const show = () => preview(ledger, { kind: 'plans', draft }, rows, 10).map(r => [r.value.destination, r.value.due]);
+  expect(rows.map(r => r.screenshot)).toEqual([3, 3, 4]);
+  expect(show()).toEqual(Array(3).fill(['预选卡', '2026-12-28']));
+  for (const row of rows) if (row.shared) row.shared = {};
+  expect(show()).toEqual([['规则卡', '2026-12-13'], ['规则卡', '2026-12-13'], ['预选卡', '2026-12-28']]);
+});
 
 it('一张截图多条交易按标题分别套用天数和收款卡，保留单笔手改，回款流水不套用', () => {
   const rules = [

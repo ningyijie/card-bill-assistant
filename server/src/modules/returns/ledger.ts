@@ -6,7 +6,9 @@ import { prisma } from '../../lib/prisma';
 
 const money = z.int().positive().max(MAX_INT32);
 const date = z.string().refine(isValidYmd, '请填写有效日期');
-export const account = z.string().trim().max(80).refine(s => !/\d{12,}/.test(s.replace(/[\s-]/g, '')), '请使用卡片简称和尾号，无需完整卡号');
+const cardLabel = z.string().trim().max(80, '卡片简称最多 80 个字符');
+export const account = cardLabel
+  .refine(s => !/\d{12,}/.test(s.normalize('NFKC').replace(/[\s-]/g, '')), '请使用卡片简称和尾号，无需完整卡号');
 const base = z.object({
   captureRef: z.object({ id: z.uuid(), page: z.int().min(1).max(10), row: z.int().min(1).max(800) }).optional(),
   date: date.refine(d => d <= ymd(), '请填写已发生的交易日期'),
@@ -28,6 +30,12 @@ type Link = { amount: number };
 type Balance = Pick<PlanInput, 'date' | 'destination' | 'expected'> & { id: number; allocations: Link[]; due?: string };
 
 export const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+const destinationName = cardLabel.min(1, '请填写收款卡简称')
+  .refine(s => s.normalize('NFKC').replace(/\D/g, '').length < 12, '常用收款卡只需填写简称和尾号');
+const destinationNames = z.array(destinationName).max(50, '最多保存 50 张常用收款卡')
+  .refine(names => new Set(names.map(normalize)).size === names.length, '收款卡简称不能重复');
+export const destinationInput = z.object({ destinations: destinationNames, previous: destinationNames }).strict();
+
 // 未指定收款卡时允许手动关联，已明确指定的卡片必须一致。
 export function compatibleDestinations(values: string[]) {
   return new Set(values.map(normalize).filter(Boolean)).size <= 1;

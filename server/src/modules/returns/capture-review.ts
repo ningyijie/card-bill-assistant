@@ -42,23 +42,27 @@ function readSummary(layout: Layout, issues: Set<string>) {
     seen.add(label);
     const split = /^[+¥]*$/.test(pair[2]) && /^[+\-¥$￥\d.]/.test(lines[i + 1]?.trim() ?? '');
     const raw = split ? pair[2] + normalize(lines[i + 1]) : pair[2];
+    // A detached currency glyph in "+ ￥ 0" sometimes reads as * or ×.
+    // Without a corroborating local read this is unreadable, not a mismatch.
+    const unclearFreight = label === '运费' && /^\+?[*×]0(?:\.0{1,2})?元?$/.test(raw);
     let value = cents(raw);
     const candidates = layout.amounts?.filter(a => canonical(a.label) === label && a.score >= .8) ?? [];
     if (candidates.length === 1) {
       const candidate = candidates[0];
       const local = cents(candidate.value);
-      const bare = raw.replace(/^[+¥$vV]+/, '');
-      const digits = label === '运费' ? bare.replace(/^\*(?=0(?:\.0+)?$)/, '') : bare;
+      const digits = unclearFreight ? raw.replace(/^\+?[*×]/, '') : raw.replace(/^[+¥$vV]+/, '');
       if (local !== undefined && value === undefined && !split &&
           (/^[oO]?$/.test(digits) && (!digits || local === 0) || cents(digits) === local)) {
-        if (/[$*]/.test(raw)) issues.add('low_confidence');
+        // A locally verified zero has no currency impact. Pending orders
+        // still require an explicit check of the actual payment and date.
+        if (raw.includes('$')) issues.add('low_confidence');
         lines[i] = label + ':' + normalize(candidate.value);
         value = local;
         used++;
       } else if (local !== undefined && value !== local) issues.add('amount_conflict');
     }
     if (value !== undefined) found.set(label, value);
-    else if (raw && /[0-9]/.test(raw)) issues.add('amount_conflict');
+    else if (!unclearFreight && /[0-9]/.test(raw)) issues.add('amount_conflict');
   }
   return { text: lines.join('\n'), found, used };
 }

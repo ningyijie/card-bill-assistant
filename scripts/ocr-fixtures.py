@@ -37,6 +37,7 @@ pending = [
 ]
 render("shipping", pending)
 render("shipping-small", pending, 408)
+render("shipping-spaced", pending[:4] + [("运费", "+ ￥ 0", red)] + pending[5:], 896)
 render("unpaid", pending[:6] + [("待付款：", "￥456.78", red)] + pending[7:])
 
 for name, status, paid in [

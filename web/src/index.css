@@ -669,7 +669,9 @@ select {
 
   .app-shell-mobile {
     --mobile-header-height: max(44px, var(--ant-control-height));
-    padding-top: calc(var(--mobile-header-height) + env(safe-area-inset-top));
+    /* Safari 放大后可视区域会平移，正文和全屏子页要跟随固定导航一起留出空间。 */
+    --mobile-content-top: calc(var(--nav-top, 0px) + var(--mobile-header-height) + env(safe-area-inset-top));
+    padding-top: var(--mobile-content-top);
   }
 
   .mobile-app-header {
@@ -708,9 +710,9 @@ select {
 
   .mobile-flow-screen {
     position: fixed;
-    top: calc(var(--mobile-header-height) + env(safe-area-inset-top));
+    top: var(--mobile-content-top);
     right: 0;
-    bottom: 0;
+    bottom: var(--nav-bottom, 0px);
     left: 0;
     z-index: 25;
     min-height: 0;
@@ -728,7 +730,7 @@ select {
   .app-shell-content {
     width: 100%;
     overflow: visible;
-    padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--nav-bottom, 0px) + var(--mobile-nav-height) + env(safe-area-inset-bottom));
   }
 
   .page {
@@ -1031,6 +1033,11 @@ select {
 
   .auth-screen-mobile .ant-card-head {
     min-height: 60px;
+  }
+
+  /* 减少 iOS 登录时聚焦小字号密码框触发的自动放大。 */
+  .auth-screen-mobile input.ant-input {
+    font-size: max(16px, var(--ant-font-size));
   }
 
   .auth-screen-mobile .ant-input,

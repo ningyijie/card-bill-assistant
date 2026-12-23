@@ -105,10 +105,18 @@ def read_amount(patch, rec, alphabet, label):
     reads = [(1, "color"), (3, "blue")]
     if label in ("待付款", "运费") and right-left < 4*(bottom-top):
         reads.extend([(0, "blue"), (0, "contrast"), (6, "blue"), (6, "color")])
+        # A wide gap between the sign, currency and digit can make ￥ look
+        # like a separate * or ×. Retry the whole freight field at a tighter
+        # aspect ratio without stripping any leading sign or trailing digits.
+        if (label == "运费" and right-left > 2.5 * (bottom-top)
+                and np.any(np.diff(np.flatnonzero(ink.any(axis=0))) > .35 * (bottom-top))):
+            reads.extend([(0, "compact"), (2, "compact")])
     for pad, channel in reads:
         crop = patch[max(0, top-pad):bottom+pad, max(0, left-pad):right+pad]
-        if channel == "blue":
+        if channel in ("blue", "compact"):
             crop = cv2.cvtColor(crop[:, :, 0], cv2.COLOR_GRAY2BGR)
+            if channel == "compact":
+                crop = cv2.resize(crop, None, fx=.5, fy=1, interpolation=cv2.INTER_AREA)
         elif channel == "contrast":
             crop = 255 - cv2.convertScaleAbs(255 - crop, alpha=2.3)
         text, score = decode_scored(rec, alphabet, crop, amount=True)
