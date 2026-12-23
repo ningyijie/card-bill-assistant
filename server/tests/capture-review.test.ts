@@ -147,6 +147,12 @@ describe('预售订单局部实付复读', () => {
     for (const extra of ['优惠￥20','运费￥1','共2件商品','×2','实付￥200']) {
       expect((await check(torn.replace('共1件',extra+'\n共1件'))).page.transactions[0].amount).toBe(0);
     }
+    for (const fee of ['配送费￥0.10', '服务费 0.20元', '包装费￥0.10', '邮费￥1', '补贴￥1', '另计 +￥0.10']) {
+      const result = await check(torn.replace('共1件', fee + '\n共1件'));
+      expect(result.page.transactions[0].amount, fee).toBe(0);
+      expect(result.page.transactions[0].unitPrice).toBeUndefined();
+      expect(result.issues).toContain('settlement_adjustment');
+    }
     for (const state of ['已取消','已退款','未支付']) {
       expect((await check(torn.replace('已完成',state))).page.transactions).toEqual([]);
     }

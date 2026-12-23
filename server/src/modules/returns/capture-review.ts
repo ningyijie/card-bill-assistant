@@ -150,8 +150,13 @@ function reviewListPayment(row: OrderDraft, block: string, boxes: Box[], reading
       text = text.replace(caption, '');
     }
   }
-  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费/.test(text)) {
+  // An extra fee can change only the digits under the overlay. Even a matching
+  // integer part cannot corroborate the unit price in that case.
+  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费|配送费|邮费|服务费|包装费|打包费|附加费|补贴|税费|保险费/.test(text) ||
+      (fragments.length && /(?:^|[^\d])[+-]¥?\d[\d,.]*元?$/m.test(text))) {
     issues.add('settlement_adjustment');
+    delete row.unitPrice;
+    row.review = '本单有优惠或额外费用，实付款未读清，请核对支付凭证并填写';
     return false;
   }
   const prices = readings.filter(r => r.label === '单价' && r.y < (anchor?.y ?? paymentY));

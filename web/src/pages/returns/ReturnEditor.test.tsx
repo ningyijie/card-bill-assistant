@@ -70,6 +70,30 @@ it('被遮挡的末单单价需要主动确认，未确认不计合计或保存�
   ]);
 });
 
+it('五笔预售订单的末笔预填后，核对前不计入合计，核对后应回与实付一致', async () => {
+  const date = '2025-02-16';
+  const transactions = [2970, 5940, 6930, 5940, 9900].map((amount, i) => ({
+    amount, date, position: i + 1, description: '消费订单' + (i + 1),
+    review: i === 4 ? '实付小数位被遮挡，请核对' : undefined,
+  }));
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id: 'orders' });
+  vi.spyOn(api, 'get').mockResolvedValue({ status: 'ready', pages: [{ index: 1, fields: {}, transactions }] });
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  render(<App><ReturnEditor editor={{ kind: 'plans', draft: blank(date) }}
+    data={{ today: date, plans: [], receipts: [] }} cards={[]} destinations={[]}
+    close={vi.fn()} saved={vi.fn()} /></App>);
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['test'], 'orders.jpg', { type: 'image/jpeg' })] },
+  });
+  expect(await screen.findByText('消费合计 ¥21,780.00')).toBeTruthy();
+  expect(screen.getByText('先保存 4 笔')).toBeTruthy();
+  expect(screen.getAllByDisplayValue('9900.00')).toHaveLength(2);
+  fireEvent.click(screen.getByText('已核对支付状态、实付金额和消费日期'));
+  expect(screen.getByText('消费合计 ¥31,680.00')).toBeTruthy();
+  expect(screen.getByText('确认保存 5 笔')).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it('消费截图识别为空时在底部提示，重新上传后展示笔数和实付合计，确认前不写入', async () => {
   const date = '2026-01-01';
   const upload = vi.spyOn(api, 'uploadForm').mockResolvedValue({ id: 'test' });
