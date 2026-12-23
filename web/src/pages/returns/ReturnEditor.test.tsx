@@ -7,6 +7,48 @@ import { ReturnEditor } from './ReturnEditor';
 
 afterEach(() => vi.restoreAllMocks());
 
+it('本批设置覆盖标题规则，追加图沿用本批，单图可改回跟随，清空卡不再带入筛选卡', async () => {
+  const date = '2026-12-20';
+  const id = '11111111-1111-1111-1111-111111111111';
+  const capture = (n: number) => ({ status: 'ready', pages: [{ index: 1, fields: {}, transactions: [
+    { date, description: '订单' + n, amount: 8 }, { date, description: '商品' + n, amount: 9 },
+  ] }] });
+  vi.spyOn(api, 'uploadForm').mockResolvedValueOnce({ id: 'img' }).mockResolvedValueOnce({ id });
+  vi.spyOn(api, 'get').mockResolvedValueOnce(capture(1)).mockResolvedValueOnce(capture(2));
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  render(<App><ReturnEditor editor={{ kind: 'plans', draft: blank(date, '筛选卡') }}
+    data={{ today: date, plans: [], receipts: [], rules: [{ id: 1, keyword: '订单', days: 14, destination: '规则卡', billFrom: null }] }}
+    cards={[]} destinations={['常用卡']} close={vi.fn()} saved={vi.fn()} /></App>);
+  const upload = () => fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['img'], 'orders.jpg', { type: 'image/jpeg' })] },
+  });
+  const set = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+  const card = screen.getByRole('combobox', { name: /本批收款卡/ });
+  expect(card).toHaveProperty('value', '筛选卡');
+  set(card, '常用卡');
+  upload();
+  expect(await screen.findAllByText('2026-12-30 · 常用卡')).toHaveLength(2);
+  fireEvent.click(screen.getByText('恢复默认'));
+  expect(screen.getByText('2027-01-03 · 筛选卡')).toBeTruthy();
+  set(card, '');
+  fireEvent.click(screen.getByText('单独设置此图'));
+  const group = within(screen.getByRole('region', { name: '第 1 张回款设置' }));
+  set(group.getByRole('combobox'), '单图卡');
+  upload();
+  expect(await screen.findAllByText('2026-12-30 · 未指定收款卡')).toHaveLength(2);
+  fireEvent.click(screen.getByText('指定日期'));
+  expect(screen.getByRole('button', { name: /^保\s*存$/ })).toHaveProperty('disabled', true);
+  set(screen.getByLabelText('本批回款日'), '2027-01-05');
+  expect(screen.getAllByText('2027-01-05 · 单图卡')).toHaveLength(2);
+  fireEvent.click(group.getByText('跟随本批'));
+  expect(screen.getAllByText('2027-01-05 · 未指定收款卡')).toHaveLength(4);
+  fireEvent.click(screen.getByText('确认保存 4 笔'));
+  const payload = save.mock.calls[0][1] as object[];
+  expect(payload).toHaveLength(4);
+  for (const row of payload) expect(row).toMatchObject({ destination: '', due: '2027-01-05' });
+  expect(payload[3]).toMatchObject({ captureRef: { id, page: 1, row: 2 } });
+});
+
 it('按截图设置回款日与收款卡，追加上传不串图，单笔例外仍保留，保存只提交业务数据', async () => {
   const date = '2026-12-20';
   const capture = (a: string, b: string) => ({ status: 'ready', pages: [{ index: 1, fields: {}, transactions: [

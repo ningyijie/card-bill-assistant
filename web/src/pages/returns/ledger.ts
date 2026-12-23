@@ -21,6 +21,7 @@ export const reviewIncome = (s: string) => /工资|薪酬|结息|利息|理财|�
 export interface ReturnRule { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
 export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[]; destinations?: string[] }
 export type SharedReturn = { due?: string; destination?: string };
+export type BatchReturn = { days: number; due?: string; destination: string };
 type CaptureRow = {
   position?: number; region?: { top: number; bottom: number };
   review?: string; unitPrice?: number; orderKey?: string;
@@ -65,7 +66,8 @@ export function matchTitle(description: string, rules: ReturnRule[] = []) {
   }
   return best;
 }
-export const dueOn = (row: Draft, days: number) => row.due ?? row.shared?.due ?? (row.date ? dayjs(row.date).add(days, 'day').format('YYYY-MM-DD') : '');
+export const dueOn = (row: Draft, days: number, batchDue?: string) =>
+  row.due ?? row.shared?.due ?? batchDue ?? (row.date ? dayjs(row.date).add(days, 'day').format('YYYY-MM-DD') : '');
 export const blank = (date: string, destination = ''): Draft => ({ date, description: '', amount: 0, destination, source: '', notify: true });
 
 export function balances(data: Ledger, omitReceipt?: number) {
@@ -98,9 +100,11 @@ export function identity(row: Omit<Entry, 'id'>, kind: Kind) {
 }
 
 // 在核对界面按顺序预占余额，批量导入时后续流水不能重复核销。
-export function preview(data: Ledger, editor: Editor, rows: Draft[], days: number) {
+export function preview(data: Ledger, editor: Editor, rows: Draft[], days: number, schedule?: BatchReturn) {
   const { kind, id } = editor;
   const receipts = kind === 'receipts';
+  // 整批设置只用于新消费。预览时逐字段合并，追加截图也能跟随，单笔和单图的例外优先。
+  const batch = !receipts && !id ? schedule : undefined;
   const existing = data[kind].filter(row => row.id !== id);
   const seen = new Set(existing.map(row => identity(row, kind)));
   // 旧记录没有订单指纹，仍用原有明细判重。同一订单金额不同，两笔都留在界面核对。
@@ -121,7 +125,7 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
   return rows.map(row => {
     const rule = !receipts ? matchTitle(row.description, data.rules) : undefined;
     const destination = id || row.destinationEdited ? row.destination :
-      row.shared?.destination ?? (row.destination || rule?.destination || '');
+      row.shared?.destination ?? batch?.destination ?? (row.destination || rule?.destination || '');
     const account = normal(destination);
     const key = identity({ ...row, destination }, kind);
     const order = !receipts && row.orderKey;
@@ -142,7 +146,7 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     const planIds = row.planIds ?? (auto ? [exact[0].id] : []);
     const selected = candidates.filter(p => planIds.includes(p.id));
     const sum = selected.reduce((n, p) => n + p.left, 0);
-    const due = dueOn(row, rule?.days ?? days);
+    const due = dueOn(row, batch?.days ?? rule?.days ?? days, batch?.due);
     const expected = row.expected ?? row.amount;
     const error = conflict ? '同一订单出现不同金额，请核对原图及已有记录，移除有误的草稿'
       : !validDate(row.date) || row.date > data.today ? '请核对交易日期'

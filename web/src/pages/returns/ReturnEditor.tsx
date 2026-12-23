@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Alert, App, AutoComplete, Button, Checkbox, Flex, Input, InputNumber, Modal, Select } from 'antd';
 import { api } from '../../api/client';
-import { blank, defaultDays, entryInput, groupPurchases, money, preview, requiresReview, type Draft, type Editor, type Ledger } from './ledger';
-import { DestinationField, Schedule, SharedSchedule } from './ReturnSchedule';
+import { blank, defaultDays, entryInput, groupPurchases, money, preview, requiresReview, type BatchReturn, type Draft, type Editor, type Ledger } from './ledger';
+import { BatchSchedule, DestinationField, Schedule, SharedSchedule } from './ReturnSchedule';
 import { DraftSource } from './DraftSource';
 import { captureDrafts } from './capture';
 import { StatementImport, type StatementBatch } from './StatementImport';
@@ -32,7 +32,8 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
   const { message } = App.useApp();
   const { kind, id } = editor;
   const receipt = kind === 'receipts';
-  const [days, setDays] = useState(initialDays);
+  const [days] = useState(initialDays);
+  const [schedule, setSchedule] = useState<BatchReturn>();
   const [rows, setRows] = useState<Draft[]>([editor.draft]);
   const [batch, setBatch] = useState<StatementBatch | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -44,14 +45,14 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
   const jump = (index: number) => rowRefs.current[index]?.scrollIntoView?.({ block: 'start' });
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const checked = preview(data, editor, rows, days);
+  const checked = preview(data, editor, rows, days, schedule);
   const imports = rows.some(row => !!row.screenshot);
   const valid = checked.filter(r => !r.duplicate && !r.error && !requiresReview(r.value));
   const pending = checked.findIndex(r => !r.duplicate && (r.error || requiresReview(r.value)));
   const pendingCount = checked.filter(r => !r.duplicate && (r.error || requiresReview(r.value))).length;
   const duplicateCount = checked.length - valid.length - pendingCount;
   const partial = imports && pendingCount > 0 && valid.length > 0;
-  const canSubmit = imports ? valid.length > 0 : checked.some(r => !r.duplicate && r.value.amount > 0);
+  const canSubmit = schedule?.due !== '' && (imports ? valid.length > 0 : checked.some(r => !r.duplicate && r.value.amount > 0));
   const update = (index: number, patch: Partial<Draft>) => {
     if (busy) return;
     setError('');
@@ -104,7 +105,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
       if (id) await api.put(path + '/' + id, payload[0]);
       else await api.post(path, payload);
       if (!receipt && !id) {
-        try { localStorage.setItem(daysKey, String(days)); } catch { /* 保存成功不依赖浏览器存储 */ }
+        try { localStorage.setItem(daysKey, String(schedule?.days ?? days)); } catch { /* 保存成功不依赖浏览器存储 */ }
       }
       const pending = receipt ? valid.filter(r => !r.value.planIds.length).length : 0;
       message.success('已保存 ' + valid.length + ' 笔' + (pending ? '，其中 ' + pending + ' 笔待匹配' : ''));
@@ -150,10 +151,9 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
             <Button disabled={!!busy} onClick={() => setBatch({ drafts: [], warnings: [] })}>匹配储蓄卡流水</Button>}
         </Flex>
       </>}
-      {!id && !receipt ? <Flex wrap align="center" gap={6} className="return-default-days">
-        消费后<InputNumber aria-label="默认回款天数" min={0} max={3650} precision={0} value={days} onChange={n => setDays(n ?? 0)} /> 天回款
-        <span className="monthly-secondary">标题规则优先</span>
-      </Flex> : <Flex wrap align="center" gap={4}>
+      {!id && !receipt ? <BatchSchedule accounts={destinations} hasRules={!!data.rules?.length}
+        defaults={{ days, destination: editor.draft.destination }} schedule={schedule}
+        change={next => { setError(''); setSchedule(next); }} /> : <Flex wrap align="center" gap={4}>
         {!id && <span className="monthly-secondary">本地识别，每批最多 10 张。请核对日期和方向。</span>}
         {manage && <Button type="link" className="return-manage" size="small" onClick={manage}>管理收款卡</Button>}
       </Flex>}
@@ -182,7 +182,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
         const flagged = !duplicate && imports && (!!problem || needsCheck);
         const page = row.screenshot;
         return <Fragment key={!receipt && page ? page + '-' + row.position : i}>
-        {row.shared && page && page !== rows[i-1]?.screenshot && <SharedSchedule page={page} accounts={destinations}
+        {row.shared && page && page !== rows[i-1]?.screenshot && <SharedSchedule page={page} accounts={destinations} uniform={!!schedule}
           items={checked.filter(item => item.value.screenshot === page)} change={shared => {
             setError('');
             setRows(current => current.map(r => r.screenshot === page ? { ...r, shared, confirmed: false } : r));
@@ -209,7 +209,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
             placeholder={receipt ? '付款方或备注' : '商户或订单简称'} onChange={e => update(i, { description: e.target.value })} /></label>
           {receipt && <label>收款卡（可选）<DestinationField accounts={destinations} value={value.destination}
             onChange={destination => update(i, { destination, destinationEdited: true })} /></label>}
-          {rows.length > 1 && i === 0 && value.destination && !rows.some(r => r.shared) && <Button className="wide" onClick={() => setRows(rows.map(r => ({ ...r, destination: value.destination, destinationEdited: true, confirmed: false })))}>
+          {receipt && rows.length > 1 && i === 0 && value.destination && <Button className="wide" onClick={() => setRows(rows.map(r => ({ ...r, destination: value.destination, destinationEdited: true, confirmed: false })))}>
             所有记录使用此收款卡
           </Button>}
           {receipt ? <div className="wide return-matches">
@@ -227,7 +227,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
             <label>消费卡<AutoComplete allowClear value={value.source} maxLength={80} placeholder="可选，选择或输入"
               options={cards.map(value => ({ value }))} onChange={v => update(i, { source: v || '' })} /></label>
             <Amount label="应回金额" value={value.expected} onChange={expected => update(i, { expected })} />
-            <Schedule row={row} checked={checked[i]} accounts={destinations} update={patch => update(i, patch)} />
+            <Schedule row={row} checked={checked[i]} accounts={destinations} uniform={!!schedule} update={patch => update(i, patch)} />
             <Checkbox className="wide" checked={row.notify} onChange={e => update(i, { notify: e.target.checked })}>
               到期当天及逾期每天通过已启用的通知渠道提醒，收齐后停止
             </Checkbox>
@@ -240,7 +240,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
             '疑似重复，保存时将跳过。若为不同交易，请在摘要加上时间或流水尾号。'} />}
         </div></Fragment>;
       })}
-      {!id && rows.length < 100 && <Button disabled={!!busy} onClick={() => setRows([...rows, blank(data.today, rows[0].destination)])}>再加一笔</Button>}
+      {!id && rows.length < 100 && <Button disabled={!!busy} onClick={() => setRows([...rows, blank(data.today, receipt ? rows[0].destination : editor.draft.destination)])}>再加一笔</Button>}
     </div>
   </Modal>;
 }

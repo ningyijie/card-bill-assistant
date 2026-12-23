@@ -1,6 +1,31 @@
 import { expect, it } from 'vitest';
 import { balances, blank, groupPurchases, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
 
+it('本批天数或指定日期优先于标题，按字段保留单图和单笔例外，允许明确清空卡和当天回款', () => {
+  const draft = { ...blank('2026-12-09', '筛选卡'), description: '礼品券', amount: 100 };
+  const edit: Editor = { kind: 'plans', draft };
+  const ledger = { ...data, rules: [{ id: 1, keyword: '礼品券', days: 7, destination: '规则卡', billFrom: null }] };
+  const shared = { destination: '单图卡' };
+  const drafts = [draft, { ...draft, shared }, { ...draft, shared, destinationEdited: true, destination: '', due: '2026-12-30' },
+    { ...draft, shared: { due: '2026-12-24' } }];
+  const batch = { days: 0, destination: '整批卡' };
+  const fixed = { ...batch, due: '2027-01-03' };
+  expect(preview(ledger, edit, drafts, 10, fixed).map(r => [r.value.destination, r.value.due])).toEqual([
+    ['整批卡', fixed.due], ['单图卡', fixed.due], ['', '2026-12-30'], ['整批卡', '2026-12-24'],
+  ]);
+  expect(preview(ledger, edit, [draft], 10, { ...batch, destination: '' })[0].value).toMatchObject({ due: draft.date, destination: '' });
+  expect(preview(ledger, edit, [draft], 10, { ...fixed, due: '2026-12-08' })[0].error).toContain('日期');
+  expect(preview(ledger, { ...edit, id: 8 }, [draft], 10, fixed)[0].value).toMatchObject({ destination: '筛选卡', due: '2026-12-16' });
+  expect(preview(ledger, { ...edit, kind: 'receipts' }, [draft], 10, fixed)[0].value.destination).toBe('筛选卡');
+});
+
+it('按本批生效后的收款卡判重，切换收款卡可重新判定', () => {
+  const draft = { ...blank(plan.date), description: plan.description, amount: plan.amount };
+  const edit: Editor = { kind: 'plans', draft };
+  expect(preview(data, edit, [draft], 10, { days: 2, destination: plan.destination })[0].duplicate).toBe(true);
+  expect(preview(data, edit, [draft], 10, { days: 2, destination: '另一张卡' })[0].duplicate).toBe(false);
+});
+
 it('上传前选择的卡和回款日可用于单笔和多笔截图，恢复自动后重新匹配标题规则', () => {
   const draft = { ...blank('2026-12-10', '预选卡'), due: '2026-12-28', destinationEdited: true };
   const ledger = { ...data, rules: [{ id: 1, keyword: '示例', days: 4, destination: '规则卡', billFrom: null }] };
