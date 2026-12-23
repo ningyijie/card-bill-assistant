@@ -14,7 +14,7 @@ out.mkdir(exist_ok=True)
 red = "#d82732"
 
 
-def render(name, rows, width=640, *, back_to_top=False):
+def render(name, rows, width=640, *, back_to_top=False, voucher_price=None):
     scale = width / 640
     height = 80 * len(rows) + 32
     image = Image.new("RGB", (width, round(height * scale)), "white")
@@ -26,6 +26,13 @@ def render(name, rows, width=640, *, back_to_top=False):
             color = red if i and len(row) == 3 else "#24282e"
             draw.text((round((608 if i else 32) * scale), round(center * scale)), label,
                       font=font, fill=color, anchor="rm" if i else "lm")
+        if voucher_price and index == len(rows) - 2:
+            # A separate thumbnail, price and right-aligned quantity in the last order.
+            draw.rectangle((24, center-34, 167, center+34), fill="#fff0e2")
+            draw.text((96, center-16), "可叠加官方优惠使用", font=ImageFont.truetype(sys.argv[1], 14),
+                      fill="#24282e", anchor="mm")
+            draw.text((96, center+13), "1000", font=font, fill="#24282e", anchor="mm")
+            draw.text((190, center), voucher_price, font=font, fill="#24282e", anchor="lm")
         draw.line((24, round((center + 40) * scale), width - 24, round((center + 40) * scale)), "#e8ecf0")
     if back_to_top:
         # Draw over real text. The last digit remains partly visible to a
@@ -104,3 +111,14 @@ for index, price in enumerate(["126.50", "329.50", "126.50", "640.0", "9900"]):
     ])
 render("orders-clear", short_orders)
 render("orders-button", short_orders, back_to_top=True)
+
+# Two alternate item rows for the same obscured order. A marketing slogan
+# in the thumbnail is separate from the price, and the summary still says
+# one item even when the narrow quantity digit looks like a capital I.
+for variant, item in [
+    ("promo", ("可叠加平台优惠使用", "￥9900.0 ×1")),
+    ("quantity", ("测试商品", "￥9900 ×I")),
+]:
+    render("orders-button-" + variant, short_orders[:-2] + [item, short_orders[-1]], back_to_top=True)
+render("orders-button-voucher", short_orders[:-2] + [("", "×1"), short_orders[-1]],
+       back_to_top=True, voucher_price="￥9900.0")

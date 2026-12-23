@@ -108,16 +108,73 @@ function locate(layout: Layout, rows: OrderDraft[]) {
   }
 }
 
-// A floating button can obscure the decimal suffix. Require agreement between
-// the visible whole yuan, a local reread and the sole item's price. The draft
-// still needs explicit review, as the covered digits cannot be verified.
-function obscuredPayment(block: string, price: number, reread: string) {
-  const text = normalize(block).replace(/-*END-*$/i, '').trimEnd();
-  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费/.test(text) ||
-      (text.match(/实付/g) ?? []).length !== 1 || !Number.isInteger(price)) return;
-  const visible = text.match(/实付(?:款|金额)?:?\n?¥(\d{1,8}|\d{1,3}(?:,\d{3})+)\.[^\d.,¥+\-\s]{0,2}$/);
-  const local = cents(reread);
-  if (visible && local === price * 100 && cents(visible[1]) === local) return local / 100;
+type Box = NonNullable<Layout['boxes']>[number];
+type Reading = NonNullable<Layout['amounts']>[number];
+
+// Whole-line parsing can lose the item price when the thumbnail has text or
+// the quantity is garbled. Keep evidence local to this one completed order.
+function reviewListPayment(row: OrderDraft, block: string, boxes: Box[], readings: Reading[], issues: Set<string>) {
+  let text = normalize(block).replace(/-*END-*$/i, '').trimEnd();
+  const counts = text.match(/共\d+件/g) ?? [];
+  const quantities = [...text.matchAll(/[×xX*](\d+)/g)];
+  if (counts.length > 1 || counts.some(c => c !== '共1件') ||
+      quantities.length > 1 || quantities.some(q => q[1] !== '1')) return false;
+  if (!row.unitPrice && !counts.length && !quantities.length) return false;
+  if ((text.match(/实付/g) ?? []).length !== 1) return false;
+  const paid = readings.filter(r => r.label === '实付款');
+  const anchors = boxes.filter(b => /实付/.test(normalize(b.text)));
+  if (anchors.length > 1 || paid.length > 1) return false;
+  const anchor = anchors[0];
+  const paymentY = anchor ? anchor.y + anchor.h / 2 : paid[0]?.y;
+  if (!paymentY || (anchor && paid.length && Math.abs(paid[0].y - paymentY) > anchor.h)) {
+    issues.add('missing_paid_read');
+    return false;
+  }
+
+  const items = boxes.filter(b => b.y + b.h / 2 < (anchor?.y ?? paymentY));
+  // A separate caption on the left of the item may advertise discounts.
+  // Never discard a settlement label, a numeric discount or a currency value.
+  for (const b of items) {
+    const caption = normalize(b.text);
+    if (b.x + b.w <= .45 && /^[\p{Script=Han}]{2,12}优惠(?:使用|可用)$/u.test(caption)) {
+      text = text.replace(caption, '');
+    }
+  }
+  if (/优惠|抵扣|折扣|减免|运费|满减|立减|折让|手续费/.test(text)) return false;
+  const prices = readings.filter(r => r.label === '单价' && r.y < (anchor?.y ?? paymentY));
+  const candidates = items.filter(b => b.x >= .24 && /^¥[\d,.]+(?:[×xX*][1Iil丨|]?)?$/.test(normalize(b.text)));
+  if (prices.length > 1 || candidates.length > 1) return false;
+  const item = candidates[0];
+  const boxed = item && cents(normalize(item.text).split(/[×xX*]/)[0]);
+  const price = row.unitPrice ? Math.round(row.unitPrice * 100) :
+    prices.length ? cents(prices[0].value) : item?.score >= .8 ? boxed : undefined;
+  if (!price) {
+    issues.add('missing_unit_price');
+    row.review = '未读清单件价格，无法核对被遮挡的实付款，请对照原图填写';
+    return false;
+  }
+  // There may be a dot with no decimal digits, a stray glyph after the
+  // decimals, or a split label. Never drop a visible digit or a minus sign.
+  const visible = text.match(/实付(?:款|金额)?:?\n?¥(\d{1,8}|\d{1,3}(?:,\d{3})+)(\.\d{0,2})?[^\d.,¥+\-\s万亿]{0,2}$/);
+  const shown = visible && cents(visible[1] + (visible[2] === '.' ? '' : visible[2] ?? ''));
+  const local = paid.length ? cents(paid[0].value) : undefined;
+  if ((visible && shown !== price) || (item && boxed !== price) ||
+      (prices.length && cents(prices[0].value) !== price) || (paid.length && local !== price)) {
+    issues.add('amount_conflict');
+    delete row.unitPrice;
+    row.review = '单价与实付款读数不一致，请核对支付凭证并填写实付';
+    return false;
+  }
+  if (!local || !visible) {
+    row.unitPrice = price / 100;
+    row.review = '实付款末位不清，已找到同一订单的单价，请核对后填写';
+    issues.add('missing_paid_read');
+    return false;
+  }
+  row.amount = local / 100;
+  delete row.unitPrice;
+  row.review = '实付款局部识别与单价一致，请核对金额和消费日期';
+  return true;
 }
 
 function completeList(layout: Layout, result: ReturnCapture, issues: Set<string>) {
@@ -182,20 +239,16 @@ function completeList(layout: Layout, result: ReturnCapture, issues: Set<string>
     if (!first) continue;
     const region = { top: Math.max(0, first.y - first.h), bottom: starts[row.position]?.y ?? 1 };
     row.region = region;
-    const local = layout.amounts?.filter(a => a.label === '实付款' && a.y >= first.y && a.y < region.bottom && a.score >= .8);
-    if (local?.length !== 1) continue;
-    if (!row.amount && row.unitPrice && row.orderKey && (!bands?.length || bands.length === headers.length)) {
+    const readings = layout.amounts?.filter(a => a.y >= first.y && a.y < region.bottom && a.score >= .8) ?? [];
+    if (!row.amount && row.orderKey && (!bands?.length || bands.length === headers.length)) {
       const header = headers[row.position - 1];
       const block = lines.slice(header.bodyStart, headers[row.position]?.start).join('\n');
       if (header.status !== '已完成' || headers.filter(h => h.id === header.id).length !== 1) continue;
-      const payment = obscuredPayment(block, row.unitPrice, local[0].value);
-      if (payment) {
-        row.amount = payment;
-        delete row.unitPrice;
-        row.review = '实付款小数位不清，局部识别与单价一致，请核对金额和消费日期';
-        recovered++;
-      }
-    } else if (row.amount && cents(local[0].value) !== Math.round(row.amount * 100)) {
+      const boxes = layout.boxes?.filter(b => b.y >= first.y && b.y < region.bottom) ?? [];
+      if (reviewListPayment(row, block, boxes, readings, issues)) recovered++;
+    }
+    const local = readings.filter(a => a.label === '实付款');
+    if (local.length === 1 && row.amount && cents(local[0].value) !== Math.round(row.amount * 100)) {
       row.amount = 0;
       delete row.unitPrice;
       row.review = '两次识别的实付款不同，请核对';

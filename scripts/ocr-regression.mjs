@@ -62,7 +62,9 @@ assert.deepEqual(list.transactions.map(row => row.position), [1, 3], 'Skip only 
 assert.notEqual(list.transactions[0].orderKey, list.transactions[1].orderKey, 'Distinct same-day orders');
 assert.ok(list.transactions.every(row => row.region?.bottom > row.region?.top), 'Locate order in source');
 
-const [long, clear, button] = await capture(['long-orders', 'orders-clear', 'orders-button'], 'plans');
+const [long, clear, ...obscured] = await capture([
+  'long-orders', 'orders-clear', 'orders-button', 'orders-button-promo', 'orders-button-quantity', 'orders-button-voucher',
+], 'plans');
 assert.equal(long.transactions.length, 18);
 assert.equal(new Set(long.transactions.map(t => t.orderKey)).size, 18);
 assert.ok(long.transactions.slice(0,17).every(t => t.amount === 126.50 && t.date === '2025-05-19'));
@@ -70,17 +72,22 @@ const last = long.transactions.at(-1);
 assert.ok(last.review && last.unitPrice === 11880 && last.amount === 0 && last.position === 18,
   'Never treat a unit price as payment when the final total is obscured');
 
-for (const page of [clear, button]) {
+for (const page of [clear, ...obscured]) {
   assert.deepEqual(page.transactions.map(row => row.position), [1, 2, 3, 4, 5], page.name);
   assert.deepEqual(page.transactions.map(row => row.amount), [126.50, 329.50, 126.50, 640, 9900], page.name);
   assert.deepEqual(page.transactions.map(row => row.date),
     ['2025-05-19', '2025-05-19', '2025-05-19', '2025-05-19', '2025-05-18'], 'Keep the date from each order');
   assert.equal(new Set(page.transactions.map(row => row.orderKey).filter(Boolean)).size, 5, 'Keep same-price orders distinct');
 }
-assert.deepEqual(button.transactions.map(row => row.orderKey), clear.transactions.map(row => row.orderKey));
 assert.ok(!clear.transactions.at(-1).review, 'An unobscured final payment should remain usable');
-assert.deepEqual(button.transactions.filter(row => row.review).map(row => row.position), [5],
-  'Require review for the partially covered final payment even after a matching local read');
+for (const page of obscured) {
+  assert.deepEqual(page.transactions.map(row => row.orderKey), clear.transactions.map(row => row.orderKey), page.name);
+  assert.deepEqual(page.transactions.filter(row => row.review).map(row => row.position), [5],
+    page.name + ' must require review of the partially covered final payment');
+  if (page.name === 'orders-button-voucher.png') {
+    assert.ok(page.event.regions >= 6, 'Read five payments and independently recheck the obscured order’s unit price');
+  }
+}
 
 const [receipts] = await capture(['receipts'], 'receipts');
 assert.deepEqual(summary(receipts), [['2025-05-20', 32950, '6666'], ['2025-05-19', 45678, '6666']],

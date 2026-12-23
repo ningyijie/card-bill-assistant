@@ -119,6 +119,57 @@ describe('预售订单局部实付复读', () => {
   const local = { label:'实付款', value:'￥9900', y:.9, score:.97 };
   const layout = { boxes:[box(.6)], amounts:[local] };
   const review = (tail: string, extra: Partial<Layout> = {}) => read('预售订单\n' + tail, { ...layout, ...extra });
+  const torn = last.replace('￥9,900 ×1','￥9900×|');
+  const summary = { ...box(.89), text:'共1件商品 实付款：￥9900.不' };
+  const item = { ...box(.8), text:'￥9900×|', score:.84 };
+  const price = { label:'单价', value:'￥9900.0', y:.81, score:.98 };
+  const missingItem = last.replace('￥9,900 ×1', '');
+
+  it('首轮没取到单价时，商品框或独立复读均可核对同一订单的金额', async () => {
+    for (const result of [
+      await review(torn, {boxes:[box(.6), item, summary]}),
+      await review(missingItem, {boxes:[box(.6), summary], amounts:[price, local]}),
+      await review(missingItem.replace('9900.不','9900.0↑不'), {amounts:[price, local]}),
+    ]) {
+      expect(result.first).toBe(0);
+      expect(result.page.transactions).toMatchObject([{
+        position:1, orderKey:orderKey('2025051800004321PO'), date:'2025-05-18',
+        amount:9900, review:expect.stringContaining('请核对'),
+      }]);
+      expect(result.reviewCount).toBe(1);
+      expect(result.issues).toEqual(['manual_review']);
+    }
+  });
+
+  it('只区分商品图上的宣传语，结算区文字、优惠金额和运费仍会阻止预填', async () => {
+    const promo = { ...box(.7), x:.07, w:.15, text:'可叠加官方优惠使用' };
+    const text = last.replace('￥9,900', promo.text + '\n￥9,900');
+    const boxes = [box(.6), promo, {...item, text:'￥9900.0'}, summary];
+    const result = await review(text, {boxes});
+    expect(result.first).toBe(0);
+    expect(result.page.transactions).toMatchObject([{amount:9900, review:expect.any(String)}]);
+    for (const extra of ['已优惠 5 元','运费 +￥5','减免5','×2','实付款￥10','共2件商品']) {
+      expect((await review(text.replace('共1件', extra + '\n共1件'), {boxes})).page.transactions[0].amount).toBe(0);
+    }
+    const misplaced = await review(text, {boxes:[box(.6), {...promo, x:.6}, item, summary]});
+    expect(misplaced.page.transactions[0].amount).toBe(0);
+  });
+
+  it('不借用相邻订单的数字，不把券面值或可疑的局部读数当实付', async () => {
+    for (const changed of [{...price, y:.5}, {...price, y:.93}, {...price, score:.7}, {...price, value:'￥1000'}]) {
+      const result = await review(missingItem, {boxes:[box(.6), summary], amounts:[local,changed]});
+      expect(result.page.transactions[0].amount).toBe(0);
+    }
+    const conflict = await review(torn, {boxes:[box(.6), item, summary], amounts:[local,{...price,value:'￥990'}]});
+    expect(conflict.issues).toContain('amount_conflict');
+    expect(conflict.page.transactions[0].amount).toBe(0);
+    expect(conflict.page.transactions[0].unitPrice).toBeUndefined();
+    const noUnit = await review(missingItem, {boxes:[box(.6),{...item, x:.06, w:.15, text:'￥9900'},summary]});
+    expect(noUnit.issues).toContain('missing_unit_price');
+    const noPayment = await review(torn, {boxes:[box(.6), item, summary], amounts:[price]});
+    expect(noPayment.issues).toContain('missing_paid_read');
+    expect(noPayment.page.transactions).toMatchObject([{amount:0, unitPrice:9900, review:expect.any(String)}]);
+  });
 
   it('同一单局部金额、单件价格和可见整数位一致时预填，保留强制核对', async () => {
     const first = '已完成 订单编号:2025051900001234PO\n商品甲\n实付款:￥5940\n';

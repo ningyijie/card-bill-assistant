@@ -84,7 +84,7 @@ def read_lines(boxes):
 
 
 def read_amount(patch, rec, alphabet, label):
-    """Validate a right-aligned amount twice, including its sign and currency."""
+    """Validate a monetary field twice, including its sign and currency."""
     # A lone zero often has no detection box. Locate red ink on the ORIGINAL
     # row, even if the label and the price were combined into one text box.
     ink = patch[:, :, 2].astype("int16") - patch[:, :, 0] > 45
@@ -100,9 +100,12 @@ def read_amount(patch, rec, alphabet, label):
     if bottom-top < 6 or right-left < bottom-top:
         return
     values = []
-    # Currency + one digit is particularly sensitive to a few pixels of
-    # margin. Only these small fields warrant a bounded extra pass.
     reads = [(1, "color"), (3, "blue")]
+    if label == "单价":
+        # Grayscale prices on compressed screenshots can lose a digit's
+        # confidence in the blue channel. Still require two agreeing reads.
+        reads.append((2, "color"))
+    # Currency + one digit is sensitive to a few pixels of margin.
     if label in ("待付款", "运费") and right-left < 4*(bottom-top):
         reads.extend([(0, "blue"), (0, "contrast"), (6, "blue"), (6, "color")])
         # A wide gap between the sign, currency and digit can make ￥ look
@@ -151,6 +154,80 @@ def amount_review(layout, source, rec, alphabet):
         if result:
             label = "实付款" if match[1].startswith("实付") else match[1]
             yield {"label": label, "value": result[0], "y": round(center, 6), "score": round(result[1], 4)}
+        remaining -= 1
+        if not remaining:
+            break
+
+
+def order_unit_review(layout, source, rec, alphabet, presale):
+    """Read the separate unit-price field only when a list total is damaged."""
+    h, w = source.shape[:2]
+    pad = round(.033*w)
+    if not 4 <= pad <= 240:
+        return
+
+    def center(box):
+        return box["y"] + box["h"] / 2
+
+    headers = [i for i, box in enumerate(layout) if re.search(r"订单(?:编号|号)", box["text"].replace(" ", ""))]
+    if not headers or len(headers) > 40 or (not presale and len(headers) < 2):
+        return
+    # A missing unit box can be located from the repeated layout only when
+    # the order headers have regular spacing. Do not bridge a missing header.
+    step = None
+    if len(headers) >= 3:
+        gaps = np.diff([center(layout[i]) * h for i in headers])
+        spacing = float(np.median(gaps))
+        if .36*w <= spacing <= .7*w and np.max(abs(gaps-spacing)) <= .12*spacing:
+            step = spacing
+
+    remaining = 8
+    for start, end in zip(headers, headers[1:] + [len(layout)]):
+        block = layout[start+1:end]
+        anchors = [b for b in block if "实付" in b["text"].replace(" ", "")]
+        if len(anchors) != 1:
+            continue
+        anchor = anchors[0]
+        paid = center(anchor)
+        # Labels, currency and digits can be separate boxes on the same row.
+        row = sorted((b for b in block if abs(center(b)-paid) <= max(anchor["h"], b["h"])*.84),
+                     key=lambda b: b["x"])
+        summary = "".join(b["text"] for b in row).replace(" ", "")
+        if (re.search(r"实付(?:款|金额)?[:：]?(?:[￥¥]|人民币|CNY)?\d+(?:,\d{3})*(?:\.\d{1,2})?元?[↑⬆⇧]?$", summary)
+                or re.search(r"共(?!1件)\d+件", summary)):
+            continue
+        above = [b for b in block if center(b) < paid - anchor["h"]]
+        quantities = [b for b in above if re.search(r"[×xX*]\s*\d+", b["text"])]
+        if quantities:
+            if len(quantities) != 1 or not re.search(r"[×xX*]\s*1$", quantities[0]["text"]):
+                continue
+        elif "共1件商品" not in summary:
+            continue
+        prices = [b for b in above if b["x"] >= .25 and re.fullmatch(r"[￥¥][\d.,]+", b["text"].replace(" ", ""))]
+        if len(prices) > 1:
+            continue
+        if prices:
+            box = prices[0]
+            if quantities and abs(center(quantities[0])-center(box))*h > pad:
+                continue
+            y = round(center(box)*h)
+            left, right = max(.255, box["x"]-.04), min(1., box["x"]+box["w"]+.04)
+        elif quantities and quantities[0]["x"] > .7 and re.fullmatch(r"[×xX*]\s*1", quantities[0]["text"]):
+            # Price column between the voucher thumbnail and quantity.
+            y = round(center(quantities[0])*h)
+            left, right = .26, .54
+        elif step and not quantities:
+            y = round(paid*h - .18*step)
+            left, right = .26, .54
+        else:
+            continue
+        if y-pad <= center(layout[start])*h or y+pad >= anchor["y"]*h:
+            continue
+        # read_amount requires two agreeing reads with a currency symbol.
+        # Keep this evidence separate from the payment, even if they agree.
+        result = read_amount(source[y-pad:y+pad+1, round(w*left):round(w*right)], rec, alphabet, "单价")
+        if result and result[0].startswith(("￥", "¥")):
+            yield {"label": "单价", "value": result[0], "y": round(y/h, 6), "score": round(result[1], 4)}
         remaining -= 1
         if not remaining:
             break
@@ -314,7 +391,10 @@ def recognize(data, compact=False, plans=False, bill_width=960, review=False):
               "amounts": list(amount_review(layout, source, rec, alphabet))}
     header = "\n".join(text.splitlines()[:6])
     period = re.search(r"20\d{2}[-./年](1[0-2]|0?[1-9])", header)
-    if plans and h >= 3*w and "预售订单" in header.replace(" ", ""):
+    presale = "预售订单" in header.replace(" ", "")
+    if plans and not re.search(r"订单(?:详情|信息)", text.replace(" ", "")):
+        output["amounts"].extend(order_unit_review(layout, source, rec, alphabet, presale))
+    if plans and h >= 3*w and presale:
         count = len(re.findall(r"订单(?:编号|号)", text.replace(" ", "")))
         output["bands"], output["bandRegions"] = order_bands(source, rec, alphabet, count)
     elif not plans and period and "中信" in header and h >= 3*w:

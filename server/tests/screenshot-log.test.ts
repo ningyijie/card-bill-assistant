@@ -26,13 +26,13 @@ describe('截图识别日志', () => {
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       const input = { batch: '1234abcd', status: 'review' as const, purpose: 'receipts' as const,
-        issues: ['unmatched', 'private'], reason: '识别超过 30 秒，private', engine: 'private',
+        issues: ['unmatched', 'missing_unit_price', 'missing_paid_read', 'private'], reason: '识别超过 30 秒，private', engine: 'private',
         name: 'private.jpg', format: 'private', model: 'private', text: 'private', amount: 4951 };
       recordBillEvent(503, input);
       recordBillEvent(503, { ...input, batch: 'private' });
       expect(log).toHaveBeenCalledTimes(1);
       const events = recentBillEvents(503);
-      expect(events).toMatchObject([{ reason: '识别超过 30 秒', issues: ['unmatched'] }]);
+      expect(events).toMatchObject([{ reason: '识别超过 30 秒', issues: ['unmatched', 'missing_unit_price', 'missing_paid_read'] }]);
       expect(JSON.stringify([log.mock.calls, events])).not.toMatch(/private|4951/);
     } finally { log.mockRestore(); }
   });
