@@ -8,7 +8,8 @@ import { readCardProfile } from './rules';
 import { cardIssuerKey } from './card-product-name';
 import { findCardProduct } from './card-product-sources';
 import { visibleOfficialProfile } from './official-card-sync';
-import { customReward, inNewCustomerPeriod, upGroup, yue, type Tx } from './portfolio-engine';
+import { customReward, customTarget, inNewCustomerPeriod, upGroup, yue, type Tx } from './portfolio-engine';
+import { spendTarget, upTargets, yueTargets, type Goal } from './reward-targets';
 import { holderKey, rewardConditions } from './reward-conditions';
 import { emptyBook, lastPersonalMonth, loadBooks, parameters, services } from './portfolio-store';
 
@@ -21,7 +22,7 @@ const guides: Record<string, string> = {
   'hxb-safari':
     '华彩生活 → 高端专区 → Safari 卡预约。机场和高铁共享额度。核对首年优惠、积分抵扣期限及境外返现报名状态。',
   'czb-tourism': '笔数和返现金额分别统计，微信、支付宝合格消费累计 1%，次月 10 日核对领取。与红利卡共用上限。',
-  'czb-ces': '2026 年 9 月起指定渠道 15 元积 1 里程，月限 2,000，2026 年全年限 40,000。请先核对计里程渠道。',
+  'czb-ces': '2026 年 9 月起指定渠道 15 元积 1 里程，月限 2,000。2026 年限 40,000，2027 年起年限 20,000。请核对计里程渠道。',
   'abc-airline': '请在掌银核实航司、卡等级和快捷支付报名状态。每月 5 日、20 日核对里程自动转换及余分。',
   'abc-zunran': '主卡积分抵年费根据卡组织区分，银联、Visa、万事达与美国运通不同，请在掌银核对。',
   'cib-travel': '指定时间进件核发的 900 元层级主卡，核卡月起 12 个自然月内线上消费满 8 万元可减免年费，需核对资格。',
@@ -46,6 +47,9 @@ type Line = {
   warn: number;
   unknown: boolean;
   annual?: boolean;
+  goal?: Goal;
+  reference?: boolean;
+  reviewId?: number;
 };
 const money = (n: number) => Math.round(n * 100) / 100;
 const sum = (rs: Tx[]) =>
@@ -153,7 +157,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
         ...line,
         key: uid,
         ids: members.map((m) => m.id),
-        alert: p.alert,
+        alert: !line.reference && p.alert,
         warn: p.warn,
         unknown: !tx.some((t) => t.cents > 0),
       });
@@ -169,9 +173,19 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
         const missing = [!p.limit && '固定额度', !p.birthday && '生日月',
           !p.assets && !inNewCustomerPeriod(p, month) && '日均资产档'].filter(Boolean);
         needs.push('待核对 · ' + missing.join('、'));
+        if (!plan) {
+          const sample = members.find(m => m.p.limit) ?? c;
+          add('yue', members, tx, {
+            name: '悦卡奖励积分', unit: '分', amount: sum(tx), earned: 0, delta: 0, cap: 0,
+            reference: true, goal: yueTargets(tx, sample.p, month), reviewId: sample.id,
+            url: 'https://creditcard.ecitic.com/h5/info/220510/index.html',
+            detail: '按计积分交易估算，封顶后仍有基础分。',
+          });
+        }
       } else
         add('yue', members, tx, {
           name: '悦卡奖励积分',
+          goal: yueTargets(tx, settings, month),
           unit: '分',
           earned: a.earned,
           cap: a.cap,
@@ -187,8 +201,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
             a.base +
             ' 分 · 合计 ' +
             a.total +
-            ' 分 · ' +
-            (a.gap ? '距封顶约 ¥' + a.gap : '后续仅享基础 1 倍'),
+            ' 分' + (a.gap ? '' : ' · 后续仅享基础 1 倍'),
         });
     }
     if (bank === '中信银行' && month >= '2026-06' && month <= '2026-12') {
@@ -200,6 +213,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       if (members.some((m) => m.id === id))
         add('365', members, tx, {
           name: '精彩365 · 主卡客户合计',
+          goal: spendTarget(9999, value),
           unit: '档',
           earned,
           cap: 3,
@@ -215,10 +229,17 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
     }
     if (product?.id === 'hxb-up') {
       const members = family.filter((h) => h.product?.id === 'hxb-up');
-      if (members.some((m) => !m.tier))
+      const tx = monthly.filter((t) => members.some((m) => m.id === t.id));
+      const pending = members.find(m => !m.tier);
+      if (pending) {
         needs.push('待核对 UP 等级 · ' + members.filter(m => !m.tier).map(m => m.label).join('、'));
-      else {
-        const tx = monthly.filter((t) => members.some((m) => m.id === t.id));
+        if (!plan) add('up', members, tx, {
+          name: 'UP 成长金', unit: 'UP金', earned: 0, cap: 0, delta: 0, reference: true, reviewId: pending.id,
+          amount: sum(tx.filter(t => ['微信', '支付宝', '云闪付'].includes(t.channel ?? ''))),
+          goal: upTargets(members, tx), url: product.url,
+          detail: '合计 ' + tx.filter(t => t.cents > 0).length + '/10 笔 · 满 10 笔后次月可兑换',
+        });
+      } else {
         const tiers = members.map((m) => ({ id: m.id, white: m.tier === 'white' }));
         const a = upGroup(tiers, tx);
         const best = members
@@ -227,6 +248,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
           .sort((x, y) => y.delta - x.delta)[0];
         add('up', members, tx, {
           name: 'UP 成长金',
+          goal: upTargets(members, tx),
           unit: 'UP金',
           earned: a.earned,
           cap: a.cap,
@@ -257,6 +279,8 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       const earned = Math.min(cap, money(spend / 100));
       add('tourism', members, tx, {
         name: '文旅 / 红利立减金',
+        goal: { ...spendTarget(cap * 100, spend), note: '每月共享 100 元上限，分期达标当月 200 元。对应渠道消费约 10,000 / 20,000 元。',
+          switchHint: '立减金已达共享上限，核对各卡兑换笔数后可换卡。' },
         unit: '元',
         amount: spend,
         earned,
@@ -265,9 +289,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
         delta: ['微信', '支付宝'].includes(channel) ? money(Math.min(cap, money((spend + plan) / 100)) - earned) : 0,
         url: 'https://www.czbank.com/cn/pub_info/important_notice/202511/t20251114_128066.shtml',
         detail:
-          '微信、支付宝 1% · 距封顶 ¥' +
-          money(Math.max(0, cap * 100 - spend)) +
-          ' · 兑换资格逐卡核对（激活首月例外）' +
+          '微信、支付宝 1% · 兑换资格逐卡核对（激活首月例外）' +
           members
             .map(
               (m) => ' ' + m.label.slice(-4) + ' ' + tx.filter((t) => t.id === m.id && t.cents > 0).length + '/10 笔',
@@ -276,8 +298,15 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       });
     }
     if (product?.id === 'czb-ces' && month >= '2026-09') {
-      if (!p.milesChannel) needs.push('请确认东航里程适用的支付渠道');
-      else {
+      const yearCap = month.startsWith('2026') ? 40000 : 20000;
+      if (!p.milesChannel) {
+        needs.push('请确认东航里程适用的支付渠道');
+        if (!plan) add('miles', [c], [], {
+          name: '东方万里行', unit: '里程', earned: 0, cap: 2000, amount: 0, delta: 0,
+          reference: true, reviewId: id, url: product.url, goal: { target: 30000 },
+          detail: '指定渠道 15 元积 1 里程，月限 2,000，年限 ' + yearCap + '。确认渠道后按年度剩余额度试算。',
+        });
+      } else {
         const members = family.filter((m) => m.product?.id === product.id && m.p.milesChannel);
         const tx = all.filter((t) => members.some((m) => m.id === t.id && t.channel === m.p.milesChannel));
         const miles = (v: number) => Math.min(2000, Math.floor(v / 15));
@@ -288,10 +317,11 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
         }).reduce((a, b) => a + b, 0);
         const current = tx.filter((t) => t.day.startsWith(month)),
           amount = sum(current);
-        const cap = month.startsWith('2026') ? Math.max(0, Math.min(2000, 40000 - prior)) : 2000;
+        const cap = Math.max(0, Math.min(2000, yearCap - prior));
         const earned = Math.min(cap, miles(amount));
         add('miles', members, current, {
           name: '东方万里行',
+          goal: { ...spendTarget(cap * 15, amount), switchHint: '里程已达上限，可换用其他卡。' },
           amount,
           earned,
           cap,
@@ -303,7 +333,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
           detail:
             '指定渠道 15:1 · 仅按已确认渠道估算 · 年内约 ' +
             (prior + earned) +
-            (month.startsWith('2026') ? ' / 40,000' : '，年限额待核对'),
+            ' / ' + yearCap,
         });
       }
     }
@@ -314,8 +344,12 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       const tx = (year ? all : monthly).filter((t) => members.some((m) => m.id === t.id));
       const a = customReward(tx, r),
         b = customReward([...tx, planned], r);
+      const target = customTarget(r);
       add('extra' + key, members, tx, {
         name: r.name,
+        goal: { ...(target != null ? spendTarget(target, a.amount) : {}),
+          countLeft: Math.max(0, r.count - a.count),
+          note: '自定义 · 每元 ' + r.rate + r.unit + r.tiers.map(s => '，超过 ' + s.from + ' 元部分每元 ' + s.rate + r.unit).join('') },
         amount: a.amount,
         earned: a.earned,
         cap: r.cap,
@@ -330,9 +364,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
           ' · ' +
           a.count +
           ' 笔 · ' +
-          (a.qualified
-            ? '已满足门槛'
-            : '还差 ' + Math.max(0, r.count - a.count) + ' 笔、¥' + money(Math.max(0, r.minimum - a.amount))),
+          (a.qualified ? '已满足门槛' : '最低消费 ' + r.minimum + ' 元，至少 ' + r.count + ' 笔'),
       });
     }
     if (
@@ -383,6 +415,8 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
         amount: sum(monthly.filter((t) => ids.includes(t.id) && t.channel === channel)),
         earned,
         cap: r.limit,
+        goal: { target: Math.ceil(r.limit * 100 / Math.round(r.rate * 100)), gap: r.gap ?? undefined,
+          switchHint: '该渠道积分已达上限，可换用其他银行或渠道。' },
         unit: '分',
         delta: Math.min(
           r.limit - earned,
@@ -401,7 +435,7 @@ export async function portfolioReminders(now = today()) {
   const month = periodOf(now);
   const { cards, lines } = await portfolio(month, 0, '', now);
   const events = lines.flatMap((l) => {
-    if (!l.alert || l.unknown || !l.cap || l.earned * 100 < l.warn * l.cap) return [];
+    if (l.reference || !l.alert || l.unknown || !l.cap || l.earned * 100 < l.warn * l.cap) return [];
     const full = l.earned >= l.cap;
     return [
       {
@@ -423,7 +457,9 @@ export async function portfolioReminders(now = today()) {
           l.cap +
           l.unit +
           ' · ' +
-          l.detail,
+          l.detail +
+          (full ? '\n' + (l.goal?.switchHint ?? '此项奖励已封顶，后续消费可考虑换卡。')
+            : l.goal?.gap != null ? '\n距封顶约 ¥' + l.goal.gap : ''),
       },
     ];
   });

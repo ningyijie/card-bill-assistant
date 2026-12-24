@@ -103,39 +103,63 @@ export function customReward(rows: Tx[], rule: Extra) {
   );
   const count = eligible.filter((t) => t.cents > 0).length;
   const amount = net(eligible);
-  const total = stepped(amount, [{ from: 0, rate: rule.rate }, ...rule.tiers]);
   const qualified = count >= rule.count && amount >= rule.minimum;
   return {
     amount,
     count,
     qualified,
-    earned: qualified
-      ? Math.min(rule.cap, rule.unit === '积分' || rule.unit === '里程' ? Math.floor(total) : round(total))
-      : 0,
+    earned: qualified ? cappedReward(amount, rule) : 0,
   };
+}
+function cappedReward(amount: number, rule: Extra) {
+  const total = stepped(amount, [{ from: 0, rate: rule.rate }, ...rule.tiers]);
+  return Math.min(rule.cap, rule.unit === '积分' || rule.unit === '里程' ? Math.floor(total) : round(total));
+}
+
+// 按分反推最低消费，沿用实际试算的分段和取整方式。笔数条件另外展示。
+export function customTarget(rule: Extra) {
+  let lo = 0, hi = 100;
+  const enough = (cents: number) => cents / 100 >= rule.minimum && cappedReward(cents / 100, rule) >= rule.cap;
+  while (!enough(hi)) {
+    hi *= 2;
+    if (!Number.isSafeInteger(hi)) return undefined;
+  }
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (enough(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo / 100;
 }
 export function upGroup(cards: { id: number; white: boolean }[], rows: Tx[]) {
   let count = 0;
   let spend = 0;
   let earned = 0;
+  const available: { rate: number; remaining: number }[] = [];
   for (const card of cards) {
     const own = rows.filter((t) => t.id === card.id);
     count += own.filter((t) => t.cents > 0).length;
     const paid = own.filter((t) => ['微信', '支付宝', '云闪付'].includes(t.channel ?? ''));
     spend += net(paid);
-    earned += Math.min(
-      card.white ? 20000 : 10000,
-      Math.max(
-        0,
-        paid.reduce((a, t) => a + Math.trunc(t.cents / (card.white ? 100 : 200)), 0),
-      ),
-    );
+    const limit = card.white ? 20000 : 10000;
+    const rate = card.white ? 1 : 2;
+    const accrued = Math.min(limit, Math.max(0, paid.reduce((a, t) => a + Math.trunc(t.cents / (rate * 100)), 0)));
+    earned += accrued;
+    available.push({ rate, remaining: limit - accrued });
   }
   const cap = Math.min(
     200,
     cards.reduce((a, c) => a + (c.white ? 200 : 100), 0),
   );
-  return { amount: round(spend), count, cap, earned: Math.min(cap, earned / 100), redeem: cap / 2 };
+  // 先用白金卡的可累计空间，再用金卡，兼顾单卡与客户上限。
+  let left = Math.max(0, cap * 100 - earned);
+  let gap = 0;
+  for (const card of available.sort((a, b) => a.rate - b.rate)) {
+    const use = Math.min(left, card.remaining);
+    gap += use * card.rate;
+    left -= use;
+  }
+  return { amount: round(spend), count, cap, earned: Math.min(cap, earned / 100), redeem: cap / 2, gap };
 }
 
 export const quota = z

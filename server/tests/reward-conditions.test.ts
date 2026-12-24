@@ -94,7 +94,7 @@ it('保存后老卡、新增卡复用，不使用未来信息，不覆盖 UP 手
     db.card.findMany.mockResolvedValueOnce([{ ...card, holderName: '乙丙' }]);
     const reassigned = await portfolio('2027-01', 0, '', fromYmd('2027-01-03'));
     expect(reassigned.cards[0].p).toEqual({ ...base, installment: false });
-    expect(reassigned.lines.some(l => l.name === '悦卡奖励积分')).toBe(false);
+    expect(reassigned.lines.find(l => l.name === '悦卡奖励积分')).toMatchObject({ reference: true, alert: false });
     db.card.findMany.mockResolvedValueOnce([{ ...card, holderName: '张*三' }, { ...card, id: 2, holderName: '张*三' }]);
     const masked = await portfolio('2026-12', 0, '', fromYmd(date));
     expect(masked.lines.filter(l => l.name.startsWith('精彩365')).map(l => l.ids)).toEqual([[1], [2]]);

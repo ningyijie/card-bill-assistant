@@ -158,3 +158,39 @@ details[open] > .wl-title .anticon:last-child { transform:rotate(90deg); }
   .wl-personal input { font-size: max(16px, var(--ant-font-size)); }
   .wl-personal input[type=date] { min-width: 0; width: 100%; appearance: none; }
 }
+
+.wl-target, .wl-no-target {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--primary-soft);
+}
+.wl-target > div { display: grid; font-variant-numeric: tabular-nums; }
+.wl-target b { color: var(--primary); font-size: var(--ant-font-size-lg); }
+.wl-scenarios { display: grid; gap: 4px; margin: 6px 0; font-variant-numeric: tabular-nums; }
+.wl-scenarios > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  font-size: var(--ant-font-size-sm);
+}
+.wl-scenarios[data-month=true] > div { grid-template-columns: 1fr 1fr 1fr; }
+.wl-scenarios > div > :not(:first-child) { display: grid; text-align: center; }
+.wl-scenarios button {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  padding: 5px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.wl-scenarios button[aria-pressed=true] {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: var(--primary);
+}

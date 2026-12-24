@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Alert, Button, Empty, Flex, Form, Input, InputNumber, Modal, Popconfirm, Select, Spin, Switch } from 'antd';
 import { api } from '../../api/client';
 import { useDataChanged } from '../../lib/dataChanged';
-import { label, type ChannelRule, type PointGroup, type Rule } from '../offers/ChannelPoints';
+import { channelTarget, label, type ChannelRule, type PointGroup, type Rule } from '../offers/ChannelPoints';
 
 type Group = Pick<PointGroup, 'bank' | 'cards'> & { channels: ChannelRule[] };
 
@@ -56,9 +56,10 @@ function PointEditor({ group, channel, close, refresh }: {
             <Form.Item name="notify" valuePropName="checked" noStyle><Switch aria-label="渠道积分提醒" /></Form.Item>
           </Flex>
           <Form.Item noStyle shouldUpdate>{({ getFieldsValue }) => {
-            const { limit, warnAt, notify } = getFieldsValue();
+            const rule = getFieldsValue();
+            const { limit, rate, warnAt, notify } = rule;
             const threshold = Math.ceil(limit * warnAt / 100);
-            return <div className="bp-note">{!notify ? '此渠道不发送预警和封顶提醒。' :
+            return <div className="bp-note">{limit > 0 && rate >= 0.01 && <div>{channelTarget(rule)} · 按渠道合格消费估算</div>}{!notify ? '此渠道不发送预警和封顶提醒。' :
               !limit || !warnAt ? '填写上限和比例后可预览提醒时间。' :
               (threshold < limit ? '累计 ' + fmt(threshold) + ' 分预警，' : '仅在') + fmt(limit) + ' 分提醒封顶。'}</div>;
           }}</Form.Item>
@@ -150,7 +151,7 @@ export function BankPointRules() {
           <div className="bp-name"><strong>{row.channel}</strong>
             <span>{row.custom ? '自定义' : group.bank === '建设银行' ? '参考值' : '默认'}</span>
           </div>
-          <div className="bp-amount"><strong>{fmt(row.limit)}</strong> 分/月</div>
+          <div className="bp-amount"><strong>{fmt(row.limit)}</strong> 分/月<div className="bp-note">{channelTarget(row)}</div></div>
           <div className="bp-detail">每元 {row.rate} 分 · {row.notify ? row.warnAt === 100 ? '仅封顶提醒' : row.warnAt + '% 预警，封顶提醒' : '提醒已关'}</div>
           <Button aria-label={'调整' + row.channel + '上限'} onClick={() => choose(id, row.channel)}>调整</Button>
         </div>)}

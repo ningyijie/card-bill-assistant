@@ -6,6 +6,7 @@ import { api } from '../api/client';
 import { useResource } from '../lib/useResource';
 import { useDataChanged } from '../lib/dataChanged';
 import { RewardConditions } from './RewardConditions';
+import { RewardTarget, type RewardProgress } from './RewardTarget';
 import './wallet.css';
 
 type Service = {
@@ -43,16 +44,10 @@ type Card = {
   assets: Record<string, { name: string; balance: number; expires?: string }>;
   rules: Record<string, { name: string; rate: number; cap: number; unit: string; starts: string; ends?: string }>;
 };
-type Line = {
+type Line = RewardProgress & {
   key: string;
   ids: number[];
-  name: string;
-  amount: number;
-  earned: number;
-  cap: number;
   delta: number;
-  unit: string;
-  unknown: boolean;
   detail: string;
   date?: string;
   url?: string;
@@ -287,9 +282,11 @@ export function Wallet({
   cardId,
   month,
   expanded,
+  current = true,
   onCard,
 }: {
   expanded?: boolean;
+  current?: boolean;
   onCard?: (id: number) => void;
   mode: 'rules' | 'rights' | 'advice' | 'progress';
   cardId?: number;
@@ -357,12 +354,14 @@ export function Wallet({
           .toLowerCase()
           .includes(term.toLowerCase())),
   );
-  const all = lines.filter((l) => !id || l.ids.includes(id));
+  const all = lines.filter((l) => (!id || l.ids.includes(id)) && !(advice && l.reference));
   const worth = (l: Line) => (l.unit === '元' ? l.delta : l.worth != null ? (l.delta * l.worth) / 1000 : undefined);
   const ranked = [...all].sort((a, b) =>
     plan
       ? Number(b.delta > 0) - Number(a.delta > 0) || (worth(b) ?? -1) - (worth(a) ?? -1)
-      : Number(a.earned >= a.cap) - Number(b.earned >= b.cap) || Number(a.unknown) - Number(b.unknown),
+      : (rules ? Number(!!b.reference) - Number(!!a.reference) : 0) ||
+        Number(!a.reference && a.earned >= a.cap) - Number(!b.reference && b.earned >= b.cap) ||
+        Number(a.unknown) - Number(b.unknown),
   );
   const remove = (c: Card, kind: string, key: string) => (
     <Popconfirm title="确定移除这项记录？" onConfirm={() => save(c.id, { action: 'remove', kind, key })}>
@@ -466,7 +465,7 @@ export function Wallet({
           </small>
           <div className="wl-grid wl-rewards">
             {(preview ? ranked.slice(0, 2) : ranked).map((l) => (
-              <article key={l.key} data-done={!l.unknown && l.earned >= l.cap}>
+              <article key={l.key} data-done={!l.reference && !l.unknown && l.earned >= l.cap}>
                 {!rules && <small>
                   {cards
                     .filter((c) => l.ids.includes(c.id))
@@ -479,17 +478,7 @@ export function Wallet({
                     预计增加 {fmt(l.delta)} {l.unit} {l.unit !== '元' && worth(l) != null ? '≈ ¥' + fmt(worth(l)!) : ''}
                   </strong>
                 )}
-                <div className="wl-numbers">
-                  {l.unknown ? (
-                    '暂无消费明细'
-                  ) : (
-                    <>
-                      <span>消费 ¥{fmt(l.amount)}</span><b>{fmt(l.earned)} / {fmt(l.cap)} {l.unit}</b>
-                    </>
-                  )}
-                  {!l.unknown && l.earned >= l.cap && <Tag>已封顶</Tag>}
-                </div>
-                <progress max={l.cap || 1} value={l.earned} />
+                <RewardTarget line={l} rules={rules} current={current} />
                 <small>
                   {l.detail}
                   {l.date ? ' · ' + l.date : ''}
@@ -500,11 +489,20 @@ export function Wallet({
                       规则原文
                     </a>
                   )}
-                  {!rules && <Link to={'/cards?tab=points&cardId=' + l.ids[0]}>核对条件</Link>}
+                  {rules && l.reference && l.reviewId === id && filtered[0] &&
+                    <Button type="link" size="small" onClick={() => set({ c: filtered[0], action: 'personal' })}>补全个人条件</Button>}
+                  {(!rules || (l.reviewId && l.reviewId !== id)) &&
+                    <Link to={'/cards?tab=points&cardId=' + (l.reviewId ?? id ?? l.ids[0])}>
+                      {rules ? '前往待核对卡片' : '核对条件'}
+                    </Link>}
                 </Flex>
               </article>
             ))}
           </div>
+          {rules && !all.length && <div className="wl-no-target">
+            <b>尚无可计算的专属封顶金额</b>
+            <small>可在下方查看渠道上限，或按银行条款添加奖励倍率和上限。保存后自动计算封顶金额和消费进度。</small>
+          </div>}
           {advice && !plan && ranked.length > 2 && <Button type="text" onClick={() => expand(!showAll)}>
             {showAll ? '收起其他奖励' : '查看全部 ' + ranked.length + ' 项奖励'}
           </Button>}

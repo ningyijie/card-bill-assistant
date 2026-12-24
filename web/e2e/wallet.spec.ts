@@ -198,3 +198,49 @@ test('首次核对时慢账单保留手填额度，未确认新户前仍需资�
   await expect(modal).toBeHidden();
   expect(saves).toEqual([{ ...card.p, limit: 36500, approved: '2026-12-01' }]);
 });
+
+for (const width of [375, 1440]) test('资料未齐时显示参考档，切换不保存，确认后仅展示实际进度 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width, height: 900 });
+  const c = {
+    id: 5, code: 'citic-yue', label: '中信银行 · 悦卡白金卡 1234', status: 'ready', title: '中信银行悦卡信用卡',
+    p: { alert: true, warn: 90 }, needs: ['待核对 · 固定额度、生日月、日均资产档'],
+    references: [], assets: {}, rules: {}, services: [], guide: '按自然月分段计分。奖励次月底前补入，封顶后仍有基础分。',
+  };
+  const values = [32858, 28572, 71667, 66667, 207500, 200000];
+  const scenarios = values.map((target, i) => ({
+    label: ['超过20万', '超过5万至20万', '不超过5万'][Math.floor(i / 2)],
+    rate: ['4 / 6 / 8', '8', '2 / 3 / 4', '4', '1 / 1.5 / 2', '2'][i],
+    cap: 200000, earned: [145000,175000,62500,75000,17500,25000][i], target, gap: target - 25000,
+  }));
+  let reference = true;
+  let writes = 0;
+  await page.route('**/api/offers/channel-points', r => r.fulfill({ json: { channels: [], groups: [] } }));
+  await page.route('**/api/offers/portfolio**', route => {
+    if (route.request().method() !== 'GET') writes++;
+    const line = { key: 'yue', ids: [5], name: '悦卡奖励积分', unit: '分', amount: 25000,
+      reference, earned: reference ? 0 : 200000, cap: reference ? 0 : 200000,
+      url: 'https://creditcard.ecitic.com/h5/info/220510/index.html',
+      detail: '按计积分交易估算，封顶后仍有基础分。',
+      goal: { scenarios, target: reference ? undefined : 25000, gap: reference ? undefined : 0,
+        basis: '假设固定额度 ≥ ¥25,000',
+        note: '奖励上限为固定额度的 8 倍，最高 20 万分。普通月按 5,000、10,000 元分段，生日月统一倍率。新户前三个自然月按最高资产档。金额按整元估算。' } };
+    return route.fulfill({ json: { cards: [c], lines: [line], channels: [], date: '2026-12-22' } });
+  });
+  await page.goto('/cards?tab=points&cardId=5');
+  await expect(page.locator('.wl-target')).toContainText('¥32,858');
+  await expect(page.locator('.wl-target')).toContainText('¥7,858');
+  await expect(page.locator('.wl-scenarios button')).toHaveCount(6);
+  await page.screenshot({ path: info.outputPath('targets-' + width + '.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '超过20万生日月 ¥28,572' }).click();
+  await expect(page.locator('.wl-target')).toContainText('¥3,572');
+  await expect(page.locator('.wl-numbers')).toContainText('175,000');
+  expect(writes).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  reference = false;
+  c.needs = [];
+  await page.reload();
+  await expect(page.getByText('已封顶', { exact: true })).toBeVisible();
+  await expect(page.getByText(/后续消费可考虑换卡/)).toBeVisible();
+  await expect(page.getByText('参考试算')).toHaveCount(0);
+});

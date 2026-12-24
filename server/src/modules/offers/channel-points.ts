@@ -93,7 +93,9 @@ function estimate(bank: string, rule: Rule, cents: number[]) {
   const earned = hasSpend ? Math.max(0, Math.min(rule.limit, total)) : null;
   const remaining = earned === null ? null : rule.limit - earned;
   const stage = earned === null ? null : earned >= rule.limit ? 'full' : earned * 100 >= rule.limit * rule.warnAt ? 'near' : 'open';
-  return { earned, remaining, stage };
+  const amount = hasSpend ? Math.max(0, cents.reduce((sum, n) => sum + n, 0)) / 100 : null;
+  const gap = remaining === null ? null : Math.ceil(remaining * 100 / rate);
+  return { earned, remaining, stage, amount, gap };
 }
 
 export async function loadPointRules() {
@@ -119,6 +121,7 @@ export async function loadChannelPoints(month: string, now = today()) {
   const entries = byCard.size ? await prisma.billTransaction.findMany({
     where: { cardId: { in: [...byCard.keys()] }, currency: 'CNY',
       transactionDate: { gte: fromYmd(month + '-01'), lt: addDays(fromYmd(last), 1) },
+      screenshotExcluded: false,
       OR: [{ billId: { not: null } }, { statementMailLog: { bills: { some: {} } } }, unbilledScreenshotFilter] },
     select: { cardId: true, description: true, amount: true },
   }) : [];
@@ -151,7 +154,7 @@ export async function collectPointReminders(now = today()) {
       title: `${bank}${label} · ${row.channel}积分${full ? '预计已封顶' : '接近上限'}`,
       body: `${Number(month.slice(5))}月账单估算 ${row.earned} / ${row.limit} 分（${Math.floor(row.earned * 100 / row.limit)}%）\n` + (full
         ? '本月该渠道后续消费可能不再累积此项积分，可换其他银行或支付渠道。同组换卡不重置上限。'
-        : `距上限还差 ${row.remaining} 分，下次支付前请核对银行积分。`),
+        : `距上限还差 ${row.remaining} 分，约合 ¥${row.gap} 渠道消费，下次支付前请核对银行积分。`),
     }];
   }));
 }

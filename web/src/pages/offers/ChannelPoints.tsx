@@ -6,11 +6,13 @@ import { cardDisplayLabel, withCardNickname } from '../../lib/cardDisplay';
 export type Rule = { limit: number; rate: number; warnAt: number; notify: boolean };
 export type ChannelRule = Rule & { channel: string; custom: boolean; preset: boolean };
 type Channel = ChannelRule & { earned: number | null;
+  amount?: number | null; gap?: number | null;
   remaining: number | null; stage: 'full' | 'near' | 'open' | null };
 export type PointGroup = { bank: string; cards: { id: number; bankName: string; displayLast4: string; nickname: string | null }[];
   channels: Channel[] };
 
 const fmt = (n: number) => n.toLocaleString('zh-CN');
+export const channelTarget = (rule: Rule) => '封顶约 ¥' + fmt(Math.ceil(rule.limit * 100 / Math.round(rule.rate * 100)));
 export const label = ({ bank, cards }: Pick<PointGroup, 'bank' | 'cards'>) => cards.length === 1 ? cardDisplayLabel(cards[0])
   : bank + ' · ' + cards.map((card) => withCardNickname(card.displayLast4, card.nickname)).join('、') + ' 合计';
 
@@ -46,7 +48,10 @@ export function ChannelPoints({ groups, channels, current, focus = false }: {
         {current && stage === 'full' && <div>建议换其他银行或支付渠道，同组换卡不重置上限。</div>}
         <div className="monthly-secondary">{label(group)}
           {group.bank === '建设银行' && channel === '微信' && !row.custom && ' · 个人参考上限'}
+          {' · ' + channelTarget(row)}
         </div>
+        {row.amount != null && <div>本月渠道消费 ¥{fmt(row.amount)}
+          {row.gap != null && row.gap > 0 && <strong> · 还差约 ¥{fmt(row.gap)}</strong>}</div>}
         {earned === null ? <span>暂无明细 · 上限 {fmt(limit)} 分</span> : <div className="monthly-spend" data-stage={stage}>
           <Flex wrap justify="space-between" gap={4}>
             <span>估算 {fmt(earned)} / {fmt(limit)} 分</span>

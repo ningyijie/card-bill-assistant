@@ -198,7 +198,8 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
     {loading && !data && <Spin />}
     {error && <Alert type="error" title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
     {data && <>
-      {pane !== 'savings' && <Wallet key={scope + pane} expanded={search.get('focus') === 'wallet'} mode={pane} cardId={cardId} month={month} />}
+      {pane !== 'savings' && <Wallet key={scope + pane} expanded={search.get('focus') === 'wallet' || filter === '积分'}
+        current={month === thisMonth} mode={pane} cardId={cardId} month={month} />}
       {pane === 'advice' && open ? <Advice goals={goals} benefits={benefits} points={pointGroups} today={today} open={open} /> : pane === 'savings' ? <>
         {(estimates.length > 0 || (month === today.slice(0, 7) && claimed.length > 0)) && <div className="monthly-panel">
           <strong>权益参考 · 不参与实省合计</strong>

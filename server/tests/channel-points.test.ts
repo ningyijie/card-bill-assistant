@@ -36,7 +36,7 @@ it('华夏同持卡人合计，逐笔取整扣回退款，UP、他人、还款�
   expect(groups).toHaveLength(3);
   expect(groups[0].channels).toHaveLength(10);
   expect(groups[0].channels).toMatchObject(expect.arrayContaining([
-    expect.objectContaining({ channel: '微信', earned: 18000, remaining: 2000, stage: 'near' }),
+    expect.objectContaining({ channel: '微信', earned: 18000, remaining: 2000, amount: 18001, gap: 2000, stage: 'near' }),
     expect.objectContaining({ channel: '支付宝', earned: 300, stage: 'open' }),
     expect.objectContaining({ channel: '美团', earned: null, stage: null }),
   ]));

@@ -89,7 +89,7 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
       { ...rule, limit: 10000, earned: 10000, remaining: 0, stage: 'full' },
     ] },
     { bank: cards[1].bankName, cards: cards.slice(1), channels: [
-      { ...rule, earned: 18500, remaining: 1500, stage: 'near' },
+      { ...rule, earned: 18500, remaining: 1500, amount: 18500.8, gap: 1500, stage: 'near' },
       { ...rule, channel: '支付宝', earned: 4000, remaining: 16000, stage: 'open' },
       { ...rule, channel: '京东', earned: null, remaining: null, stage: null },
     ] },
@@ -104,6 +104,8 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
   const panel = page.getByRole('region', { name: '渠道积分' });
   await expect(panel.getByRole('article')).toHaveCount(3);
   await expect(panel.getByRole('article').first()).toContainText('预计封顶');
+  await expect(panel.getByRole('article').nth(1)).toContainText('封顶约 ¥20,000');
+  await expect(panel.getByRole('article').nth(1)).toContainText('还差约 ¥1,500');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1400 });
     await panel.evaluate((node) => node.scrollIntoView({ block: 'center' }));
