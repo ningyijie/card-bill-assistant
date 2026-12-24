@@ -5,6 +5,7 @@ import { isValidYmd, ymd, periodOf, today } from '../../lib/dates';
 import { withTransactionRetry } from '../../parsers/pipeline';
 import { readCardProfile } from './rules';
 import { findCardProduct } from './card-product-sources';
+import { holderKey } from './reward-conditions';
 import { extra, personal, quota, quotaPeriod, safari, type Personal, type Extra, type Quota } from './portfolio-engine';
 
 const prefix = 'nas.wallet.v1.';
@@ -46,6 +47,7 @@ const schema = z.discriminatedUnion('action', [
 type Event = z.infer<typeof event>;
 export type Book = {
   personal: Record<string, Personal>;
+  checked: Record<string, { at: number; holder: string }>;
   extra: Record<string, Extra>;
   quota: Record<string, Quota>;
   asset: Record<string, z.infer<typeof asset>>;
@@ -66,6 +68,7 @@ export function readBooks(rows: { key: string; value: string }[]) {
     const raw = JSON.parse(chunks.join(''));
     if (kind === 'events') (book.events[key] ??= {})[token] = event.parse(raw);
     if (kind === 'personal') book.personal[key] = personal.parse(raw);
+    if (kind === 'checked') book.checked[key] = raw;
     if (kind === 'extra') book.extra[key] = extra.parse(raw);
     if (kind === 'quota') book.quota[key] = quota.parse(raw);
     if (kind === 'asset') book.asset[key] = asset.parse(raw);
@@ -74,7 +77,7 @@ export function readBooks(rows: { key: string; value: string }[]) {
   return books;
 }
 export function emptyBook(): Book {
-  return { personal: {}, extra: {}, quota: {}, asset: {}, events: {} };
+  return { personal: {}, checked: {}, extra: {}, quota: {}, asset: {}, events: {} };
 }
 export async function loadBooks() {
   return readBooks(await prisma.appSetting.findMany({ where: { key: { startsWith: prefix } } }));
@@ -98,11 +101,13 @@ export function services(book: Book, product: string | undefined, date: string) 
     };
   });
 }
-export function parameters(book: Book, month: string) {
-  const last = Object.keys(book.personal)
+export function lastPersonalMonth(book: Book, month: string) {
+  return Object.keys(book.personal)
     .filter((m) => m <= month)
     .sort()
     .at(-1);
+}
+export function parameters(book: Book, month: string, last = lastPersonalMonth(book, month)) {
   return {
     ...(last ? book.personal[last] : personal.parse({})),
     installment: last === month && book.personal[last]?.installment,
@@ -116,7 +121,7 @@ export async function updateBook(cardId: number, body: unknown) {
       async (tx) => {
         const c = await tx.card.findFirst({
           where: { id: cardId, hidden: false, status: 'active' },
-          select: { bankName: true, nickname: true, rewardProfile: true },
+          select: { bankName: true, nickname: true, rewardProfile: true, holderName: true },
         });
         if (!c) throw new ApiError(404, '找不到在用卡片');
         const product = findCardProduct(c.bankName, readCardProfile(c.rewardProfile).product || c.nickname)?.id;
@@ -130,7 +135,11 @@ export async function updateBook(cardId: number, body: unknown) {
           const parts = JSON.stringify(value).match(/[\s\S]{1,170}/gu)!;
           await tx.appSetting.createMany({ data: parts.map((value, i) => ({ key: head + i, value })) });
         }
-        if (op.action === 'personal') return put('personal.' + periodOf(today()), op.value);
+        if (op.action === 'personal') {
+          const month = periodOf(today());
+          await put('personal.' + month, op.value);
+          return put('checked.' + month, { at: Date.now(), holder: holderKey(c.holderName) });
+        }
         if (op.action === 'remove') {
           if (op.kind === 'quota' && Object.keys(book.events[op.key] ?? {}).length)
             throw new ApiError(409, '请先核对使用记录，保留历史的权益不能移除');

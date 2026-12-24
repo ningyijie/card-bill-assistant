@@ -60,10 +60,13 @@ const net = (rows: Tx[]) =>
     rows.reduce((a, b) => a + b.cents, 0),
   ) / 100;
 const round = (n: number) => Math.round(n * 100) / 100;
-export function yue(rows: Tx[], p: Personal, month: string) {
+export function inNewCustomerPeriod(p: Personal, month: string) {
   const first = p.approved?.slice(0, 7);
   const index = (s: string) => Number(s.slice(0, 4)) * 12 + Number(s.slice(5, 7));
-  const fresh = first && index(month) >= index(first) && index(month) - index(first) < 3;
+  return !!first && index(month) >= index(first) && index(month) - index(first) < 3;
+}
+export function yue(rows: Tx[], p: Personal, month: string) {
+  const fresh = inNewCustomerPeriod(p, month);
   if ((!p.assets && !fresh) || !p.limit || !p.birthday) return null;
   const factor = fresh || p.assets === 'high' ? 4 : p.assets === 'mid' ? 2 : 1;
   const birthday = Number(month.slice(5)) === p.birthday;

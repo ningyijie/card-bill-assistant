@@ -32,6 +32,7 @@ import { benefitOrder, benefitOrderSchema, saveBenefitOrder } from '../modules/o
 
 import { portfolio } from '../modules/offers/portfolio';
 import { updateBook } from '../modules/offers/portfolio-store';
+import { rewardStatement } from '../modules/offers/reward-statement';
 const router = Router();
 router.use(requireAuth);
 const benefitMonth = z.string().refine((value) => isValidYm(value) && value <= periodOf(today()), '请选择有效的月份');
@@ -42,6 +43,10 @@ router.get('/portfolio', asyncHandler(async (req, res) => {
     channel: z.enum(pointChannels).optional(), selected: z.coerce.number().int().positive().optional(),
   }).parse(req.query);
   res.json({ ...await portfolio(month ?? periodOf(today()), plan, channel, today(), selected), channels: pointChannels });
+}));
+router.get('/portfolio/:cardId/statement-hints', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await rewardStatement(z.coerce.number().int().positive().parse(req.params.cardId)));
 }));
 router.put('/portfolio/:cardId', asyncHandler(async (req, res) => {
   await updateBook(z.coerce.number().int().positive().parse(req.params.cardId), req.body);

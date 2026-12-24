@@ -93,3 +93,108 @@ test('下一笔试算保留输入，改金额清除旧结果', async ({ page, re
   await expect(page.getByText('预计增加 5 元')).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
+
+for (const width of [375, 1440]) test('悦卡复用个人条件，核对账单额度后一次启用，保留人工修改 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width, height: 860 });
+  const c = {
+    id: 5, code: 'citic-yue', label: '中信银行 · 悦卡白金卡 1234', status: 'ready', title: '中信银行悦卡信用卡',
+    p: { alert: true, warn: 90, birthday: 5, assets: 'mid' }, canShare: true,
+    sources: { birthday: '同一持卡人', assets: '同一持卡人 · 同银行' },
+    needs: ['待核对 · 固定额度'], references: [], assets: {}, rules: {}, services: [],
+  };
+  let read = 0;
+  const saves: unknown[] = [];
+  await page.route('**/api/offers/channel-points', r => r.fulfill({ json: { channels: [], groups: [] } }));
+  await page.route('**/api/offers/portfolio**', route => {
+    if (route.request().url().endsWith('/statement-hints')) {
+      read++;
+      return route.fulfill({ json: { status: 'read', date: '2026-12-18', limit: 25000, approved: '2026-12-02' } });
+    }
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      saves.push(body.value);
+      c.p = body.value;
+      c.needs = [];
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: { cards: [c], lines: [], channels: [], date: '2026-12-22' } });
+  });
+  await page.goto('/cards?tab=points&cardId=5');
+  const review = page.getByRole('button', { name: '核对奖励条件' });
+  await review.click();
+  const modal = page.getByRole('dialog');
+  const amount = modal.getByRole('spinbutton', { name: /固定额度/ });
+  await expect(amount).toHaveValue('25000.00');
+  await expect(modal.getByText('5 月', { exact: true })).toBeVisible();
+  await expect(modal.getByText('超过 5 万至 20 万')).toBeVisible();
+  expect(saves).toHaveLength(0);
+  await expect(modal.getByText(/账单核卡日/)).toBeVisible();
+  expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await expect(modal.getByRole('button', { name: '一键确认并启用' })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('conditions-' + width + '.png'), animations: 'disabled' });
+  await modal.getByRole('button', { name: '一键确认并启用' }).click();
+  await expect(modal).toBeHidden();
+  expect(saves).toEqual([{ birthday: 5, assets: 'mid', limit: 25000, alert: true, warn: 90 }]);
+  await review.click();
+  await expect(amount).toHaveValue('25000.00');
+  expect(read).toBe(1);
+  await amount.fill('35000');
+  await modal.getByText('核对账单').click();
+  await expect(modal.getByText(/账单核卡日/)).toBeVisible();
+  await expect(amount).toHaveValue('35000.00');
+  await modal.getByText('已确认符合新户资格').click();
+  await expect(modal.locator('input[type=date]')).toHaveValue('2026-12-02');
+  await modal.getByRole('button', { name: '一键确认并启用' }).click();
+  await expect(modal).toBeHidden();
+  expect(saves[1]).toMatchObject({ limit: 35000, approved: '2026-12-02' });
+  await expect(page.getByText('阶梯试算已启用')).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await review.click();
+  await expect(modal.getByRole('button', { name: '一键确认并启用' })).toBeInViewport({ ratio: 1 });
+  await modal.getByText('已确认符合新户资格').click();
+  await modal.getByRole('button', { name: '一键确认并启用' }).click();
+  await expect(modal).toBeHidden();
+  expect(saves[2]).not.toHaveProperty('approved');
+});
+
+test('首次核对时慢账单保留手填额度，未确认新户前仍需资产档', async ({ page, request }) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width: 375, height: 667 });
+  const card = {
+    id: 5, code: 'citic-yue', label: '中信银行 · 悦卡 1234', status: 'ready',
+    p: { birthday: 6, alert: false, warn: 80 }, sources: { birthday: '本卡已保存' },
+    needs: ['待核对 · 固定额度、日均资产档'], references: [], assets: {}, rules: {}, services: [],
+  };
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const saves: unknown[] = [];
+  await page.route('**/api/offers/channel-points', r => r.fulfill({ json: { channels: [], groups: [] } }));
+  await page.route('**/api/offers/portfolio**', async route => {
+    if (route.request().url().endsWith('/statement-hints')) {
+      await pending;
+      return route.fulfill({ json: { status: 'read', date: '2026-12-18', limit: 25000, approved: '2026-12-01' } });
+    }
+    if (route.request().method() === 'PUT') {
+      saves.push(route.request().postDataJSON().value);
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: { cards: [card], lines: [], channels: [], date: '2026-12-22' } });
+  });
+  await page.goto('/cards?tab=points&cardId=5');
+  await page.getByRole('button', { name: '核对奖励条件' }).click();
+  const modal = page.getByRole('dialog');
+  const amount = modal.getByRole('spinbutton', { name: /固定额度/ });
+  await amount.fill('36500');
+  release();
+  await expect(modal.getByText(/账单核卡日/)).toBeVisible();
+  await expect(amount).toHaveValue(/^36500/);
+  await modal.locator('button[type=submit]').click();
+  await expect(modal.getByText('请选择本月日均资产档')).toBeVisible();
+  expect(saves).toHaveLength(0);
+  await modal.getByText('已确认符合新户资格').click();
+  await expect(modal.locator('input[type=date]')).toHaveValue('2026-12-01');
+  await modal.locator('button[type=submit]').click();
+  await expect(modal).toBeHidden();
+  expect(saves).toEqual([{ ...card.p, limit: 36500, approved: '2026-12-01' }]);
+});

@@ -5,6 +5,7 @@ import { Alert, Button, Flex, Form, Input, InputNumber, Modal, Popconfirm, Selec
 import { api } from '../api/client';
 import { useResource } from '../lib/useResource';
 import { useDataChanged } from '../lib/dataChanged';
+import { RewardConditions } from './RewardConditions';
 import './wallet.css';
 
 type Service = {
@@ -34,6 +35,9 @@ type Card = {
   upGold?: number;
   needs: string[];
   p: Record<string, unknown>;
+  sources?: Record<string, string>;
+  conflicts?: string[];
+  canShare?: boolean;
   services: Service[];
   references: { title: string; entry: string }[];
   assets: Record<string, { name: string; balance: number; expires?: string }>;
@@ -154,8 +158,10 @@ function Editor({
               ? c.rules[key]
               : { unit: '积分', rate: 1, cycle: 'month', scope: 'card', starts: data.date.slice(0, 7) + '-01' };
   return (
-    <Modal open title={actions[action] + ' · ' + c.label} footer={null} onCancel={close} maskClosable={false}>
+    <Modal open centered={action === 'personal'} title={action === 'personal' ? actions[action] : actions[action] + ' · ' + c.label}
+      footer={null} onCancel={close} maskClosable={false}>
       <Form
+        className={action === 'personal' ? 'wl-personal' : undefined}
         layout="vertical"
         initialValues={initial}
         onFinish={(values) => {
@@ -164,45 +170,19 @@ function Editor({
         }}
       >
         {action === 'personal' ? (
-          <>
-            {c.code === 'citic-yue' && (
-              <>
-                {field(
-                  'assets',
-                  '本月日均资产档（沿用至下次修改）',
-                  <Select
-                    allowClear
-                    options={[
-                      { value: 'low', label: '不超过 5 万' },
-                      { value: 'mid', label: '超过 5 万至 20 万' },
-                      { value: 'high', label: '超过 20 万' },
-                    ]}
-                  />,
-                  false,
-                )}
-                {field('limit', '固定额度（元）', num(0.01))}
-                {field('birthday', '生日月份', num(1, 0, 12))}
-                {field('approved', '新户核卡日（仅符合新户资格时填写）', day, false)}
-              </>
-            )}
-            {c.code === 'hxb-up' &&
-              field(
-                'tier',
-                'UP 等级',
-                <Select
-                  options={[
-                    { label: '白金卡', value: 'white' },
-                    { label: '金卡', value: 'gold' },
-                  ]}
-                />,
-              )}
+          <div className="wl-personal-fields">
+            <div className="wl-holder-card">{c.label}</div>
+            <RewardConditions card={c} today={data.date} />
             {c.code === 'czb-ces' &&
               field('milesChannel', '已核实的里程渠道', <Select allowClear options={options(data.channels)} />, false)}
             {(c.code === 'czb-tourism' || c.label.includes('红利')) &&
               toggle('installment', '本月已满足分期加额条件（次月重置）')}
-            {toggle('alert', 'Bark 提醒封顶及到期（共享规则按首卡）')}
-            {field('warn', '接近上限提醒（%）', num(1, 0, 100))}
-          </>
+            <details className="wl-optional">
+              <summary>提醒设置</summary>
+              {toggle('alert', 'Bark 提醒封顶及到期（共享规则按首卡）')}
+              {field('warn', '接近上限提醒（%）', num(1, 0, 100))}
+            </details>
+          </div>
         ) : action === 'use' ? (
           <>
             {field(
@@ -286,7 +266,7 @@ function Editor({
         )}
         {error && <Alert type="error" title={error} />}
         <Button type="primary" htmlType="submit" block style={{ marginTop: 16 }} loading={busy}>
-          保存
+          {action === 'personal' ? '一键确认并启用' : '保存'}
         </Button>
       </Form>
     </Modal>
@@ -296,7 +276,7 @@ function Editor({
 const states: Record<string, string> = {
   ready: '官网已同步',
   pending: '待同步',
-  needs_review: '待核对',
+  needs_review: '官网待核对',
   needs_product: '缺卡种',
   not_found: '官网未匹配',
   ambiguous: '多个版本',
@@ -547,6 +527,8 @@ export function Wallet({
             </summary>
             <div className="wl-content">
               <b>{c.title || '待识别卡种'}</b>
+              {c.code === 'citic-yue' && !c.needs.length &&
+                <div><Tag color="success">{c.p.limit ? '阶梯试算已启用' : '已参与同名悦卡合并试算'}</Tag></div>}
               {c.needs.map((n) => (
                 <strong key={n}>{n}</strong>
               ))}

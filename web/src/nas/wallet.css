@@ -114,3 +114,47 @@ details[open] > .wl-title .anticon:last-child { transform:rotate(90deg); }
   .wl-box .ant-form-inline { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .wl-box .ant-form-inline .ant-btn:only-of-type { grid-column:1/-1; }
 }
+
+.wl-personal {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 140px);
+  max-height: calc(100dvh - 140px);
+}
+.wl-personal > .ant-btn { flex-shrink: 0; }
+.wl-personal-fields { overflow-y: auto; padding: 2px; }
+.wl-holder-card { color: var(--text-secondary); margin-bottom: 12px; overflow-wrap: anywhere; }
+@media (min-width: 356px) {
+  .wl-personal .wl-pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+.wl-personal .wl-hints {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: var(--primary-soft);
+  border-radius: var(--radius);
+  line-height: 1.65;
+}
+.wl-personal .wl-hints b { color: var(--primary); }
+.wl-personal .wl-read {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--ant-font-size-sm);
+}
+.wl-personal .wl-read button { padding-inline: 0; }
+.wl-personal .ant-input-number { width: 100%; }
+.wl-personal .ant-form-item { margin-bottom: 10px; }
+.wl-personal .ant-form-item-extra, .wl-personal .wl-help {
+  color: var(--text-secondary);
+  font-size: var(--ant-font-size-sm);
+  min-height: 0;
+}
+.wl-personal .wl-help { margin: 0 0 12px; }
+.wl-personal .wl-optional { margin-top: 12px; border-top: 1px solid var(--border); }
+.wl-personal summary { cursor: pointer; padding-top: 12px; }
+.wl-personal details[open] summary, .wl-personal .ant-checkbox-wrapper { margin-bottom: 10px; }
+@media (max-width: 460px) {
+  .wl-personal input { font-size: max(16px, var(--ant-font-size)); }
+  .wl-personal input[type=date] { min-width: 0; width: 100%; appearance: none; }
+}

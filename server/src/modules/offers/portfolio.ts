@@ -8,11 +8,12 @@ import { readCardProfile } from './rules';
 import { cardIssuerKey } from './card-product-name';
 import { findCardProduct } from './card-product-sources';
 import { visibleOfficialProfile } from './official-card-sync';
-import { customReward, upGroup, yue, type Tx } from './portfolio-engine';
-import { emptyBook, loadBooks, parameters, services } from './portfolio-store';
+import { customReward, inNewCustomerPeriod, upGroup, yue, type Tx } from './portfolio-engine';
+import { holderKey, rewardConditions } from './reward-conditions';
+import { emptyBook, lastPersonalMonth, loadBooks, parameters, services } from './portfolio-store';
 
 const guides: Record<string, string> = {
-  'citic-yue': '按自然月分段计分。填固定额度、资产档和生日月后试算，奖励次月底前补入，封顶后仍有基础分。',
+  'citic-yue': '按自然月分段计分。奖励次月底前补入，封顶后仍有基础分。',
   'hxb-up':
     '微信、支付宝、云闪付线上合格消费累计成长金。名下 UP 卡合计满 10 笔，次月 2 日起兑换，到账起 6 个自然月内有效。请核对实际余额。',
   'hxb-youxiang':
@@ -74,29 +75,37 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
     loadBooks(),
     plan ? loadChannelPoints(month, now) : [],
   ]);
-  const held = cards.map((c) => {
+  const records = cards.map((c) => {
     const profile = readCardProfile(c.rewardProfile),
       raw = profile.product || c.nickname || '';
     const product = findCardProduct(c.bankName, raw);
     const bank = cardIssuerKey(c.bankName);
-    const owner = c.holderName?.normalize('NFKC').replace(/\s/g, '').toUpperCase();
     const book = books.get(c.id) ?? emptyBook();
-    const p = parameters(book, month);
-    const tier = p.tier ?? (/白金|UP\s*卡?白/i.test(raw) ? 'white' : /金卡/i.test(raw) ? 'gold' : undefined);
+    const last = lastPersonalMonth(book, month);
+    const checked = last && book.checked[last];
+    const holder = holderKey(c.holderName);
+    const changed = checked && checked.holder !== holder;
+    const p = changed ? parameters(emptyBook(), month) : parameters(book, month, last);
     return {
       id: c.id,
       bank,
       role: c.businessRole,
-      owner: hash(JSON.stringify([bank, owner || c.id])),
+      owner: hash(JSON.stringify([bank, holder || c.id])),
       raw,
       profile,
       product,
       book,
       p,
-      tier,
+      holder,
+      saved: (last ?? '') + ':' + (checked ? checked.at : 0),
+      names: [profile.product || '', c.nickname || ''],
       label: bank + ' · ' + (c.nickname || profile.product || '待补卡种') + ' ' + c.displayLast4,
       official: visibleOfficialProfile(c),
     };
+  });
+  const held = records.map(c => {
+    const conditions = rewardConditions(c, records, c.product?.id, c.names);
+    return { ...c, ...conditions, tier: conditions.p.tier };
   });
   const annual = held.some(
     (c) => Object.values(c.book.extra).some((x) => x.cycle === 'year') || c.product?.id === 'czb-ces',
@@ -152,11 +161,15 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
     if (product?.id === 'citic-yue') {
       const members = family.filter((m) => m.product?.id === 'citic-yue');
       const tx = monthly.filter((t) => members.some((m) => m.id === t.id));
-      const settings = members.find((m) => m.p.limit && m.p.birthday)?.p ?? p;
+      const settings = members.filter(m => m.p.limit && m.p.birthday && (m.p.assets || inNewCustomerPeriod(m.p, month)))
+        .sort((a, b) => b.saved.localeCompare(a.saved))[0]?.p ?? p;
       const a = yue(tx, settings, month),
         b = yue([...tx, planned], settings, month);
-      if (!a || !b) needs.push('补充资产档、固定额度和生日月，启用悦卡阶梯试算');
-      else
+      if (!a || !b) {
+        const missing = [!p.limit && '固定额度', !p.birthday && '生日月',
+          !p.assets && !inNewCustomerPeriod(p, month) && '日均资产档'].filter(Boolean);
+        needs.push('待核对 · ' + missing.join('、'));
+      } else
         add('yue', members, tx, {
           name: '悦卡奖励积分',
           unit: '分',
@@ -202,7 +215,8 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
     }
     if (product?.id === 'hxb-up') {
       const members = family.filter((h) => h.product?.id === 'hxb-up');
-      if (members.some((m) => !m.tier)) needs.push('请为同一持卡人的各张 UP 卡选择金卡或白金卡');
+      if (members.some((m) => !m.tier))
+        needs.push('待核对 UP 等级 · ' + members.filter(m => !m.tier).map(m => m.label).join('、'));
       else {
         const tx = monthly.filter((t) => members.some((m) => m.id === t.id));
         const tiers = members.map((m) => ({ id: m.id, white: m.tier === 'white' }));
@@ -339,6 +353,9 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       clauses: info?.rewardClauses ?? [],
       guide: guides[product?.id ?? ''],
       p,
+      sources: c.sources,
+      conflicts: c.conflicts,
+      canShare: !!c.holder,
       needs,
       status: official.status,
       message: official.message,
