@@ -1,5 +1,13 @@
 # NAS 页面升级
 
+## 发布与下载量
+
+推送到 GitHub 的 `nas-custom` 分支后，CI 完成应用测试、数据库认证及 Compose 检查，再调用 NAS 发布流程。只构建一份 linux/amd64 镜像，验证网页、Prisma、离线识别和升级回滚。验证通过才上传到阿里云 ACR，先校验 `sha-短提交号`，再更新 `nas-custom`。现有项目无需修改镜像地址。
+
+GitHub Actions 的任务摘要列出与上个稳定镜像相比需新增的压缩层和配置大小。app 与 updater 使用同一镜像，本地缓存可共用。首次构建、缓存失效、基础镜像或依赖更新、每月系统包刷新都会增加下载量。
+
+## NAS 配置
+
 适用于阿里云 ACR 公开仓库的 linux/amd64 定制镜像，基础服务名为 app 和 db。本功能需要 Docker Engine、默认 Compose 网络和项目原有的 MySQL 8.4 标准配置。首次在原项目中更新，不要新建数据库卷。保持原 MySQL 密码、加密密钥、端口、数据库连接和皮肤卷不变。先保留独立备份。
 
 1. 在 app 原有 volumes 下增加一项 `- update-control:/app/data/update:ro`。

@@ -116,6 +116,16 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.build.yml config --quiet
           docker compose -f docker-compose.external.yml -f docker-compose.build.yml config --quiet
       - name: Build production image
+        if: github.event_name != 'push' || github.ref != 'refs/heads/nas-custom'
         run: docker build --pull --tag card-bill-assistant:ci .
       - name: Verify bundled web application path
+        if: github.event_name != 'push' || github.ref != 'refs/heads/nas-custom'
         run: docker run --rm --entrypoint sh card-bill-assistant:ci -c 'test -n "$WEB_DIST_DIR" && test -f "$WEB_DIST_DIR/index.html" && ls /app/node_modules/@prisma/engines/schema-engine-* >/dev/null'
+
+  publish-nas:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/nas-custom'
+    needs: [verify, database-auth, docker]
+    uses: ./.github/workflows/nas-image.yml
+    secrets:
+      NAS_ACR_USERNAME: ${{ secrets.NAS_ACR_USERNAME }}
+      NAS_ACR_PASSWORD: ${{ secrets.NAS_ACR_PASSWORD }}

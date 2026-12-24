@@ -9,6 +9,7 @@ RUN npm run build
 
 # ONNX Runtime 的 Linux wheels 使用 glibc。构建时校验并打包模型，用户端只读本地文件。
 FROM node:24-bookworm-slim AS runtime-base
+ARG NAS_REFRESH
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -24,6 +25,12 @@ RUN set -eu; for part in det rec; do \
         -o "$part.onnx"; \
     done; sha256sum -c models.sha256
 
+FROM runtime-base AS server-deps
+WORKDIR /app
+ENV NODE_ENV=production
+COPY server/package.json server/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
 FROM runtime-base
 WORKDIR /app
 ENV NODE_ENV=production TZ=Asia/Shanghai WEB_DIST_DIR=/app/web/dist SKIN_STORAGE_DIR=/app/data/skins
@@ -32,16 +39,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/bin/chromium /usr/local/bin/wechat-article-chromium
 ENV WECHAT_ARTICLE_CHROMIUM=/usr/local/bin/wechat-article-chromium SCREENSHOT_OCR_PYTHON=/opt/ocr/bin/python
-COPY --from=ocr-build /opt/ocr /opt/ocr
-COPY --from=ocr-build /models/*.onnx /app/ocr/
+COPY --link --from=ocr-build /opt/ocr /opt/ocr
+COPY --link --from=ocr-build /models/*.onnx /app/ocr/
+COPY --link --from=server-deps /app/node_modules /app/node_modules
 COPY server/ocr/ /app/ocr/
 USER node
 RUN /opt/ocr/bin/python -I ocr/smoke.py
 USER root
-
-# 先装依赖（利用层缓存）
-COPY server/package.json server/package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
 
 # 源码 + Prisma
 COPY server/ ./
@@ -50,7 +54,7 @@ COPY THIRD-PARTY-NOTICES.md ./
 RUN DATABASE_URL=mysql://build:build@127.0.0.1:3306/build ./node_modules/.bin/prisma generate
 
 # 前端产物
-COPY --from=web-build /build/web/dist /app/web/dist
+COPY --link --from=web-build /build/web/dist /app/web/dist
 
 RUN mkdir -p /app/data/skins && chown -R node:node /app/data
 

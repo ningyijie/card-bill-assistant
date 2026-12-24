@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${NAS_RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 image=fixture.aliyuncs.com/test/assistant:nas-custom
-docker pull "$1"
+docker image inspect "$1" >/dev/null
 docker tag "$1" "$image"
 dir=$(mktemp -d)
 cd "$dir"
