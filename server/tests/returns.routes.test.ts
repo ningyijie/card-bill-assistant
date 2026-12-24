@@ -128,6 +128,25 @@ it('写入、解除关联、保护已核销的消费', async () => {
   expect(db.returnAllocation.createMany).toHaveBeenCalledTimes(1);
 });
 
+it('批量登记逐笔校验余额和收款卡，过时返回 409，成功只写入流水和分摊', async () => {
+  const rows = [
+    { ...plan, id: 1, allocations: [{ amount: 4800 }] },
+    { ...plan, id: 2, allocations: [] },
+  ];
+  const batch = { ...receipt, amount: 14800, planIds: [1, 2], planBalances: [5000, 9800] };
+  db.returnPlan.findMany.mockResolvedValue(rows);
+  expect((await send('/receipts', [{ ...batch, planBalances: [5001, 9799] }])).status).toBe(409);
+  expect((await send('/receipts', [{ ...batch, destination: '招行' }])).status).toBe(409);
+  expect((await send('/receipts', [{ ...receipt, amount: 4500, planBalances: [4500] }])).status).toBe(409);
+  expect(db.returnReceipt.create).not.toHaveBeenCalled();
+  expect(db.returnAllocation.createMany).not.toHaveBeenCalled();
+  db.returnReceipt.create.mockResolvedValueOnce({ id: 5 });
+  expect((await send('/receipts', [batch])).status).toBe(201);
+  expect(db.returnReceipt.create.mock.lastCall![0].data).not.toHaveProperty('planBalances');
+  expect(db.returnAllocation.createMany).toHaveBeenCalledWith({ data: [
+    { planId: 1, receiptId: 5, amount: 5000 }, { planId: 2, receiptId: 5, amount: 9800 },
+  ] });
+});
 
 it('消费订单只持久化独立指纹，编辑保留指纹，兼容旧明细判重', async () => {
   const orderKey = '0' + 'd'.repeat(63);

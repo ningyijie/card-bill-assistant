@@ -17,25 +17,31 @@ function spendingTitle(row: Plan) {
   return text.replace(/\s*·\s*订单尾号[A-Z0-9-]{6}$/i, '') || text;
 }
 
-// 使用筛选后、分页前的消费和已匹配金额，跨月到账仍归入原消费日。
-export function groupSpending(rows: Rows): SpendingDay[] {
+// 两种口径都在分页前汇总，同一笔消费跨月、分次到账也只占一行。
+export function groupSpending(rows: Rows, byDue = false): SpendingDay[] {
   const days = new Map<string, Rows>();
   for (const row of rows) {
-    const day = days.get(row.date);
+    const date = byDue ? row.due : row.date;
+    const day = days.get(date);
     if (day) day.push(row);
-    else days.set(row.date, [row]);
+    else days.set(date, [row]);
   }
-  return [...days].sort(([a], [b]) => b.localeCompare(a)).map(([date, items]) => {
+  return [...days].map(([date, items]) => {
     const groups = new Map<string, { title: string; rows: Rows }>();
     for (const row of items) {
-      const title = spendingTitle(row);
+      const title = byDue ? row.destination.trim() : spendingTitle(row);
       const key = normal(title);
       const group = groups.get(key);
       if (group) group.rows.push(row);
-      else groups.set(key, { title, rows: [row] });
+      else groups.set(key, { title: title || '未指定收款卡', rows: [row] });
     }
     const titles = [...groups].map(([key, group]) => ({ key, ...group, sum: totals(group.rows) }))
-      .sort((a, b) => b.sum.spent - a.sum.spent);
+      .sort((a, b) => byDue ? b.sum.left - a.sum.left || b.sum.expected - a.sum.expected : b.sum.spent - a.sum.spent);
     return { date, count: items.length, sum: totals(items), titles };
+  }).sort((a, b) => {
+    if (!byDue) return b.date.localeCompare(a.date);
+    // 待收从最早到期日开始，已收齐的日期放在后面，最近收齐的账期在前。
+    return Number(!a.sum.left) - Number(!b.sum.left) ||
+      (a.sum.left ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date));
   });
 }

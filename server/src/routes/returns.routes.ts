@@ -90,7 +90,7 @@ async function savePlan(tx: Tx, row: PlanInput, id?: number) {
 }
 
 async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
-  const { planIds, matchDays: _matchDays, captureRef: _ref, ...fields } = row;
+  const { planIds, planBalances: _balances, matchDays: _matchDays, captureRef: _ref, ...fields } = row;
   if (id) await tx.returnAllocation.deleteMany({ where: { receiptId: id } });
   const plans = planIds.length ? await tx.returnPlan.findMany({ where: { id: { in: planIds } }, include: { allocations: true } }) : [];
   const links = allocate(row, plans);

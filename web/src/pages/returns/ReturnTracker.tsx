@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { CardRow } from '../../api/types';
 import { Page } from '../../components/Layout';
@@ -8,13 +8,18 @@ import { Alert, App, Button, Empty, Flex, Pagination, Popconfirm, Segmented, Sel
 import { api } from '../../api/client';
 import { ReloadOutlined } from '../../skins/icons';
 import { useResource } from '../../lib/useResource';
-import { balances, blank, money, normal, totals, uniqueAccounts, type Editor, type Kind, type Ledger, type Plan, type Receipt } from './ledger';
+import { balances, blank, money, normal, uniqueAccounts, type Editor, type Kind, type Ledger, type Plan, type Receipt } from './ledger';
 import { ReturnEditor } from './ReturnEditor';
 import { ReturnRules } from './ReturnRules';
 import { ReturnDestinations } from './ReturnDestinations';
 import { groupSpending } from './dailySpending';
 import { DailySpending } from './DailySpendingView';
+import { ReturnOverview } from './ReturnOverview';
+import { BatchReceipt } from './BatchReceipt';
+import type { ReceiptBatch } from './receiptBatch';
 import './returns.css';
+
+type Layout = 'daily' | 'schedule' | 'list';
 
 const pageSize = 12;
 
@@ -41,9 +46,12 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const requested = query.get('view') ?? '';
   const tab = ['due','open','receipts','done','pending'].includes(requested) ? requested : 'all';
   const [page, setPage] = useState(1);
-  const [layout, setLayout] = useState<'daily' | 'list'>();
+  const [layout, setLayout] = useState<Layout>();
+  const [batch, setBatch] = useState<ReceiptBatch>();
+  const panel = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [month, setMonth] = useState('');
+  const [sourceMonth, setSourceMonth] = useState('');
   const [account, setAccount] = useState<string | 0>('');
   const today = data?.today;
   const initial = useMemo(() => today ? blank(today, '') : null, [today]);
@@ -56,26 +64,60 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const history = uniqueAccounts([...all, ...(data.rules ?? [])].map(r => r.destination));
   const accounts = uniqueAccounts([...(data.destinations ?? []), ...history]);
   const manage = () => setShowDestinations(true);
-  const months = [...new Set(all.map(r => r.date.slice(0, 7)))].sort().reverse();
-  const scoped = (r: { destination: string; date: string }) => (account === 0 ? !r.destination : !account || normal(r.destination) === normal(account)) && r.date.startsWith(month);
-  const receipts = data.receipts.filter(scoped);
+  const showReceipts = tab === 'receipts' || tab === 'pending';
+  const view = focus || showReceipts ? 'list' : layout ?? (tab === 'all' ? 'daily' : 'list');
+  const daily = view !== 'list';
+  const byDue = view === 'schedule';
+  // 从消费月的图表进入时保留原消费范围，避免把其他月份的同日应回款也勾进来。
+  const schedulePlans = byDue && sourceMonth ? plans.filter(p => p.date.startsWith(sourceMonth)) : plans;
+  const monthValues = byDue ? schedulePlans.map(p => p.due) : all.map(r => r.date);
+  const months = [...new Set(monthValues.map(date => date.slice(0, 7)))].sort().reverse();
+  const inAccount = (r: { destination: string }) => account === 0 ? !r.destination : !account || normal(r.destination) === normal(account);
+  const receipts = data.receipts.filter(r => inAccount(r) && r.date.startsWith(month));
   const pending = receipts.filter(r => !r.allocations.length);
-  const selected = plans.filter(scoped);
-  const sum = totals(selected);
+  const selected = schedulePlans.filter(p => inAccount(p) && (byDue ? p.due : p.date).startsWith(month));
   const due = selected.filter(p => p.overdue || p.dueToday);
   const visible = selected.filter(p => tab === 'due' ? p.overdue || p.dueToday : tab === 'open' ? p.left : tab === 'done' ? !p.left : true)
     .sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || Number(!a.left) - Number(!b.left) || a.due.localeCompare(b.due));
   const listReceipts = tab === 'pending' ? pending : receipts;
-  const showReceipts = tab === 'receipts' || tab === 'pending';
-  // 消费概览先按日看。到期处理和单笔提醒仍可直接定位原记录。
-  const daily = !showReceipts && !focus && (layout ? layout === 'daily' : tab === 'all');
-  const days = daily ? groupSpending(visible) : [];
+  const days = daily ? groupSpending(visible, byDue) : [];
   const count = showReceipts ? listReceipts.length : daily ? days.length : visible.length;
   const first = (Math.min(page, Math.max(1, Math.ceil(count / pageSize))) - 1) * pageSize;
   const shownDays = days.slice(first, first + pageSize);
   const folded = shownDays.every(day => collapsed.includes(day.date));
   const resetList = () => { setPage(1); setCollapsed([]); };
-  const go = (key: string) => { setQuery({ view: key }, { replace: true }); resetList(); };
+  const go = (key: string, nextLayout = layout) => {
+    const nextReceipts = key === 'receipts' || key === 'pending';
+    const nextDue = nextLayout === 'schedule' && !nextReceipts;
+    if (month && byDue !== nextDue) {
+      const available = nextReceipts ? receipts.length : plans.some(p => inAccount(p) && (nextDue ? p.due : p.date).startsWith(month));
+      if (!available) setMonth('');
+    }
+    if (!nextDue && sourceMonth) {
+      if (!nextReceipts) setMonth(sourceMonth);
+      setSourceMonth('');
+    }
+    setLayout(nextLayout);
+    setQuery({ view: key }, { replace: true });
+    resetList();
+  };
+  const showSchedule = (date?: string) => {
+    go('all', 'schedule');
+    if (!byDue) {
+      setSourceMonth(month);
+      setMonth('');
+    }
+    if (date) {
+      const schedule = groupSpending(selected, true);
+      const index = schedule.findIndex(day => day.date === date);
+      if (index >= 0) setPage(1 + Math.floor(index / pageSize));
+    }
+    requestAnimationFrame(() => {
+      const target = date && panel.current?.querySelector<HTMLButtonElement>('[data-due="' + date + '"]');
+      if (target) target.focus({ preventScroll: true });
+      (target || panel.current)?.scrollIntoView({ block: 'start' });
+    });
+  };
   const start = (kind: Kind) => setEditor({ kind, draft: blank(data.today, account || '') });
   const editPlan = (p: Plan) => setEditor({ kind: 'plans', id: p.id, draft: { ...p } });
   const editReceipt = (r: Receipt) => setEditor({ kind: 'receipts', id: r.id, draft: {
@@ -116,7 +158,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
     <Flex justify="space-between" gap={10} wrap>
       <Flex className="return-selects" gap={8} wrap>
         <Select aria-label="回款统计月份" value={month} onChange={m => { setMonth(m); resetList(); }}
-          options={[{ value: '', label: '全部月份' }, ...months.map(value => ({ value, label: value }))]} />
+          options={[{ value: '', label: byDue ? '全部回款月' : '全部月份' }, ...months.map(value => ({ value, label: value }))]} />
         <Select aria-label="筛选收款卡" value={account} onChange={a => { setAccount(a); resetList(); }}
           options={[{ value: '', label: '全部收款卡' }, ...(all.some(r => !r.destination) ? [{ value: 0 as const, label: '未指定收款卡' }] : []),
             ...accounts.map(value => ({ value, label: value }))]} />
@@ -130,29 +172,17 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       </Flex>
     </Flex>
     {error && <Alert type="error" title={error} />}
-    <div className="monthly-balance return-balance">
-      <div className="monthly-total">
-        <span>待收余额 · {selected.filter(p => p.left).length} 笔</span>
-        <strong>{money(sum.left)}</strong>
-        <span>已回 {sum.expected ? (100 * sum.received / sum.expected).toFixed(1) : 0}%</span>
-      </div>
-      <div className="monthly-breakdown">
-        <div className="monthly-sources">
-          <div><span>消费总额</span><strong>{money(sum.spent)}</strong></div>
-          <div><span>应回金额</span><strong>{money(sum.expected)}</strong></div>
-          <div><span>已匹配回款</span><strong>{money(sum.received)}</strong></div>
-        </div>
-        <div className="monthly-shares return-bar"><i style={{ width: (sum.expected ? 100 * sum.received / sum.expected : 0) + '%' }} /></div>
-        <Flex gap={14} wrap>
-          <span>今日待收 <b>{money(sum.due)}</b></span>
-          <span className={sum.overdue ? 'return-late' : ''}>逾期未收 <b>{money(sum.overdue)}</b></span>
-        </Flex>
-      </div>
-    </div>
-    <div className={'monthly-secondary' + (daily ? ' return-daily-note' : '')}>按消费日汇总，含跨月回款。到账流水按到账日统计，共 {money(receipts.reduce((n, r) => n + r.amount, 0))}。</div>
+    <ReturnOverview rows={selected} data={data} showSchedule={showSchedule} />
+    <div className="monthly-secondary return-daily-note">{byDue
+      ? '按预计回款日和收款卡汇总，已回金额含跨月到账。待收日期优先。'
+      : '按消费日汇总，含跨月回款。到账流水按到账日统计，共 ' + money(receipts.reduce((n, r) => n + r.amount, 0)) + '。'}</div>
     {!!pending.length && <Alert type="warning" title={pending.length + ' 笔到账待匹配 · ' + money(pending.reduce((n, r) => n + r.amount, 0))}
       action={<Button size="small" onClick={() => go('pending')}>去匹配</Button>} />}
-    <section className="monthly-panel return-panel">
+    <section className="monthly-panel return-panel" ref={panel}>
+      {byDue && sourceMonth && <div className="return-summary return-origin">
+        <span>仅统计 {sourceMonth} 的消费</span>
+        <Button type="link" size="small" onClick={() => { setSourceMonth(''); resetList(); }}>查看全部消费月份</Button>
+      </div>}
       <div className="return-toolbar">
         <div className="return-filters" role="group" aria-label="回款状态">{[
           { key: 'all', label: '全部消费' }, { key: 'due', label: '到期未收 ' + due.length },
@@ -160,10 +190,10 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
           { key: 'pending', label: '待匹配 ' + pending.length },
         ].map(item => <Button key={item.key} aria-pressed={item.key === tab} type={item.key === tab ? 'primary' : 'text'}
           onClick={() => go(item.key)}>{item.label}</Button>)}</div>
-        {!showReceipts && !!selected.length && <div className="return-views">
-          <Segmented<'daily' | 'list'> aria-label="消费展示方式" value={daily ? 'daily' : 'list'}
-            options={[{ value: 'daily', label: '按日汇总' }, { value: 'list', label: '逐笔明细' }]}
-            onChange={value => { setLayout(value); go(tab); }} />
+        {!showReceipts && !!plans.length && <div className="return-views">
+          <Segmented<Layout> aria-label="消费展示方式" value={view}
+            options={[{ value: 'daily', label: '按消费日' }, { value: 'schedule', label: '按预计回款日' }, { value: 'list', label: '逐笔明细' }]}
+            onChange={value => go(tab, value)} />
           {daily && !!count && <Button type="link" size="small" onClick={() => setCollapsed(folded ? [] : shownDays.map(day => day.date))}>
             {folded ? '全部展开' : '全部收起'}
           </Button>}
@@ -172,7 +202,8 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       {!count && <Empty description={all.length ? '当前范围暂无记录' : '从一笔消费开始，设置预计回款日'}>
         {!all.length && <Button type="primary" onClick={() => start('plans')}>上传截图或手填消费</Button>}
       </Empty>}
-      {daily && count > 0 && <DailySpending days={shownDays} today={data.today}
+      {daily && count > 0 && <DailySpending key={view} days={shownDays} today={data.today} byDue={byDue}
+        register={group => setBatch(byDue && sourceMonth ? { ...group, label: group.label + ' · 限 ' + sourceMonth + ' 消费' } : group)}
         collapsed={collapsed} toggle={date => setCollapsed(prev => prev.includes(date)
           ? prev.filter(day => day !== date) : [...prev, date])} renderPlan={renderPlan} />}
       {!showReceipts && !daily && visible.slice(first, first + pageSize).map(renderPlan)}
@@ -190,10 +221,16 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       {count > pageSize && <Pagination simple current={first / pageSize + 1} onChange={n => { setPage(n); setCollapsed([]); }}
         total={count} pageSize={pageSize} showSizeChanger={false} />}
     </section>
+    {batch && <BatchReceipt batch={batch} today={data.today} onClose={() => setBatch(undefined)}
+      onSaved={() => { setBatch(undefined); void refresh(); }} />}
     {showRules && <ReturnRules data={data} destinations={accounts} refresh={refresh} close={() => setShowRules(false)} />}
     {activeEditor && <ReturnEditor refresh={refresh} editor={activeEditor} data={data} cards={cards} destinations={accounts} manage={manage}
       close={() => { setEditor(undefined); if (action) go(tab); }} saved={() => {
-        setEditor(undefined); setMonth(''); setAccount(''); go(activeEditor.kind === 'receipts' ? 'receipts' : 'all'); void refresh();
+        setEditor(undefined);
+        if (activeEditor.kind === 'receipts') go('receipts');
+        else go('all', byDue ? 'daily' : layout);
+        setMonth(''); setAccount('');
+        void refresh();
       }} />}
     {showDestinations && <ReturnDestinations saved={data.destinations ?? []} history={history}
       close={() => setShowDestinations(false)} refresh={refresh} />}

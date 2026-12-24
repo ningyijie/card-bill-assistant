@@ -1,0 +1,37 @@
+.return-batch-receipt, .return-batch-total { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.return-batch-date, .return-batch-total, .return-batch-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.return-batch-date input[type=date] { width: auto; min-width: 0; max-width: 100%; min-height: 36px; appearance: none; }
+.return-batch-total { padding: 10px 0; text-align: start; }
+.return-batch-total strong { color: var(--primary); font-size: var(--ant-font-size-lg); }
+.return-batch-card { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.return-batch-heading { padding: 10px 12px; background: var(--primary-soft); }
+.return-batch-heading > span { margin-inline-start: auto; color: var(--primary); font-weight: 600; }
+.return-batch-heading .ant-checkbox-wrapper { min-width: 0; font-weight: 600; }
+.return-batch-card .return-batch-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+}
+.return-batch-card .return-batch-item:hover { background: var(--ant-color-fill-quaternary); }
+.return-batch-item .ant-checkbox-label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  padding-inline-end: 0;
+}
+.return-batch-info { display: grid; gap: 3px; flex: 1 1 100px; min-width: 0; }
+.return-batch-item:not(.ant-checkbox-wrapper-checked) { color: var(--text-secondary); }
+@media (width < 1024px) {
+  .return-batch-date input[type=date] { font-size: max(16px, var(--ant-font-size)); }
+}

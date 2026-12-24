@@ -65,3 +65,23 @@ it('同日超过一页不截断，按传入范围统计，不去重同名同额�
   expect(day.titles[0].sum).toEqual(day.sum);
   expect(groupSpending([])).toEqual([]);
 });
+
+it('按预计回款日合并跨月消费，收款卡分组含未指定，待收日期优先', () => {
+  const rows = balances({ today: '2027-01-01', plans: [
+    plan(1, '酒店', 10000, { due: '2026-12-31' }),
+    plan(2, '酒店', 20000, { destination: '卡A', expected: 19500 }),
+    plan(3, '出行', 30000, { destination: '卡 Ａ', date: '2027-01-01' }),
+    plan(4, '酒店', 40000, { destination: '' }),
+    plan(5, '酒店', 50000, { due: '2027-01-03' }),
+    plan(6, '餐饮', 60000, { due: '2026-12-30' }),
+  ], receipts: [
+    { id: 1, date: '2026-12-28', amount: 10000, description: '收齐', destination: '工行', allocations: [{ planId: 1, amount: 10000 }] },
+    { id: 2, date: '2026-12-31', amount: 10000, description: '部分', destination: '卡A', allocations: [{ planId: 2, amount: 10000 }] },
+  ] });
+  const groups = groupSpending(rows, true);
+  expect(groups.map(d => d.date)).toEqual(['2026-12-30', '2027-01-01', '2027-01-03', '2026-12-31']);
+  expect(groups[1].sum).toMatchObject({ expected: 89500, received: 10000, left: 79500, due: 79500 });
+  expect(groups[1].titles.map(t => t.title)).toEqual(['未指定收款卡', '卡A']);
+  expect(groups[1].titles[1].sum).toMatchObject({ expected: 49500, received: 10000, left: 39500 });
+  expect(groups[1].titles[1].rows.map(p => p.id)).toEqual([2, 3]);
+});

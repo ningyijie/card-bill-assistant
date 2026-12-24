@@ -22,6 +22,7 @@ export const planInput = base.extend({
 }).refine(p => p.due >= p.date, '回款日不能早于消费日');
 export const receiptInput = base.extend({
   planIds: z.array(z.int().positive().max(MAX_INT32)).max(100).default([]),
+  planBalances: z.array(money).min(1).max(100).optional(),
   matchDays: z.int().min(0).max(30).optional(),
 });
 export type PlanInput = z.infer<typeof planInput>;
@@ -67,23 +68,30 @@ export function outstanding(p: Pick<Balance, 'expected' | 'allocations'>) {
 
 export function allocate(row: ReceiptInput, plans: Balance[]) {
   if (row.matchDays !== undefined && row.planIds.length !== 1) throw new ApiError(400, '每条匹配流水需对应一笔消费');
+  if (row.planBalances && row.planBalances.length !== row.planIds.length) throw new ApiError(400, '请逐笔核对所选消费的待收金额');
   if (!row.planIds.length) return [];
   if (new Set(row.planIds).size !== row.planIds.length) throw new ApiError(400, '同一笔消费不能重复选择');
-  if (!compatibleDestinations([row.destination, ...plans.map(p => p.destination)])) {
+  if (!row.planBalances && !compatibleDestinations([row.destination, ...plans.map(p => p.destination)])) {
     throw new ApiError(400, '收款卡不同，不能合并匹配');
   }
-  const splits = row.planIds.map(planId => {
-    const plan = plans.find(p => p.id === planId);
+  const byId = new Map(plans.map(p => [p.id, p]));
+  const splits = row.planIds.map((planId, index) => {
+    const plan = byId.get(planId);
+    if (row.planBalances && !plan) throw new ApiError(409, '所选消费已删除，请刷新后重新核对');
     if (!plan || plan.date > row.date) {
       throw new ApiError(400, '请核对收款卡和消费日期');
     }
     const left = outstanding(plan);
+    // 批量登记按预览逐笔核销。同卡合计即使不变，余额或收款卡也可能已被另一台设备修改。
+    if (row.planBalances && (normalize(plan.destination) !== normalize(row.destination) || left !== row.planBalances[index])) {
+      throw new ApiError(409, '所选消费的待收金额或收款卡已变更，请刷新后重新核对');
+    }
     if (left <= 0) throw new ApiError(409, '所选消费已收齐，请重新核对');
     if (row.matchDays !== undefined && (!plan.due || left !== row.amount ||
       Math.abs(daysBetween(fromYmd(plan.due), fromYmd(row.date))) > row.matchDays)) {
       throw new ApiError(409, '待收金额或日期已变化，请刷新后重新匹配');
     }
-    return { planId, amount: row.planIds.length === 1 ? Math.min(row.amount, left) : left };
+    return { planId, amount: !row.planBalances && row.planIds.length === 1 ? Math.min(row.amount, left) : left };
   });
   if (splits.reduce((n, a) => n + a.amount, 0) !== row.amount) {
     throw new ApiError(409, '回款金额超出未收金额，或合并到账金额与所选待收合计不符');

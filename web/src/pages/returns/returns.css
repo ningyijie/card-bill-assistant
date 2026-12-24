@@ -1,6 +1,3 @@
-.return-bar { background: var(--border); }
-.return-balance { overflow-wrap: anywhere; }
-.return-bar i { background: var(--success); }
 .return-late { color: var(--ant-color-error); }
 .return-toolbar, .return-views, .return-filters { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .return-toolbar { justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
@@ -29,16 +26,14 @@
 .return-draft .wide { grid-column: 1 / -1; }
 .return-draft .ant-input-number, .return-draft .ant-select, .return-draft input[type=date] { min-width: 0; width: 100%; }
 .return-draft input[type=date] { min-height: 36px; appearance: none; }
+.return-panel { scroll-margin-block-start: 76px; }
+.return-views .ant-segmented { max-width: 100%; }
+.return-views .ant-segmented-item-label { padding-inline: 8px; }
 @container benefits (max-width: 680px) {
-  .return-balance .monthly-total {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    padding: 12px 14px;
-    gap: 4px 10px;
-  }
-  .return-balance .monthly-total strong { grid-area: 2 / 1 / auto / -1; }
-  .return-balance .monthly-breakdown { padding: 12px 14px; gap: 9px; }
   .return-daily-note { order: 1; }
+}
+@container benefits (max-width: 365px) {
+  .return-views .ant-segmented-item-label { padding-inline: 5px; font-size: var(--ant-font-size-sm); white-space: normal; }
 }
 @container benefits (max-width: 760px) {
   .return-record { grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -71,6 +66,7 @@
   gap: 4px 12px;
 }
 .return-summary { padding: 10px 12px; border-radius: var(--radius); background: var(--ant-color-fill-quaternary); }
+.return-origin { justify-content: space-between; margin-bottom: 10px; }
 .return-summary strong { color: var(--primary); }
 .return-summary .monthly-secondary { flex-basis: 100%; }
 .return-pending { margin-bottom: 8px; justify-content: flex-end; }

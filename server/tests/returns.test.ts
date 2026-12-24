@@ -19,6 +19,23 @@ describe('回款对账', () => {
     ]);
     expect(allocate({ ...receipt, planIds: [] }, [])).toEqual([]);
   });
+  it('批量登记按所选顺序核对余额，单笔也须全额，不能混入未指定收款卡', () => {
+    const other = { ...plan, id: 11, expected: 2000 };
+    const batch = receiptInput.parse({ ...receipt, planIds: [11, 10], planBalances: [1000, 8900], amount: 9900 });
+    expect(allocate(batch, [plan, other])).toEqual([{ planId: 11, amount: 1000 }, { planId: 10, amount: 8900 }]);
+    expect(allocate({ ...receipt, destination: '', planBalances: [8900] }, [{ ...plan, destination: '' }]))
+      .toEqual([{ planId: 10, amount: 8900 }]);
+    expect(() => allocate({ ...batch, planBalances: [9900] }, [plan, other])).toThrow(/逐笔/);
+    expect(() => allocate({ ...batch, planIds: [] }, [])).toThrow(/逐笔/);
+    expect(() => allocate({ ...receipt, planBalances: [8900], amount: 500 }, [plan])).toThrow(/金额/);
+    expect(() => allocate(batch, [plan, { ...other, destination: '' }])).toThrow(/收款卡已变更/);
+    expect(() => allocate({ ...batch, destination: '' }, [plan, other])).toThrow(/收款卡已变更/);
+    expect(() => allocate(batch, [plan])).toThrow(/已删除/);
+    expect(fingerprint(batch)).toBe(fingerprint({ ...receipt, amount: 9900 }));
+    for (const planBalances of [[], [0], [-1], [0.01], Array(101).fill(100)]) {
+      expect(receiptInput.safeParse({ ...receipt, planBalances }).success).toBe(false);
+    }
+  });
   it('不允许错卡、跨日期、超收、重复关联或不等额合并', () => {
     for (const change of [{ amount: 8901 }, { date: '2024-12-31' }, { destination: '建行1234' }, { planIds: [10, 10] }, { planIds: [10, 11] }]) {
       expect(() => allocate({ ...receipt, ...change }, [plan, { ...plan, id: 11 }])).toThrow();
