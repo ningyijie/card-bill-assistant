@@ -25,6 +25,7 @@ export const extra = z
     name: z.string().trim().min(1).max(40),
     unit: units,
     rate: positive.max(10000),
+    per: positive.min(1).optional(),
     cap: positive,
     count: z.number().int().min(0).max(10000).default(0),
     minimum: z.number().min(0).max(100000000).default(0),
@@ -111,15 +112,20 @@ export function customReward(rows: Tx[], rule: Extra) {
     earned: qualified ? cappedReward(amount, rule) : 0,
   };
 }
+function rawReward(amount: number, rule: Extra) {
+  const base = Math.min(amount, rule.tiers[0]?.from ?? amount);
+  return base * rule.rate / (rule.per ?? 1) + stepped(amount, rule.tiers);
+}
 function cappedReward(amount: number, rule: Extra) {
-  const total = stepped(amount, [{ from: 0, rate: rule.rate }, ...rule.tiers]);
+  const total = rawReward(amount, rule);
   return Math.min(rule.cap, rule.unit === '积分' || rule.unit === '里程' ? Math.floor(total) : round(total));
 }
 
-// 按分反推最低消费，沿用实际试算的分段和取整方式。笔数条件另外展示。
+// 封顶参考按原始比例反推，不把半分钱的四舍五入当作达标条件。
 export function customTarget(rule: Extra) {
   let lo = 0, hi = 100;
-  const enough = (cents: number) => cents / 100 >= rule.minimum && cappedReward(cents / 100, rule) >= rule.cap;
+  const enough = (cents: number) => cents / 100 >= rule.minimum &&
+    rawReward(cents / 100, rule) >= (rule.unit === '积分' || rule.unit === '里程' ? Math.ceil(rule.cap) : rule.cap);
   while (!enough(hi)) {
     hi *= 2;
     if (!Number.isSafeInteger(hi)) return undefined;

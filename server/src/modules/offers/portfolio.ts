@@ -8,6 +8,7 @@ import { readCardProfile } from './rules';
 import { cardIssuerKey } from './card-product-name';
 import { findCardProduct } from './card-product-sources';
 import { visibleOfficialProfile } from './official-card-sync';
+import { previewDraft, rewardDrafts } from './reward-suggestions';
 import { customReward, customTarget, inNewCustomerPeriod, upGroup, yue, type Tx } from './portfolio-engine';
 import { spendTarget, upTargets, yueTargets, type Goal } from './reward-targets';
 import { holderKey, rewardConditions } from './reward-conditions';
@@ -109,10 +110,14 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
   });
   const held = records.map(c => {
     const conditions = rewardConditions(c, records, c.product?.id, c.names);
-    return { ...c, ...conditions, tier: conditions.p.tier };
+    const profile = c.official;
+    const drafts = !plan && (profile.status === 'ready' || profile.status === 'needs_review')
+      ? rewardDrafts(profile.rewardClauses ?? [], month) : [];
+    return { ...c, ...conditions, tier: conditions.p.tier, drafts };
   });
   const annual = held.some(
-    (c) => Object.values(c.book.extra).some((x) => x.cycle === 'year') || c.product?.id === 'czb-ces',
+    (c) => Object.values(c.book.extra).some((x) => x.cycle === 'year') || c.product?.id === 'czb-ces' ||
+      c.drafts.some(d => d.rule.cycle === 'year'),
   );
   const rows = held.length
     ? await prisma.billTransaction.findMany({
@@ -347,9 +352,9 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       const target = customTarget(r);
       add('extra' + key, members, tx, {
         name: r.name,
-        goal: { ...(target != null ? spendTarget(target, a.amount) : {}),
+        goal: { ...(target != null ? spendTarget(target, a.earned >= r.cap ? target : a.amount) : {}),
           countLeft: Math.max(0, r.count - a.count),
-          note: '自定义 · 每元 ' + r.rate + r.unit + r.tiers.map(s => '，超过 ' + s.from + ' 元部分每元 ' + s.rate + r.unit).join('') },
+          note: '自定义 · 每' + (r.per ?? 1) + '元 ' + r.rate + r.unit + r.tiers.map(s => '，超过 ' + s.from + ' 元部分每元 ' + s.rate + r.unit).join('') },
         amount: a.amount,
         earned: a.earned,
         cap: r.cap,
@@ -376,6 +381,20 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       needs.push('尚未核实专属奖励，请补充官网链接或添加规则');
     if (!product && !raw) needs.push('编辑卡片，填写卡产品名称');
     const info = 'url' in official ? official : undefined;
+    const suggestions = c.drafts.flatMap(draft => {
+      const { rule } = draft;
+      if ((product?.id === 'citic-yue' && rule.unit === '积分') ||
+          (product?.id === 'czb-ces' && rule.unit === '里程') ||
+          ((product?.id === 'czb-tourism' || (bank === '浙商银行' && raw.includes('红利'))) && rule.unit === '元')) return [];
+      const saved = family.some(m => Object.values(m.book.extra).some(r =>
+        (m.id === id || r.scope === 'owner') && (!r.ends || r.ends >= month + '-01') &&
+        (r.name === rule.name || (r.unit === rule.unit && (!rule.cycle || r.cycle === rule.cycle) &&
+          r.channels.length === rule.channels.length && r.channels.every(ch => rule.channels.includes(ch))))));
+      if (saved) return [];
+      const tx = (rule.cycle === 'year' ? all : monthly).filter(t =>
+        rule.scope === 'owner' ? family.some(m => m.id === t.id) : t.id === id);
+      return [previewDraft(draft, tx)];
+    });
     return {
       id,
       label: c.label,
@@ -383,6 +402,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
       title: info?.title || product?.name || raw,
       url: info?.url || product?.url,
       clauses: info?.rewardClauses ?? [],
+      suggestions,
       guide: guides[product?.id ?? ''],
       p,
       sources: c.sources,

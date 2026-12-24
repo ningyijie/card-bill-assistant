@@ -21,6 +21,11 @@ type Service = {
   choices: { label: string; cost: number }[];
   history: { label: string; date: string; token: string; reserved: boolean; units: number; people: number }[];
 };
+type Suggestion = {
+  source: string;
+  rule: { name: string; unit: string; cycle?: string; scope: string; rate?: number; cap?: number; per?: number };
+  preview?: RewardProgress;
+};
 type Card = {
   id: number;
   label: string;
@@ -28,6 +33,7 @@ type Card = {
   url?: string;
   code?: string;
   clauses?: string[];
+  suggestions?: Suggestion[];
   guide?: string;
   fee?: string;
   message?: string;
@@ -42,7 +48,7 @@ type Card = {
   services: Service[];
   references: { title: string; entry: string }[];
   assets: Record<string, { name: string; balance: number; expires?: string }>;
-  rules: Record<string, { name: string; rate: number; cap: number; unit: string; starts: string; ends?: string }>;
+  rules: Record<string, { name: string; rate: number; per?: number; cap: number; unit: string; starts: string; ends?: string }>;
 };
 type Line = RewardProgress & {
   key: string;
@@ -62,7 +68,9 @@ const actions = {
   extra: '添加奖励规则',
   use: '登记使用或预约',
 };
-type Edit = { action: keyof typeof actions; c: Card; q?: Service; key?: string };
+type Edit = { action: keyof typeof actions; c: Card; q?: Service; key?: string; suggestion?: Suggestion };
+const missingFields = ({ rule }: Suggestion) =>
+  [!rule.cycle && '周期', !rule.rate && '奖励比例', !rule.cap && '奖励上限'].filter(Boolean).join('、');
 const options = (values: string[]) => values.map((value) => ({ value, label: value }));
 const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 const uuid = () =>
@@ -151,7 +159,7 @@ function Editor({
               : {}
             : key
               ? c.rules[key]
-              : { unit: '积分', rate: 1, cycle: 'month', scope: 'card', starts: data.date.slice(0, 7) + '-01' };
+              : edit.suggestion?.rule ?? { unit: '积分', rate: 1, cycle: 'month', scope: 'card', starts: data.date.slice(0, 7) + '-01' };
   return (
     <Modal open centered={action === 'personal'} title={action === 'personal' ? actions[action] : actions[action] + ' · ' + c.label}
       footer={null} onCancel={close} maskClosable={false}>
@@ -191,6 +199,9 @@ function Editor({
           </>
         ) : (
           <>
+            {edit.suggestion && <Alert type="info" title={edit.suggestion.source}
+              description={(missingFields(edit.suggestion) ? '请补充' + missingFields(edit.suggestion) + '。' : '') +
+                '请核对累计范围、渠道和生效日。生效日暂按所选周期起始日填写，保存后参与推荐和提醒。'} />}
             {field('name', '名称', <Input maxLength={32} />)}
             {action === 'asset' ? (
               <>
@@ -246,7 +257,8 @@ function Editor({
                     />,
                   )}
                   {field('unit', '奖励单位', <Select options={options(['积分', '元', '里程', 'UP金', '次'])} />)}
-                  {field('rate', '每元奖励（1% 填 0.01）', num(0.000001, 6, 10000))}
+                  {field('per', '每消费多少元（默认 1）', num(1), false)}
+                  {field('rate', '对应奖励（1% 填 0.01）', num(0.000001, 6, 10000))}
                   {field('cap', '每期奖励上限', num(0.01))}
                   {field('minimum', '最低消费总额', num(), false)}
                   {field('count', '至少几笔', num(0, 0, 10000), false)}
@@ -355,6 +367,8 @@ export function Wallet({
           .includes(term.toLowerCase())),
   );
   const all = lines.filter((l) => (!id || l.ids.includes(id)) && !(advice && l.reference));
+  const drafts = rules || mode === 'progress'
+    ? filtered.flatMap(c => (c.suggestions ?? []).map(s => ({ c, s }))) : [];
   const worth = (l: Line) => (l.unit === '元' ? l.delta : l.worth != null ? (l.delta * l.worth) / 1000 : undefined);
   const ranked = [...all].sort((a, b) =>
     plan
@@ -464,6 +478,22 @@ export function Wallet({
             未出账、商户排除和资格请对照银行。
           </small>
           <div className="wl-grid wl-rewards">
+            {drafts.map(({ c, s }) => (
+              <article key={c.id + ':' + s.rule.name}>
+                {!rules && <small>{c.label}</small>}
+                <b>{s.rule.name} <Tag color="blue">官网参考 · 待核对</Tag></b>
+                <small>{s.source}</small>
+                {s.preview ? <RewardTarget line={s.preview} rules={rules} current={false} />
+                  : <strong>{missingFields(s) ? '待补充' + missingFields(s) : '请核对奖励条件'}</strong>}
+                <small>{s.rule.scope === 'owner' ? '同一持卡人本行合计' : '仅此卡'} · 确认前不推荐、不提醒</small>
+                <Flex wrap align="center" gap={12}>
+                  {rules ? <Button onClick={() => set({ action: 'extra', c, suggestion: s })}>
+                    {s.preview ? '核对并启用' : '补全规则'}
+                  </Button> : <Link to={'/cards?tab=points&cardId=' + c.id}>前往核对</Link>}
+                  {c.url && <a target="_blank" rel="noreferrer" href={c.url}>查看官网</a>}
+                </Flex>
+              </article>
+            ))}
             {(preview ? ranked.slice(0, 2) : ranked).map((l) => (
               <article key={l.key} data-done={!l.reference && !l.unknown && l.earned >= l.cap}>
                 {!rules && <small>
@@ -499,7 +529,7 @@ export function Wallet({
               </article>
             ))}
           </div>
-          {rules && !all.length && <div className="wl-no-target">
+          {rules && !all.length && !drafts.length && <div className="wl-no-target">
             <b>尚无可计算的专属封顶金额</b>
             <small>可在下方查看渠道上限，或按银行条款添加奖励倍率和上限。保存后自动计算封顶金额和消费进度。</small>
           </div>}
@@ -510,7 +540,7 @@ export function Wallet({
           {quote.error && (
             <Alert type="warning" title="试算暂时失败，请重试" action={<Button onClick={quote.refresh}>重试</Button>} />
           )}
-          {!quote.loading && !quote.error && !ranked.length && <small>暂无可计算规则，需补充卡种或奖励条件。</small>}
+          {!rules && !drafts.length && !quote.loading && !quote.error && !ranked.length && <small>暂无可计算规则，需补充卡种或奖励条件。</small>}
         </>
       )}
       {!advice &&
@@ -575,7 +605,7 @@ export function Wallet({
                   </Flex>
                   {Object.entries(c.rules).map(([key, r]) => (
                     <div key={key}>
-                      {r.name} · 每元 {r.rate} · 上限 {r.cap}
+                      {r.name} · 每{r.per ?? 1}元 {r.rate} · 上限 {r.cap}
                       {r.unit} · {r.starts} 至 {r.ends || '长期'}
                       <Button type="link" onClick={() => set({ c, action: 'extra', key })}>
                         编辑
@@ -671,7 +701,7 @@ export function Wallet({
       ) : (
         <details open={advice || expanded || !!id || undefined}>
           <summary className="wl-title">
-            <Icon/><b>{head}</b><small>{rights ? filtered.length + ' 张卡' : all.length + ' 项'}</small><RightOutlined/>
+            <Icon/><b>{head}</b><small>{rights ? filtered.length + ' 张卡' : all.length + drafts.length + ' 项'}</small><RightOutlined/>
           </summary>
           <div className="wl-content">{body}</div>
         </details>

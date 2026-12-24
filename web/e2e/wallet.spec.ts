@@ -1,4 +1,45 @@
 import { expect, test } from '@playwright/test';
+
+for (const width of [375, 1440]) test('非专属卡官网试算和补全确认 ' + width, async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width, height: 900 });
+  const rule = { name: '微信消费返现', unit: '元', rate: 0.01, cap: 100, channels: ['微信'],
+    cycle: 'month', scope: 'card', starts: '2026-12-01' };
+  const c = { id: 5, label: '示例银行 · 旅行信用卡 1234', status: 'ready', p: { alert: true, warn: 90 },
+    url: 'https://example.org', needs: [], references: [], assets: {}, rules: {}, services: [],
+    suggestions: [
+      { source: '微信消费返现1%，每月返现上限100元。', rule,
+        preview: { ...rule, amount: 900, earned: 9, unknown: false, goal: { target: 10000, gap: 9100 } } },
+      { source: '支付宝每月积分上限为2万分', rule: { ...rule, name: '支付宝消费积分', cap: 20000,
+        rate: undefined, unit: '积分', channels: ['支付宝'] } },
+    ] };
+  const writes: unknown[] = [];
+  await page.route('**/api/offers/channel-points', route => route.fulfill({ json: { channels: [], groups: [] } }));
+  await page.route('**/api/offers/portfolio**', route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: { cards: [c], channels: ['微信', '支付宝'], lines: [], date: '2026-12-22' } });
+  });
+  await page.goto('/cards?tab=points&cardId=5');
+  await expect(page.locator('.wl-target')).toContainText('¥10,000');
+  await expect(page.locator('.wl-target')).toContainText('¥9,100');
+  await expect(page.getByText('待补充奖励比例')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await page.screenshot({ path: info.outputPath('generic-' + width + '.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '补全规则' }).click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.locator('#rate')).toHaveValue('');
+  await expect(modal.locator('#cap')).toHaveValue(/^20000(\.00)?$/);
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: '核对并启用' }).click();
+  await modal.locator('button[type=submit]').click();
+  await expect(modal).toBeHidden();
+  expect(writes).toMatchObject([{ action: 'extra', value: rule }]);
+});
 for (const width of [375, 1440])
   test('持卡权益共享预留与规则保存 ' + width, async ({ page, request }) => {
     await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });

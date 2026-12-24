@@ -169,7 +169,7 @@ function merchantFrom(title: string) {
 
 // 只从匹配产品原文提取，条件不完整的规则不自动参与估算。
 export function rewardClauses(lines: string[]) {
-  return [...new Set(lines.filter(line => line.length >= 8 && /积分|里程|返现|立减金|成长金/.test(line)
+  return [...new Set(lines.filter(line => line.length >= 8 && /积分|积\d+分|里程|返现|立减金|成长金|返利|返还[\d.]+%/.test(line)
     && /每|上限|有效期|限额|累积|累计|不计|不享|倍|兑换|返还|折算|封顶|到期|失效/.test(line)))]
     .slice(0, 12).map(line => line.slice(0, 800));
 }
