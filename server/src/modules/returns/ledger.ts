@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { daysBetween, fromYmd, isValidYmd, today, ymd } from '../../lib/dates';
 import { ApiError, MAX_INT32 } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
+import { paymentFields } from './payment';
 
 const money = z.int().positive().max(MAX_INT32);
 const date = z.string().refine(isValidYmd, '请填写有效日期');
@@ -17,9 +18,13 @@ const base = z.object({
   description: z.string().trim().min(1).max(120),
 });
 export const planInput = base.extend({
+  ...paymentFields.shape,
   orderKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   source: account.default(''), expected: money, due: date, notify: z.boolean().default(true),
-}).refine(p => p.due >= p.date, '回款日不能早于消费日');
+}).refine(p => p.due >= p.date, '回款日不能早于消费日')
+  .refine(p => (p.gross ?? p.amount) >= p.amount, '订单原价不能低于实际支付')
+  .refine(p => p.basis !== 'gross' || p.expected === (p.gross ?? p.amount), '按原价回款时应回金额须等于订单原价')
+  .refine(p => p.basis !== 'paid' || p.expected === p.amount, '按实付回款时应回金额须等于实际支付');
 export const receiptInput = base.extend({
   planIds: z.array(z.int().positive().max(MAX_INT32)).max(100).default([]),
   planBalances: z.array(money).min(1).max(100).optional(),

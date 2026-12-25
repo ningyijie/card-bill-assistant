@@ -136,6 +136,8 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
         {p.fromBill && <Tag>账单识别</Tag>}
       </Flex>
       <div className="monthly-secondary">{p.date} 消费 {money(p.amount)} {p.source && ' · ' + p.source}</div>
+      {p.gross && p.gross > p.amount && <div className="monthly-secondary">原价 {money(p.gross)} · {p.discountLabel || '支付优惠'} {money(p.gross - p.amount)}</div>}
+      {p.expected !== p.amount && <div>{p.left ? '预计' : '已实现'}净收益 {money(p.expected - p.amount)}</div>}
       <div>{p.due} 应回{p.destination ? '至 ' + p.destination : ' · 未指定收款卡'}{!!p.left && !p.notify && ' · 未开提醒'}</div>
     </div>
     <div>

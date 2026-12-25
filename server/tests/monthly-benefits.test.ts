@@ -4,7 +4,8 @@ import { fromYmd } from '../src/lib/dates';
 
 const db = vi.hoisted(() => ({
   appSetting: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
-  card: { findFirst: vi.fn() }, bill: { findFirst: vi.fn() },
+  card: { findFirst: vi.fn(), findMany: vi.fn() }, bill: { findFirst: vi.fn() },
+  returnPlan: { findMany: vi.fn() },
   cardOfferSaving: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
   billTransaction: { findMany: vi.fn() }, rewardOffer: { findUnique: vi.fn() }, $executeRaw: vi.fn(),
 }));
@@ -37,6 +38,18 @@ beforeEach(() => {
     periods: [{ label: '2026-12', startsOn: '2026-12-01', endsOn: '2026-12-31', estimatedCount: 8, remaining: 2 }] }] }]);
   db.cardOfferSaving.findMany.mockResolvedValue([{ offerId: 2, cardId: 12, offer: { title: '县域商户立减' }, card, amount: 20 }]);
   db.billTransaction.findMany.mockResolvedValue([{ cardId: 12, amount: 5000, description: '财付通-商户', transactionDate: fromYmd(day) }]);
+});
+
+it('月度实省只取回款中的支付优惠，历史应回差额不计入，删除后随查询移除', async () => {
+  db.appSetting.findMany.mockResolvedValue([{ key: 'nas.returns.payment.v1.plan.61', value: JSON.stringify({
+    gross: 1078800, discountLabel: '测试立减金', basis: 'gross',
+  }) }]);
+  db.card.findMany.mockResolvedValue([card]);
+  db.returnPlan.findMany.mockResolvedValueOnce([{ id: 61, date: day, amount: 1078477, source: '浙商银行（1234）', description: '商户' },
+    { id: 62, date: day, amount: 20, expected: 30, source: '浙商银行（1234）', description: '旧记录' }]).mockResolvedValueOnce([]);
+  const result = await loadMonthlyBenefits('2026-12', fromYmd(day));
+  expect(result.cardSavings[0]).toMatchObject({ cardId: 12, discount: 3.23, manual: 20, total: 23.23 });
+  expect((await loadMonthlyBenefits('2026-12', fromYmd(day))).total).toBe(20);
 });
 
 it('从文旅卡官网分别收录立减金、县域权益和一次性新客礼', () => {

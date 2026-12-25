@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import router from '../src/routes/returns.routes';
 
 const db = vi.hoisted(() => ({
-  appSetting: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn(), deleteMany: vi.fn() },
+  appSetting: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
   returnRule: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   billTransaction: { findMany: vi.fn() },
   returnPlan: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -40,6 +40,24 @@ const send = (path: string, payload: unknown, method = 'POST') =>
 const plan = { date: '2025-01-01', amount: 9900, destination: '工行1234', description: '消费', expected: 9800, due: '2025-01-08' };
 const receipt = { date: '2025-01-08', amount: 5000, destination: plan.destination, description: '到账', planIds: [1] };
 
+it('支付优惠与消费同时保存、读取和删除，拒绝原价与回款方式冲突', async () => {
+  const promo = { ...plan, gross: 10223, discountLabel: '红包', basis: 'gross', expected: 10223 };
+  expect((await send('/plans', [{ ...promo, gross: 9800 }])).status).toBe(400);
+  expect((await send('/plans', [{ ...promo, basis: 'paid' }])).status).toBe(400);
+  db.returnPlan.create.mockResolvedValueOnce({ id: 33 });
+  expect((await send('/plans', [promo])).status).toBe(201);
+  const saved = db.returnPlan.create.mock.lastCall![0].data;
+  expect(saved).not.toHaveProperty('gross');
+  const meta = db.appSetting.upsert.mock.lastCall![0].create;
+  db.returnPlan.findMany.mockResolvedValueOnce([{ ...saved, id: 33 }]);
+  db.returnReceipt.findMany.mockResolvedValueOnce([]);
+  db.returnRule.findMany.mockResolvedValueOnce([]);
+  db.appSetting.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([meta]);
+  expect(await (await fetch(url + '/')).json()).toMatchObject({ plans: [promo] });
+  expect((await fetch(url + '/plans/33', { method: 'DELETE' })).status).toBe(200);
+  expect(db.appSetting.deleteMany).toHaveBeenCalledWith({ where: { key: meta.key } });
+});
+
 it('常用收款卡按账号和顺序保存，改名和清空不改写历史记录和规则', async () => {
   const saved = Array.from({ length: 50 }, (_, i) => '示例储蓄卡 ' + String(i).padStart(4, '0'));
   const response = await send('/destinations', { previous: [], destinations: saved.map(s => ' ' + s + ' ') }, 'PUT');
@@ -53,7 +71,7 @@ it('常用收款卡按账号和顺序保存，改名和清空不改写历史记�
   db.returnReceipt.findMany.mockResolvedValueOnce([]);
   db.returnRule.findMany.mockResolvedValueOnce([]);
   expect(await (await fetch(url + '/')).json()).toMatchObject({ destinations: saved });
-  expect(db.appSetting.findMany).toHaveBeenLastCalledWith({
+  expect(db.appSetting.findMany).toHaveBeenCalledWith({
     where: { key: { startsWith: prefix } }, orderBy: { key: 'asc' }, select: { value: true },
   });
   const updated = ['招行 1234'];

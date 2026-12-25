@@ -1,5 +1,34 @@
 import { expect, it } from 'vitest';
-import { balances, blank, groupPurchases, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
+import { balances, blank, entryInput, groupPurchases, paymentStats, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
+
+it('支付截图换算为分，按单笔、整批、标题、自动的优先级计算应回', () => {
+  const { drafts } = readDrafts({ status: 'ready', pages: [{ index: 1, fields: { tail: '1234' },
+    transactions: [{ date: '2026-12-25', amount: 10784.77, description: '门店', gross: 10788, discountLabel: '支付红包' }] }] },
+    'plans', ['测试银行（1234）'], '');
+  const ledger: Ledger = { today: '2026-12-25', receipts: [], plans: [] };
+  const editor: Editor = { kind: 'plans', draft: drafts[0] };
+  const first = preview(ledger, editor, drafts, 10)[0];
+  expect(entryInput('plans', first.value)).toMatchObject({ amount: 1078477, expected: 1078800, gross: 1078800, basis: 'gross',
+    discountLabel: '支付红包', source: '测试银行（1234）' });
+  ledger.rules = [{ id: 1, keyword: '门店', days: 5, billFrom: null, destination: '', basis: 'paid' }];
+  expect(preview(ledger, editor, drafts, 10)[0].value.expected).toBe(1078477);
+  expect(preview(ledger, editor, drafts, 10, undefined, { basis: 'custom', customExpected: 777 })[0].value.expected).toBe(777);
+  expect(preview(ledger, editor, [{ ...drafts[0], basis: 'paid' }], 10, undefined, { basis: 'gross' })[0].value.expected).toBe(1078477);
+  expect(preview(ledger, editor, [{ ...drafts[0], gross: 1 }], 10)[0].error).toContain('原价');
+});
+
+it('按应回匹配，跨月收齐后确认收益，历史差额与负收益不计入红包', () => {
+  const promo = { ...plan, amount: 1078477, gross: 1078800, expected: 1078800, due: '2027-01-02' };
+  const ledger: Ledger = { today: '2027-01-03', plans: [promo], receipts: [] };
+  const draft = { ...blank('2027-01-02', promo.destination), description: '到账', amount: promo.expected };
+  expect(preview(ledger, { kind: 'receipts', draft }, [draft], 10)[0].value.planIds).toEqual([1]);
+  ledger.receipts = [{ ...draft, id: 3, amount: 100, allocations: [{ planId: 1, amount: 100 }] }];
+  expect(paymentStats(balances(ledger))).toMatchObject({ estimated: 323, realized: 0, discount: 323 });
+  ledger.receipts.push({ ...draft, id: 4, amount: promo.expected - 100, allocations: [{ planId: 1, amount: promo.expected - 100 }] });
+  expect(paymentStats(balances(ledger)).months).toEqual([['2026-12', { estimated: 323, realized: 323, discount: 323 }]]);
+  ledger.plans.push({ ...plan, id: 9 });
+  expect(paymentStats(balances(ledger))).toMatchObject({ estimated: -677, realized: 323, discount: 323 });
+});
 
 it('本批天数或指定日期优先于标题，按字段保留单图和单笔例外，允许明确清空卡和当天回款', () => {
   const draft = { ...blank('2026-12-09', '筛选卡'), description: '礼品券', amount: 100 };

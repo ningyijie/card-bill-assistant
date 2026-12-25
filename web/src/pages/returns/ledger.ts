@@ -5,7 +5,13 @@ export type Kind = 'plans' | 'receipts';
 interface Entry {
   id: number; date: string; amount: number; description: string; destination: string;
 }
-export interface Plan extends Entry {
+export type Basis = 'gross' | 'paid' | 'custom';
+export type ReturnDefault = { basis?: Basis; customExpected?: number };
+export const basisLabels = { gross: '按订单原价', paid: '按实际支付', custom: '自定义金额' };
+interface Payment {
+  gross?: number; discountLabel?: string; basis?: Basis; saving?: 'auto' | 'include' | 'exclude';
+}
+export interface Plan extends Entry, Payment {
   source: string; expected: number; due: string; notify: boolean;
   fromBill?: boolean; orderKey?: string;
 }
@@ -18,11 +24,11 @@ export function dayOffset(date: string, due: string) {
   return (Date.parse(date + 'T00:00:00Z') - Date.parse(due + 'T00:00:00Z')) / 86400000;
 }
 export const reviewIncome = (s: string) => /工资|薪酬|结息|利息|理财|赎回|退款|退货|冲正|撤销|红包|返现|贷款发放|代发/.test(normal(s));
-export interface ReturnRule { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
+export interface ReturnRule extends ReturnDefault { id: number; keyword: string; days: number; destination: string; billFrom: string | null }
 export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rules?: ReturnRule[]; destinations?: string[] }
 export type SharedReturn = { due?: string; destination?: string };
 export type BatchReturn = { days: number; due?: string; destination: string };
-type CaptureRow = {
+type CaptureRow = Payment & {
   position?: number; region?: { top: number; bottom: number };
   review?: string; unitPrice?: number; orderKey?: string;
 };
@@ -94,13 +100,34 @@ export function totals(rows: ReturnType<typeof balances>) {
   }), { spent: 0, expected: 0, received: 0, left: 0, overdue: 0, due: 0 });
 }
 
+export function paymentStats(rows: ReturnType<typeof balances>) {
+  const blankGain = () => ({ estimated: 0, realized: 0, discount: 0 });
+  const total = blankGain();
+  const months = new Map<string, typeof total>();
+  const cards = new Map<string, number>();
+  for (const row of rows) {
+    const month = row.date.slice(0, 7);
+    const bucket = months.get(month) ?? blankGain();
+    months.set(month, bucket);
+    const discount = (row.gross ?? row.amount) - row.amount;
+    const source = row.source || '未指定消费卡';
+    if (discount > 0) cards.set(source, (cards.get(source) ?? 0) + discount);
+    for (const gain of [total, bucket]) {
+      gain.discount += discount;
+      gain.estimated += row.expected - row.amount;
+      if (!row.left) gain.realized += row.received - row.amount;
+    }
+  }
+  return { ...total, months: [...months].sort(([a], [b]) => b.localeCompare(a)), cards: [...cards].sort((a, b) => b[1] - a[1]) };
+}
+
 export function identity(row: Omit<Entry, 'id'>, kind: Kind) {
   return JSON.stringify([row.date, row.amount, normal(row.destination), normal(row.description),
     kind === 'plans' && 'source' in row ? normal(String(row.source)) : '']);
 }
 
 // 在核对界面按顺序预占余额，批量导入时后续流水不能重复核销。
-export function preview(data: Ledger, editor: Editor, rows: Draft[], days: number, schedule?: BatchReturn) {
+export function preview(data: Ledger, editor: Editor, rows: Draft[], days: number, schedule?: BatchReturn, mode?: ReturnDefault) {
   const { kind, id } = editor;
   const receipts = kind === 'receipts';
   // 整批设置只用于新消费。预览时逐字段合并，追加截图也能跟随，单笔和单图的例外优先。
@@ -147,11 +174,16 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     const selected = candidates.filter(p => planIds.includes(p.id));
     const sum = selected.reduce((n, p) => n + p.left, 0);
     const due = dueOn(row, batch?.days ?? rule?.days ?? days, batch?.due);
-    const expected = row.expected ?? row.amount;
+    const preset = !id && mode?.basis ? mode : rule;
+    const basis: Basis = row.basis ?? (row.expected !== undefined ? (row.expected === row.amount ? 'paid' : 'custom')
+      : preset?.basis ?? (row.gross && row.gross > row.amount ? 'gross' : 'paid'));
+    const expected = basis === 'gross' ? row.gross ?? row.amount : basis === 'paid' ? row.amount
+      : row.expected ?? preset?.customExpected ?? 0;
     const error = conflict ? '同一订单出现不同金额，请核对原图及已有记录，移除有误的草稿'
       : !validDate(row.date) || row.date > data.today ? '请核对交易日期'
       : !row.description.trim() ? '请填写交易摘要'
       : !row.amount ? '请填写交易金额'
+      : !receipts && row.gross !== undefined && row.gross < row.amount ? '订单原价不能低于实际支付'
       : !receipts && (!expected || !due || due < row.date) ? '请核对应回金额和日期'
       : selected.length !== planIds.length ? '所选消费已不可用，请重新匹配'
       : selected.length > 1 && new Set(selected.map(p => normal(p.destination)).filter(Boolean)).size > 1 ? '收款卡不同，不能合并匹配'
@@ -160,7 +192,7 @@ export function preview(data: Ledger, editor: Editor, rows: Draft[], days: numbe
     if (!duplicate && !error && !requiresReview(row)) for (const p of plans) {
       if (planIds.includes(p.id)) p.left -= selected.length === 1 ? row.amount : p.left;
     }
-    return { duplicate, conflict, error, auto, candidates, exact, selected, rule, value: { ...row, destination, expected, due, planIds } };
+    return { duplicate, conflict, error, auto, candidates, exact, selected, rule, value: { ...row, basis, destination, expected, due, planIds } };
   });
 }
 
@@ -173,7 +205,9 @@ function validDate(date: string) {
 export function entryInput(kind: Kind, row: ReturnType<typeof preview>[number]['value']) {
   const { date, amount, description, destination, planIds, source, due, expected, notify, orderKey, captureRef } = row;
   const base = { date, amount, description, destination, ...(captureRef ? { captureRef } : {}) };
-  return kind === 'receipts' ? { ...base, planIds } : { ...base, source, due, expected, notify, ...(orderKey ? { orderKey } : {}) };
+  const payment = row.gross ? { basis: row.basis, gross: row.gross, discountLabel: row.discountLabel, saving: row.saving }
+    : row.basis !== 'paid' ? { basis: row.basis } : {};
+  return kind === 'receipts' ? { ...base, planIds } : { ...base, source, due, expected, notify, ...payment, ...(orderKey ? { orderKey } : {}) };
 }
 
 export interface Capture {
@@ -194,12 +228,17 @@ export function readDrafts(capture: Capture, kind: Kind, accounts: string[], des
     else if (page.warning) warnings.push('第 ' + page.index + ' 张 · ' + page.warning);
     return page.transactions.map((row, index): Draft => {
       const tail = row.tail || page.fields.tail;
-      const matches = tail ? accounts.filter(name => name.includes(tail) && (!page.fields.bankName || name.includes(page.fields.bankName))) : [];
+      const matches = tail ? accounts.filter(name => {
+        const account = normal(name.split(' · ')[0]);
+        return (account.endsWith('(' + tail + ')') || account.endsWith(tail)) &&
+          (!page.fields.bankName || account.includes(normal(page.fields.bankName)));
+      }) : [];
       const label = matches.length === 1 ? matches[0] : tail ? (page.fields.bankName || '尾号') + tail : '';
       const date = validDate(row.date) ? row.date : '';
       const captureRef = id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
         ? { id, page: page.index, row: index + 1 } : undefined;
       return { ...blank(date, kind === 'receipts' ? label || destination : destination),
+        ...(kind === 'plans' && row.gross ? { gross: Math.round(row.gross * 100), discountLabel: row.discountLabel } : {}),
         ...(kind === 'plans' && row.unitPrice && !row.amount ? { unitPrice: Math.round(row.unitPrice * 100) } : {}),
         captureRef, original: files[page.index - 1], position: row.position ?? index + 1, region: row.region,
         review: row.review, orderKey: kind === 'plans' ? row.orderKey : undefined,

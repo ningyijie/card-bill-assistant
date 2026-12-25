@@ -1,5 +1,27 @@
 import { expect, test } from '@playwright/test';
 
+test('本月实省展示支付优惠和待核对原因，可返回原消费', async ({ page, request }) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width: 375, height: 812 });
+  const card = { id: 7, bankName: '示例银行', displayLast4: '1234', nickname: '测试卡', profile: {} };
+  await page.route('**/api/offers/catalog', route => route.fulfill({ json: { cards: [card], offers: [] } }));
+  await page.route('**/api/offers/monthly-benefits?*', route => route.fulfill({ json: {
+    rows: [], savings: [], billRewardEntries: [], cardSavings: [{ key: '7', ...card, cardId: 7, cardLast4: '1234',
+      cashback: 0, cardCredit: 0, discount: 3.23, total: 3.23, manual: 0, pending: 1, currency: 'CNY',
+      payments: [{ id: 3, date: '2026-12-25', amount: 3.23, label: '立减金', status: 'counted' },
+        { id: 4, date: '2026-12-26', amount: 1, label: '红包', status: 'review' }] }],
+  } }));
+  await page.route('**/api/offers/earnings?*', route => route.fulfill({ json: [] }));
+  await page.goto('/use?pane=savings');
+  await expect(page.locator('.monthly-total')).toContainText('¥3.23');
+  await page.getByRole('button', { name: '核对明细' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('立减金 ¥3.23');
+  await expect(dialog).toContainText('疑似重复');
+  await expect(dialog.getByRole('link', { name: '查看消费' }).last()).toHaveAttribute('href', '/returns?plan=4');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
 test('本期用卡同时显示门槛、封顶差额和次月时间，桌面及手机可读', async ({ page, request }, info) => {
   await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
   await request.put('/api/skins/active', { data: { id: 'modern', version: '1.0.0' } });

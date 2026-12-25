@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: {
   billTransaction: { findMany: mock.transactions }, cardOfferSaving: { findMany: mock.savings },
-  appSetting: { findUnique: async () => null, upsert: mock.saveModel },
+  appSetting: { findUnique: async () => null, upsert: mock.saveModel, findMany: async () => [] },
   returnPlan: { findMany: async () => [
     { expected: 10000, due: '2026-01-10', allocations: [{ amount: 2500 }] },
     { expected: 10000, due: '2026-01-11', allocations: [{ amount: 10000 }] },

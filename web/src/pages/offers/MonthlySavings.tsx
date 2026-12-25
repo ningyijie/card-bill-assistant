@@ -13,21 +13,23 @@ export type Saving = SavingTarget & { amount: number; billRewardKeys: string[] |
 export type BillReward = { key: string; cardKey: string; cardId: number | null; date: string; description: string;
   amount: number; currency: string; kind: 'cashback' | 'card_credit' };
 export type CardSaving = { key: string; cardId: number | null; bankName: string; cardLast4: string | null; nickname: string | null;
+  discount?: number; payments?: { id: number; date: string; label: string; amount: number; status: 'counted' | 'covered' | 'excluded' | 'review' }[];
   currency: string; total: number; cashback: number; cardCredit: number; manual: number; pending: number };
 const sources = [
   { key: 'cashback', label: '返现' },
   { key: 'cardCredit', label: '刷卡金' },
   { key: 'manual', label: '手动补充' },
+  { key: 'discount', label: '支付优惠' },
 ] as const;
 
 const yuan = (amount: number) => formatMoney(amount, 'CNY');
 
 export function SavingsOverview({ rows, month }: { rows: CardSaving[]; month: string }) {
-  const totals = new Map<string, { total: number; cashback: number; cardCredit: number; manual: number }>();
+  const totals = new Map<string, { total: number; cashback: number; cardCredit: number; manual: number; discount: number }>();
   for (const row of rows) {
-    const amounts = totals.get(row.currency) ?? { total: 0, cashback: 0, cardCredit: 0, manual: 0 };
+    const amounts = totals.get(row.currency) ?? { total: 0, cashback: 0, cardCredit: 0, manual: 0, discount: 0 };
     amounts.total += Math.round(row.total * 100);
-    for (const { key } of sources) amounts[key] += Math.round(row[key] * 100);
+    for (const { key } of sources) amounts[key] += Math.round((row[key] ?? 0) * 100);
     totals.set(row.currency, amounts);
   }
   const currencies = [...totals.keys()].sort((a, b) => Number(b === 'CNY') - Number(a === 'CNY'));
@@ -41,7 +43,7 @@ export function SavingsOverview({ rows, month }: { rows: CardSaving[]; month: st
           <strong>{formatMoney(amounts.total / 100, currency)}</strong>
         </div>
         <div className="monthly-breakdown">
-          <div className="monthly-sources">
+          <div className="monthly-sources monthly-four">
             {sources.map(({ key, label }) => <div key={key}>
               <span><i className={`monthly-${key}`} />{label}</span>
               <strong>{formatMoney(amounts[key] / 100, currency)}</strong>
@@ -80,9 +82,9 @@ function SavingsDetails({ month, row, entries, savings, edit, close }: {
 }) {
   return <Modal open title={cardDisplayLabel(row)} footer={null} onCancel={close} className="monthly-details">
     <div className="monthly-line"><strong>{displayPeriod(month)}实省合计</strong><strong>{formatMoney(row.total, row.currency)}</strong></div>
-    <div className="monthly-sources">
+    <div className="monthly-sources monthly-four">
       {sources.map(({ key, label }) => <div key={key}>
-        <span>{label}</span><strong>{formatMoney(row[key], row.currency)}</strong>
+        <span>{label}</span><strong>{formatMoney(row[key] ?? 0, row.currency)}</strong>
       </div>)}
     </div>
     {!!entries.length && <section>
@@ -101,7 +103,17 @@ function SavingsDetails({ month, row, entries, savings, edit, close }: {
       <h4>手动优惠记录</h4>
       {savings.map((saving) => <SavingLine key={saving.offerId} row={saving} edit={edit} />)}
     </section>}
-    {!entries.length && !savings.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当月暂无实省记录" />}
+    {!!row.payments?.length && <section>
+      <h4>回款消费中的支付优惠</h4>
+      {row.payments.map(p => <div key={p.id} className="monthly-line">
+        <div>{displayDate(p.date)} · {p.label} {yuan(p.amount)}
+          <div className="monthly-secondary">{{ counted: '已计入', covered: '账单或手动记录已含', excluded: '已排除',
+            review: '疑似重复，暂未计入。请编辑消费核对' }[p.status]}</div>
+        </div>
+        <a href={'/returns?plan=' + p.id}>查看消费</a>
+      </div>)}
+    </section>}
+    {!entries.length && !savings.length && !row.payments?.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当月暂无实省记录" />}
   </Modal>;
 }
 
@@ -112,12 +124,20 @@ export function MonthlySavings({ month, rows, savings, entries, edit }: {
   const [detailKey, setDetailKey] = useState<string>();
   const detail = rows.find((row) => row.key === detailKey);
   const pending = savings.filter((saving) => saving.pendingAmount > 0);
+  const pendingPayments = rows.flatMap(row => (row.payments ?? []).filter(p => p.status === 'review').map(p => ({ row, p })));
+  const reviewCount = pending.length + pendingPayments.length;
   const counted = savings.filter((saving) => !saving.pendingAmount);
   const shown = expanded ? rows : rows.slice(0, 6);
   return <div className="monthly-savings">
-    {!!pending.length && <section className="monthly-panel monthly-review">
-      <h3>待核对 · {pending.length} 条</h3>
+    {!!reviewCount && <section className="monthly-panel monthly-review">
+      <h3>待核对 · {reviewCount} 条</h3>
       <div className="monthly-secondary">以下待核对金额暂未计入实省。</div>
+      {pendingPayments.map(({ row, p }) => <div className="monthly-line" key={p.id}>
+        <div><strong>{p.label} · {yuan(p.amount)}</strong>
+          <div className="monthly-secondary">{cardDisplayLabel(row)} · {displayDate(p.date)} · 疑似重复</div>
+        </div>
+        <Button size="small" onClick={() => setDetailKey(row.key)}>核对明细</Button>
+      </div>)}
       {pending.map((saving) => <SavingLine key={`${saving.cardId}:${saving.offerId}`} row={saving} edit={edit} showCard />)}
     </section>}
     <section className="monthly-panel">

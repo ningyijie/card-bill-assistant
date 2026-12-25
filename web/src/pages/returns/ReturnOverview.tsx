@@ -1,4 +1,4 @@
-import { money, totals, type balances, type Ledger } from './ledger';
+import { money, paymentStats, totals, type balances, type Ledger } from './ledger';
 import { returnTiming } from './returnTiming';
 import './return-overview.css';
 
@@ -6,6 +6,34 @@ function Bar({ value, peak }: { value: number; peak: number }) {
   return <span className="ro-bar" aria-hidden="true">
     <i style={{ width: (peak ? 100 * value / peak : 0) + '%' }} />
   </span>;
+}
+
+function Gains({ rows }: { rows: ReturnType<typeof balances> }) {
+  if (!rows.some(p => p.gross || p.expected !== p.amount)) return null;
+  const stats = paymentStats(rows);
+  const peak = Math.max(0, ...stats.months.map(([, m]) => Math.abs(m.realized)));
+  return <div className="ro-gains">
+    <div className="monthly-sources">
+      <div><span>累计支付优惠</span><strong>{money(stats.discount)}</strong></div>
+      <div><span>预计净收益</span><strong>{money(stats.estimated)}</strong></div>
+      <div><span>已实现净收益</span><strong>{money(stats.realized)}</strong></div>
+    </div>
+    <details>
+      <summary>月度净收益与消费卡优惠</summary>
+      <p className="monthly-secondary">按所选消费归入消费月。预计净收益为应回减实付，收齐后计入已实现。支付优惠不重复加到净收益中。</p>
+      <div className="ro-charts">
+        <div><strong>消费月 · 已实现净收益</strong>
+          {stats.months.map(([month, m]) => <div className="ro-stat" key={month}>
+            <time>{month}</time><Bar value={Math.abs(m.realized)} peak={peak} /><b className={m.realized < 0 ? 'return-late' : ''}>{money(m.realized)}</b>
+          </div>)}
+        </div>
+        <div><strong>消费卡 · 支付优惠</strong>
+          {!stats.cards.length && <span className="monthly-secondary">暂无支付优惠</span>}
+          {stats.cards.map(([name, value]) => <div className="ro-card-gain" key={name}><span>{name}</span><b>{money(value)}</b></div>)}
+        </div>
+      </div>
+    </details>
+  </div>;
 }
 
 export function ReturnOverview({ rows, data, showSchedule }: {
@@ -45,6 +73,7 @@ export function ReturnOverview({ rows, data, showSchedule }: {
         <div><span>应回金额</span><strong>{money(sum.expected)}</strong></div>
         <div><span>已匹配回款</span><strong>{money(sum.received)}</strong></div>
       </div>
+      <Gains rows={rows} />
       {!!rows.length && <div className="ro-charts">
         <div className="ro-forecast">
           <div className="ro-heading">

@@ -10,6 +10,7 @@ import { allUnbilledScreenshots } from '../bills/screenshot-reconcile';
 import { canLinkSaving, loadMonthlyBillRewards, loadNeighboringBillRewards } from '../bills/transaction-reward-summary';
 import { appliesToCard } from './compare';
 import { summarizeMonthlyBenefitSavings } from './monthly-benefit-savings';
+import { paymentSavings } from './payment-savings';
 import { offerCatalog, rewardCards } from './service';
 import { readOfferRule } from './rules';
 
@@ -21,7 +22,8 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
   const lastDate = fromYmd(`${month}-${lastDayOfMonth(year, number)}`);
   const lastDay = ymd(lastDate);
   const through = ymd(now) < lastDay ? ymd(now) : lastDay;
-  const [catalog, savings, monthlyBillRewards] = await Promise.all([
+  const [payments, catalog, savings, monthlyBillRewards] = await Promise.all([
+    paymentSavings(month, month),
     offerCatalog(),
     prisma.cardOfferSaving.findMany({ where: { month }, select: { offerId: true, cardId: true, amount: true, billRewardKeys: true,
       offer: { select: { title: true } }, card: { select: { id: true, bankName: true, nickname: true, displayLast4: true } } } }),
@@ -122,7 +124,7 @@ export async function loadMonthlyBenefits(month: string, now = today()) {
   const billCredits = { currencies: monthlyBillRewards.currencies.filter(hasCredits), cards: monthlyBillRewards.cards.filter(hasCredits) };
   const billRewardEntries = [...monthlyBillRewards.rewardEntries, ...neighboringBillRewards]
     .sort((first, second) => second.date.localeCompare(first.date));
-  const savingsSummary = summarizeMonthlyBenefitSavings(month, catalog.cards, monthlyBillRewards.cards, savings, billRewardEntries);
+  const savingsSummary = summarizeMonthlyBenefitSavings(month, catalog.cards, monthlyBillRewards.cards, savings, billRewardEntries, payments);
   const automaticGoals = rows.flatMap(({ automatic, progress, card, linkedGoalId, reward, spendPriority }) =>
     !automatic || !progress || !reward || !linkedGoalId ? [] : [{
       ...progress, card, ruleId: linkedGoalId, automatic, annual: false, annualStatus: null,

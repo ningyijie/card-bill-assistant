@@ -53,6 +53,10 @@
   padding-top: 12px;
 }
 .ro-charts > div { display: grid; gap: 6px; align-content: start; }
+.ro-gains { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+.ro-gains summary { cursor: pointer; color: var(--primary); font-size: var(--ant-font-size-sm); }
+.ro-gains .ro-stat { grid-template-columns: 5em minmax(0, 1fr) auto; }
+.ro-card-gain { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: var(--ant-font-size-sm); }
 .ro-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .ro-heading span, .ro-stat { color: var(--text-secondary); font-size: var(--ant-font-size-sm); }
 .ro-heading button {

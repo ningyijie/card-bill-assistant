@@ -1,13 +1,16 @@
 import type { Prisma } from '../../generated/prisma/client';
 import { canLinkSaving, type BillRewardEntry, type loadMonthlyBillRewards } from '../bills/transaction-reward-summary';
 import { rewardOverlapDescription } from '../bills/transaction-rewards';
+import type { PaymentSaving } from './payment-savings';
 
 type Card = { id: number; bankName: string; nickname: string | null; displayLast4: string };
 type Saving = { offerId: number; cardId: number; card: Card; offer: { title: string };
   amount: Prisma.Decimal; billRewardKeys: Prisma.JsonValue };
 type BillCredits = Awaited<ReturnType<typeof loadMonthlyBillRewards>>['cards'];
 type CardSavings = Pick<BillCredits[number], 'key' | 'cardId' | 'bankName' | 'nickname' | 'cardLast4' | 'currency' | 'cashback' | 'cardCredit'>
-  & { manual: number; pending: number };
+  & { manual: number; pending: number; discount?: number; payments?: {
+    id: number; date: string; label: string; amount: number; status: 'counted' | 'excluded' | 'covered' | 'review';
+  }[] };
 
 const cents = (amount: number) => Math.round(amount * 100);
 const cardSavingsKey = (cardId: number) => JSON.stringify([cardId, 'CNY']);
@@ -35,7 +38,7 @@ function reconcileSaving(month: string, saving: Saving, billRewards: BillRewardE
 }
 
 export function summarizeMonthlyBenefitSavings(month: string, cards: Card[], billCredits: BillCredits, records: Saving[],
-  billRewards: BillRewardEntry[]) {
+  billRewards: BillRewardEntry[], payments: PaymentSaving[] = []) {
   const totals = new Map<string, CardSavings>();
   const addCard = (card: Card) => {
     const key = cardSavingsKey(card.id);
@@ -68,8 +71,36 @@ export function summarizeMonthlyBenefitSavings(month: string, cards: Card[], bil
     card.pending += cents(saving.pendingAmount);
     return saving;
   });
-  const cardSavings = [...totals.values()].map(({ manual, pending, ...row }) => ({
-    ...row, manual: manual / 100, pending: pending / 100, total: (cents(row.cashback) + cents(row.cardCredit) + manual) / 100,
+  // 逐笔消耗已计入的证据。相同金额的两笔红包不能同时被一条账单抵掉。
+  const used = new Set<string>();
+  for (const p of payments) {
+    if (!p.date.startsWith(month)) continue;
+    const card = addCard(p.card);
+    const sameTitle = (s: string) => [p.label, p.description].some(t => !!rewardOverlapDescription(t) &&
+      rewardOverlapDescription(t) === rewardOverlapDescription(s));
+    let status: NonNullable<CardSavings['payments']>[number]['status'] = 'counted';
+    if (p.saving === 'exclude') status = 'excluded';
+    else if (p.saving !== 'include') {
+      const bills = (rewardsByCard.get(p.card.id) ?? []).filter(b => b.date === p.date &&
+        cents(b.amount) === p.cents && !used.has('bill:' + b.key));
+      const manual = savings.filter(s => s.cardId === p.card.id && cents(s.countedAmount) === p.cents &&
+        !used.has('manual:' + s.offerId + ':' + s.cardId));
+      const bill = bills.find(b => sameTitle(b.description));
+      const record = manual.find(s => sameTitle(s.offer.title));
+      if (bill || record) {
+        status = 'covered';
+        used.add(bill ? 'bill:' + bill.key : 'manual:' + record!.offerId + ':' + p.card.id);
+      } else if (bills.length || manual.some(s => /红包|优惠|立减|抵扣/.test(s.offer.title))) {
+        status = 'review';
+        card.pending += p.cents;
+      }
+    }
+    if (status === 'counted') card.discount = (card.discount ?? 0) + p.cents;
+    (card.payments ??= []).push({ id: p.id, date: p.date, label: p.label, amount: p.cents / 100, status });
+  }
+  const cardSavings = [...totals.values()].map(({ manual, pending, discount, ...row }) => ({
+    ...row, ...(discount ? { discount: discount / 100 } : {}),
+    manual: manual / 100, pending: pending / 100, total: (cents(row.cashback) + cents(row.cardCredit) + manual + (discount ?? 0)) / 100,
   })).sort((first, second) => second.total - first.total || first.bankName.localeCompare(second.bankName, 'zh-CN'));
   // 月末提醒与页面使用同一份逐卡净额，外币单列，不折算成人民币。
   const total = cardSavings.reduce((sum, row) => row.currency === 'CNY' ? sum + cents(row.total) : sum, 0) / 100;

@@ -4,6 +4,8 @@ import { api } from '../../api/client';
 import { blank, defaultDays, entryInput, groupPurchases, money, preview, requiresReview, type BatchReturn, type Draft, type Editor, type Ledger } from './ledger';
 import { BatchSchedule, DestinationField, Schedule, SharedSchedule } from './ReturnSchedule';
 import { DraftSource } from './DraftSource';
+import { DefaultPayment, PaymentFields } from './PaymentFields';
+import type { ReturnDefault } from './ledger';
 import { captureDrafts } from './capture';
 import { StatementImport, type StatementBatch } from './StatementImport';
 
@@ -34,6 +36,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
   const receipt = kind === 'receipts';
   const [days] = useState(initialDays);
   const [schedule, setSchedule] = useState<BatchReturn>();
+  const [mode, setMode] = useState<ReturnDefault>({});
   const [rows, setRows] = useState<Draft[]>([editor.draft]);
   const [batch, setBatch] = useState<StatementBatch | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -45,7 +48,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
   const jump = (index: number) => rowRefs.current[index]?.scrollIntoView?.({ block: 'start' });
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const checked = preview(data, editor, rows, days, schedule);
+  const checked = preview(data, editor, rows, days, schedule, mode);
   const imports = rows.some(row => !!row.screenshot);
   const valid = checked.filter(r => !r.duplicate && !r.error && !requiresReview(r.value));
   const pending = checked.findIndex(r => !r.duplicate && (r.error || requiresReview(r.value)));
@@ -157,7 +160,11 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
         {!id && <span className="monthly-secondary">本地识别，每批最多 10 张。请核对日期和方向。</span>}
         {manage && <Button type="link" className="return-manage" size="small" onClick={manage}>管理收款卡</Button>}
       </Flex>}
-      {!id && !receipt && !imports && <span className="monthly-secondary">本地识别，每批最多 10 张。默认全额回款。</span>}
+      {!id && !receipt && <DefaultPayment batch value={mode} change={next => {
+        setMode(next);
+        setRows(current => current.map(r => ({ ...r, confirmed: false })));
+      }} />}
+      {!id && !receipt && !imports && <span className="monthly-secondary">本地识别，每批最多 10 张。单笔调整优先。</span>}
       {imports && <div className="return-summary">
         <strong>可保存 {valid.length} 笔</strong>
         <span>待核对 {pendingCount} 笔</span>
@@ -204,7 +211,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
           <label>{receipt ? '到账日' : '消费日'}<Input type="date" max={data.today} value={row.date}
             status={flagged && (!row.date || row.date > data.today || /日期|时间/.test(row.review ?? '')) ? 'warning' : undefined}
             onChange={e => update(i, { date: e.target.value })} /></label>
-          <Amount label={receipt ? '到账金额' : '消费金额'} value={row.amount} warn={flagged && (!row.amount || /金额|付款|实付|支付/.test(row.review ?? ''))} onChange={amount => update(i, { amount })} />
+          <Amount label={receipt ? '到账金额' : '消费金额（实付）'} value={row.amount} warn={flagged && (!row.amount || /金额|付款|实付|支付/.test(row.review ?? ''))} onChange={amount => update(i, { amount })} />
           <label className={receipt ? '' : 'wide'}>交易摘要<Input maxLength={120} status={flagged && !row.description.trim() ? 'warning' : undefined} value={row.description}
             placeholder={receipt ? '付款方或备注' : '商户或订单简称'} onChange={e => update(i, { description: e.target.value })} /></label>
           {receipt && <label>收款卡（可选）<DestinationField accounts={destinations} value={value.destination}
@@ -226,7 +233,8 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
           </div> : <>
             <label>消费卡<AutoComplete allowClear value={value.source} maxLength={80} placeholder="可选，选择或输入"
               options={cards.map(value => ({ value }))} onChange={v => update(i, { source: v || '' })} /></label>
-            <Amount label="应回金额" value={value.expected} onChange={expected => update(i, { expected })} />
+            <Amount label="应回金额" value={value.expected} onChange={expected => update(i, { basis: 'custom', expected })} />
+            <PaymentFields row={row} basis={value.basis} expected={value.expected} cards={cards} update={patch => update(i, patch)} />
             <Schedule row={row} checked={checked[i]} accounts={destinations} uniform={!!schedule} update={patch => update(i, patch)} />
             <Checkbox className="wide" checked={row.notify} onChange={e => update(i, { notify: e.target.checked })}>
               到期当天及逾期每天通过已启用的通知渠道提醒，收齐后停止

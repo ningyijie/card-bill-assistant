@@ -8,6 +8,7 @@ import { allocate, compatibleDestinations, destinationInput, fingerprint, orderF
 import { recordReturnSave } from '../modules/bills/screenshot-upload';
 import { requireAuth, type AuthedRequest } from './middleware';
 import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
+import { paymentIndex, paymentQuery, savePayment } from '../modules/returns/payment';
 
 const router = Router();
 router.use(requireAuth);
@@ -19,15 +20,17 @@ const destinationQuery = (prefix: string) => ({
 } as const);
 
 router.get('/', asyncHandler(async (req, res) => {
-  const [plans, receipts, rules, names] = await prisma.$transaction([
+  const [plans, receipts, rules, names, payments] = await prisma.$transaction([
     prisma.returnPlan.findMany({ include: { billMatch: { select: { planId: true } } }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
     prisma.returnReceipt.findMany({ omit: { fingerprint: true }, include: { allocations: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     prisma.returnRule.findMany({ orderBy: ruleOrder, omit: { normalized: true } }),
     prisma.appSetting.findMany(destinationQuery(destinationPrefix(req))),
+    prisma.appSetting.findMany(paymentQuery()),
   ]);
+  const meta = paymentIndex(payments);
   res.json({
-    plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, orderKey: storedOrderKey(key), fromBill: !!billMatch })),
-    receipts, rules, destinations: names.map(row => row.value), today: ymd(),
+    plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, ...meta.plan.get(p.id), orderKey: storedOrderKey(key), fromBill: !!billMatch })),
+    receipts, rules: rules.map(r => ({ ...r, ...meta.rule.get(r.id) })), destinations: names.map(row => row.value), today: ymd(),
   });
 }));
 
@@ -64,7 +67,8 @@ router.put('/destinations', asyncHandler(async (req, res) => {
 }));
 
 async function savePlan(tx: Tx, row: PlanInput, id?: number) {
-  const { captureRef: _ref, orderKey, ...fields } = row;
+  const { captureRef: _ref, orderKey, basis, gross, discountLabel, saving, ...fields } = row;
+  const meta = gross || basis ? { basis, gross, discountLabel, saving } : undefined;
   const original = fingerprint(row);
   const data = { ...fields, fingerprint: original };
   if (!id) {
@@ -77,7 +81,9 @@ async function savePlan(tx: Tx, row: PlanInput, id?: number) {
         throw new ApiError(409, '该订单已登记，请刷新并核对原消费记录');
       }
     }
-    return tx.returnPlan.create({ data });
+    const created = await tx.returnPlan.create({ data });
+    if (meta) await savePayment(tx, 'plan', created.id, meta);
+    return;
   }
   const allocations = await tx.returnAllocation.findMany({ where: { planId: id }, include: { receipt: true } });
   if (outstanding({ expected: row.expected, allocations }) < 0 ||
@@ -86,7 +92,8 @@ async function savePlan(tx: Tx, row: PlanInput, id?: number) {
   }
   const prior = await tx.returnPlan.findUnique({ where: { id }, select: { fingerprint: true } });
   if (prior && storedOrderKey(prior.fingerprint)) data.fingerprint = prior.fingerprint;
-  return tx.returnPlan.update({ where: { id }, data });
+  await tx.returnPlan.update({ where: { id }, data });
+  await savePayment(tx, 'plan', id, meta);
 }
 
 async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
@@ -101,13 +108,13 @@ async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
 
 const saveRule = asyncHandler(async (req, res) => {
   const id = req.params.id == null ? undefined : parsePositiveInt(req.params.id);
-  const data = ruleInput.parse(req.body);
+  const { basis, customExpected, ...data } = ruleInput.parse(req.body);
   let created = 0;
   await write(async tx => {
     const same = await tx.returnRule.findUnique({ where: { normalized: data.normalized } });
     if (same && same.id !== id) throw new ApiError(409, '已有相同的标题关键词，请修改原规则');
-    if (id) await tx.returnRule.update({ where: { id }, data });
-    else await tx.returnRule.create({ data });
+    const rule = id ? await tx.returnRule.update({ where: { id }, data }) : await tx.returnRule.create({ data });
+    if (id || basis) await savePayment(tx, 'rule', id ?? rule.id, basis ? { basis, customExpected } : undefined);
     if (data.billFrom) created = await registerBillPlans(tx);
   });
   res.json({ created });
@@ -116,7 +123,10 @@ router.post('/rules', saveRule);
 router.put('/rules/:id', saveRule);
 router.delete('/rules/:id', asyncHandler(async (req, res) => {
   const id = parsePositiveInt(req.params.id);
-  await write(async tx => { await tx.returnRule.delete({ where: { id } }); });
+  await write(async tx => {
+    await tx.returnRule.delete({ where: { id } });
+    await savePayment(tx, 'rule', id);
+  });
   res.json({ ok: true });
 }));
 router.post('/rules/scan', asyncHandler(async (_req, res) => {
@@ -156,6 +166,7 @@ router.delete('/:kind/:id', asyncHandler(async (req, res) => {
     if (isPlan) {
       if (await tx.returnAllocation.count({ where: { planId: id } })) throw new ApiError(409, '请先在到账流水中解除匹配');
       await tx.returnPlan.delete({ where: { id } });
+      await savePayment(tx, 'plan', id);
     } else await tx.returnReceipt.delete({ where: { id } });
   });
   res.json({ ok: true });

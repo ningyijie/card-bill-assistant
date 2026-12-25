@@ -157,7 +157,8 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
   const estimates = benefits.filter(b => b.available !== false && b.cashback && (!b.progress ||
     (b.progress.bank ?? b.progress.estimate ?? 0) >= b.progress.goal));
   const claimed = offers.flatMap(o => o.records ?? []).filter(r => matchesCard(r.cardId) && r.state.status === 'claimed');
-  const pending = savings.filter((row) => row.pendingAmount > 0).length;
+  const pending = savings.filter((row) => row.pendingAmount > 0).length +
+    cardSavings.reduce((n, row) => n + (row.payments?.filter(p => p.status === 'review').length ?? 0), 0);
   const targets = new Map<string, SavingTarget>(savings.map((row) => [keyOf(row), row]));
   for (const offer of offers) {
     if (offer.review !== 'ready') continue;

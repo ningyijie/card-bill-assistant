@@ -6,20 +6,25 @@ import { prisma } from '../../lib/prisma';
 import { estimatedCents } from '../bills/card-spend-tracking';
 import { screenshotOverlapKey, unbilledScreenshotFilter } from '../bills/screenshot-reconcile';
 import { account, fingerprint, normalize, planInput } from './ledger';
+import { paymentIndex, paymentQuery, ruleFields, type ReturnDefault } from './payment';
+
+type PaymentRule = ReturnRule & ReturnDefault;
 
 export const ruleInput = z.object({
+  ...ruleFields.shape,
   keyword: z.string().trim().min(1, '请填写标题关键词').max(80)
     .refine(s => normalize(s).length <= 320 && /[\p{L}\p{N}]/u.test(normalize(s)), '请填写有效商户名或交易关键词'),
   days: z.int().min(0).max(3650),
   destination: account.default(''),
   billFrom: z.string().refine(isValidYmd, '请填写有效的开始日期').nullable().default(null),
-}).transform(rule => ({ ...rule, normalized: normalize(rule.keyword) }));
+}).refine(r => (r.basis === 'custom') === !!r.customExpected, '请核对自定义回款金额')
+  .transform(rule => ({ ...rule, normalized: normalize(rule.keyword) }));
 
 export const ruleOrder = { id: 'asc' } as const;
 
-export function matchTitle(title: string, rules: ReturnRule[]) {
+export function matchTitle(title: string, rules: PaymentRule[]) {
   const text = normalize(title);
-  let best: ReturnRule | undefined;
+  let best: PaymentRule | undefined;
   for (const rule of rules) {
     if (text.includes(rule.normalized) && (!best || rule.normalized.length > best.normalized.length)) best = rule;
   }
@@ -34,7 +39,7 @@ type Transaction = {
 };
 
 // 账单、日账单和已核对截图可能描述同一笔。各来源按出现次序取并集，保留真实同日同额的多笔。
-export function billCandidates(rows: Transaction[], rules: ReturnRule[], day: string) {
+export function billCandidates(rows: Transaction[], rules: PaymentRule[], day: string) {
   const occurrences = new Map<string, number>();
   const candidates = new Map<string, z.infer<typeof planInput>>();
   for (const row of rows) {
@@ -58,7 +63,8 @@ export function billCandidates(rows: Transaction[], rules: ReturnRule[], day: st
     const description = row.description.trim().replace(/(?:\d[ -]?){12,}/g, s => '尾号' + s.replace(/\D/g, '').slice(-4));
     const plan = planInput.safeParse({
       description: description.slice(0, 120 - suffix.length) + suffix,
-      date, amount, expected: amount, source: source.slice(0, 80), destination: rule.destination,
+      date, amount, expected: rule.basis === 'custom' ? rule.customExpected : amount,
+      source: source.slice(0, 80), destination: rule.destination,
       due: ymd(addDays(row.transactionDate, rule.days)), notify: true,
     });
     if (plan.success) candidates.set(key, plan.data);
@@ -80,7 +86,9 @@ export async function registerBillPlans(tx: Prisma.TransactionClient) {
       card: { select: { displayLast4: true, nickname: true } } },
     orderBy: [{ transactionDate: 'asc' }, { id: 'asc' }],
   });
-  const candidates = billCandidates(transactions, rules, ymd(now));
+  if (!transactions.length) return 0;
+  const meta = paymentIndex(await tx.appSetting.findMany(paymentQuery('rule')));
+  const candidates = billCandidates(transactions, rules.map(r => ({ ...r, ...meta.rule.get(r.id) })), ymd(now));
   if (!candidates.size) return 0;
   const matched = await tx.returnBillMatch.findMany({ where: { key: { in: [...candidates.keys()] } }, select: { key: true } });
   for (const { key } of matched) candidates.delete(key);

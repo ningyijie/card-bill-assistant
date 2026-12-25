@@ -24,6 +24,21 @@
 .return-draft { grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
 .return-draft label:not(.ant-checkbox-wrapper), .return-matches { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 5px; }
 .return-draft .wide { grid-column: 1 / -1; }
+.return-payment-default, .return-payment-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.return-payment-default label { display: grid; gap: 5px; min-width: 0; }
+.return-payment-default .ant-input-number, .return-payment-default .ant-select { width: 100%; min-width: 0; }
+.return-payment { min-width: 0; border-block: 1px solid var(--border); padding-block: 8px; overflow-wrap: anywhere; }
+.return-payment summary { color: var(--primary); cursor: pointer; overflow-wrap: anywhere; }
+.return-payment-fields { padding-top: 8px; }
+@media (max-width: 540px) {
+  .return-payment-default { grid-template-columns: minmax(0, 1fr); }
+}
 .return-draft .ant-input-number, .return-draft .ant-select, .return-draft input[type=date] { min-width: 0; width: 100%; }
 .return-draft input[type=date] { min-height: 36px; appearance: none; }
 .return-panel { scroll-margin-block-start: 76px; }

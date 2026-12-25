@@ -12,6 +12,14 @@ const row = { transactionDate: fromYmd('2025-12-28'), amount: 20.01, currency: '
   screenshot: true, billId: null, statementMailLogId: null };
 const bill = { ...row, description: '财付通（星辰app）', screenshot: false, billId: 9 };
 
+it('账单自动登记可按标题设置固定回款，未给原价沿用实付', () => {
+  expect(ruleInput.safeParse({ ...rule, basis: 'custom' }).success).toBe(false);
+  const fixed = [...billCandidates([bill], [{ ...rule, basis: 'custom', customExpected: 3000 }], '2026-01-02').values()];
+  expect(fixed[0]).toMatchObject({ amount: 2001, expected: 3000 });
+  const gross = [...billCandidates([bill], [{ ...rule, basis: 'gross' }], '2026-01-02').values()];
+  expect(gross[0]).toMatchObject({ amount: 2001, expected: 2001 });
+});
+
 it('标题按最长匹配、忽略空格和全半角，自动登记可不填收款卡', () => {
   expect(matchTitle(row.description, [rule, detail])).toBe(detail);
   expect(matchTitle('另一个商户', [rule])).toBeUndefined();
@@ -39,6 +47,7 @@ it('排除退款、非消费、无日期、非人民币、早于规则起始日�
 it('重复同步、改规则和删除已识别消费后不会重建，已手填或截图录入的同一笔不重复登记', async () => {
   const create = vi.fn();
   const tx = {
+    appSetting: { findMany: vi.fn().mockResolvedValue([]) },
     returnRule: { findMany: vi.fn().mockResolvedValue([rule]) },
     billTransaction: { findMany: vi.fn().mockResolvedValue([bill]) },
     returnBillMatch: { findMany: vi.fn().mockResolvedValue([]) },

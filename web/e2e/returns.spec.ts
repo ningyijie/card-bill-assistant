@@ -1,5 +1,43 @@
 import { expect, test } from '@playwright/test';
 
+test('手机端支付优惠按原价回款，可切换实付，消费卡按尾号带出', async ({ page, request }, info) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width: 375, height: 812 });
+  const plans: unknown[] = [];
+  await page.route('**/api/cards', route => route.fulfill({ json: [{ bankName: '测试银行', displayLast4: '1234' }] }));
+  await page.route('**/api/returns', route => route.fulfill({ json: { today: '2026-12-25', plans, receipts: [] } }));
+  await page.route('**/api/bill-images?purpose=plans', route => route.fulfill({ json: { id: 'promo' } }));
+  await page.route('**/api/bill-images/promo', route => route.fulfill({ json: { status: 'ready', pages: [
+    { index: 1, fields: { tail: '1234' }, transactions: [{ date: '2026-12-25', description: '示例商户', amount: 10784.77,
+      gross: 10788, discountLabel: '银行立减金' }] },
+  ] } }));
+  await page.route('**/api/returns/plans', route => {
+    const [row] = route.request().postDataJSON();
+    plans.push({ id: 1, ...row });
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/returns?add=plans');
+  const modal = page.getByRole('dialog');
+  await modal.locator('input[type=file]').setInputFiles({ name: 'pay.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fixture') });
+  await expect(modal.getByLabel('应回金额')).toHaveValue('10788.00');
+  await expect(modal.getByText('优惠归属 · 测试银行（1234）')).toBeVisible();
+  await modal.getByRole('combobox', { name: /本批回款方式/ }).click();
+  await page.locator('.ant-select-item-option').getByText('按实际支付').click();
+  await expect(modal.getByLabel('应回金额')).toHaveValue('10784.77');
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
+  await modal.getByRole('combobox', { name: /本笔回款方式/ }).click();
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('按订单原价').click();
+  await expect(modal.locator('.return-payment')).toContainText('预计净收益 ¥3.23');
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('promo.png'), animations: 'disabled' });
+  await modal.getByRole('button', { name: /确认保存/ }).click();
+  await expect(page.locator('.ro-gains')).toContainText('¥3.23');
+  expect(plans[0]).toMatchObject({ source: '测试银行（1234）', amount: 1078477, expected: 1078800, gross: 1078800, basis: 'gross' });
+  await page.getByText('月度净收益与消费卡优惠').click();
+  await expect(page.locator('.ro-card-gain')).toContainText('¥3.23');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
 test('新增消费刷新日合计，同日超过 12 笔不拆页，月份切换后重新统计', async ({ page, request }) => {
   await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
   const plans = Array.from({ length: 24 }, (_, i) => ({
@@ -135,7 +173,7 @@ for (const width of [390, 1440]) test('回款跟踪，核对截图并收齐 ' + 
   await page.locator('input[type=file]').last().setInputFiles({ name: 'spend.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
   await expect(page.getByPlaceholder('商户或订单简称')).toHaveValue('测试商户');
   await expect(page.getByRole('dialog').locator('input[type=date]').last()).toHaveValue('2026-12-22');
-  await expect(page.getByRole('dialog').locator('.ant-input-number-input').last()).toHaveValue('123.45');
+  await expect(page.getByRole('dialog').getByLabel('应回金额')).toHaveValue('123.45');
   await page.screenshot({ path: info.outputPath('spend-' + width + '.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '取消' }).click();
   await page.getByRole('button', { name: '记回款' }).click();

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Alert, App, AutoComplete, Button, Checkbox, Flex, Input, InputNumber, Modal, Popconfirm, Tag } from 'antd';
 import { api } from '../../api/client';
-import { defaultDays, normal, type Ledger, type ReturnRule } from './ledger';
+import { basisLabels, defaultDays, money, normal, type Ledger, type ReturnRule } from './ledger';
+import { DefaultPayment } from './PaymentFields';
 import { DestinationField } from './ReturnSchedule';
 
 const newRule = (): ReturnRule => ({ id: 0, keyword: '', days: defaultDays, destination: '', billFrom: null });
@@ -32,6 +33,7 @@ export function ReturnRules({ data, destinations, refresh, close }: {
         result = '账单识别完成，新增 ' + created + ' 笔消费';
       } else if (draft) {
         if (!draft.keyword.trim()) throw new Error('请填写标题关键词');
+        if (draft.basis === 'custom' && !draft.customExpected) throw new Error('请填写每笔应回金额');
         if (draft.billFrom === '') throw new Error('请填写开始日期');
         const { created } = draft.id ? await api.put<{ created: number }>(path + '/' + draft.id, draft)
           : await api.post<{ created: number }>(path, draft);
@@ -68,13 +70,14 @@ export function ReturnRules({ data, destinations, refresh, close }: {
           <DestinationField value={draft.destination} accounts={destinations} onChange={destination => change({ ...draft, destination })} />
         </label>
         <div className="monthly-secondary wide">同类消费自动带出这张卡，可逐笔修改或清空。无需在卡片管理中建卡，请勿填写完整卡号。</div>
+        <DefaultPayment value={draft} change={next => change({ ...draft, ...next })} />
         <Checkbox className="wide" checked={draft.billFrom !== null}
           onChange={e => change({ ...draft, billFrom: e.target.checked ? data.today : null })}>从账单自动登记消费</Checkbox>
         {draft.billFrom !== null ? <>
           <label className="wide">从哪天的消费开始
             <Input type="date" value={draft.billFrom} onChange={e => change({ ...draft, billFrom: e.target.value })} />
           </label>
-          <div className="monthly-secondary wide">保存时及账单同步后，将匹配的人民币消费按全额登记并开启到期提醒。选择过去日期可能产生逾期提醒，请使用具体的商户名。</div>
+          <div className="monthly-secondary wide">自动登记的账单只有实付金额。除自定义金额外，均按实付登记，可在编辑时补原价。选择过去日期可能产生逾期提醒。</div>
         </> : <div className="monthly-secondary wide">仅对手动录入和回款跟踪中的消费截图生效，可逐笔修改。</div>}
       </div> : <>
         <Flex wrap gap={8}>
@@ -85,6 +88,7 @@ export function ReturnRules({ data, destinations, refresh, close }: {
           <Flex className="wide" align="center" gap={6} wrap>
             <strong style={{ overflowWrap: 'anywhere' }}>{rule.keyword}</strong>
             <Tag color="blue">{rule.days} 天回款</Tag>
+            {rule.basis && <Tag>{rule.customExpected ? '每笔 ' + money(rule.customExpected) : basisLabels[rule.basis]}</Tag>}
           </Flex>
           <div className="monthly-secondary wide">{rule.destination && rule.destination + ' · '}
             {rule.billFrom ? rule.billFrom + ' 起自动登记账单' : '手填及消费截图'}</div>

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isValidYmd } from '../../lib/dates';
 import { debitStatement } from './debit-statement';
+import { paymentDetail } from './payment-detail';
 import { parseScreenshotText, type ScreenshotFields, type ScreenshotTransaction } from '../bills/screenshot-parser';
 
 export type CapturePurpose = 'plans' | 'receipts';
@@ -10,6 +11,8 @@ function mask(value: string) {
 }
 
 export type OrderDraft = ScreenshotTransaction & {
+  gross?: number;
+  discountLabel?: string;
   unitPrice?: number;
   region?: { top: number; bottom: number };
   position?: number;
@@ -249,6 +252,13 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
   const incoming = purpose === 'receipts';
   const result = { fields, transactions: rows };
   if ((fields.currency && fields.currency !== 'CNY') || /美元|港币|USD|HKD|\$|€/.test(text)) return result;
+  const payment = paymentDetail(text, purpose, banks);
+  if (payment) {
+    // 同一笔可能同时上传订单列表和支付凭证，复用订单指纹。编号只用于本地比对。
+    const id = text.match(/(?:商品说明\s*:?\s*membership-|订单编号\s*:?\s*)(20\d{12,20}P[O0])\s*$/im)?.[1];
+    if (annotate && id && payment.transactions.length === 1) payment.transactions[0].orderKey = orderKey(id);
+    return payment;
+  }
   const orders = orderDrafts(text, purpose, bands, annotate);
   if (orders) return orders;
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
