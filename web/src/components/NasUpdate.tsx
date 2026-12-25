@@ -77,7 +77,7 @@ export default function NasUpdate({ version }: { version: string }) {
       </Flex>
       {state && !state.enabled && <Alert type="info" title="尚未连接更新服务" description="首次启用请在绿联 Docker 为此项目配置 updater 和共享控制卷。已配置时，请检查更新容器是否正常运行。" />}
       {state?.enabled && <>
-        <Typography.Text type="secondary">阿里云 ACR · {state.checked ? '上次成功检查 ' + time(state.checked) : '暂无成功检查记录'} · 仅手动安装</Typography.Text>
+        <Typography.Text type="secondary">阿里云 ACR · {state.checked ? '上次成功检查 ' + time(state.checked) : '暂无成功检查记录'} · 确认后才会安装更新</Typography.Text>
         {state.phase !== 'idle' && <Alert showIcon type={state.error || state.phase === 'reverted' ? 'warning' : state.busy ? 'info' : 'success'}
           title={failure ? (failure.version ? '上次安装未完成' : '上次检查未完成') + ' · ' + time(failure.at) :
             state.phase === 'ready' ? release?.available ? '发现新版本 v' + release.version : '当前已是最新版本' :

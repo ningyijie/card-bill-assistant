@@ -38,7 +38,7 @@ it('保留旧更新器失败时间并区分上次成功检查，不自动安装'
   const post = vi.spyOn(api, 'post');
   render(<NasUpdate version="0.9.4-0.14" />);
   expect(await screen.findByText(/上次检查未完成/)).toBeTruthy();
-  expect(screen.getByText(/上次成功检查/)).toBeTruthy();
+  expect(screen.getByText(/上次成功检查.*确认后才会安装更新/)).toBeTruthy();
   expect(screen.getByText(/不会自动安装/)).toBeTruthy();
   expect(screen.queryByText('立即更新')).toBeNull();
   expect(post).not.toHaveBeenCalled();
