@@ -84,6 +84,7 @@ export default function Bills() {
   const tools = [
     { label: '还款日历', onClick: () => update({ calendar: '1' }) },
     { label: '识别日志', onClick: () => setShowLog(true) },
+    { label: '消费分析', onClick: () => navigate('/spending') },
     { label: '账单明细', onClick: () => navigate('/transactions' + (scope.size ? '?' + scope.toString() : ''),
       { state: { billSource: { path: '/bills' + window.location.search } } }) },
     { label: '账单统计', icon: <ProfileOutlined />, onClick: () => setStats(true) },

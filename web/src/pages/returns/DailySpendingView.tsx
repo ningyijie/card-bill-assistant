@@ -20,7 +20,7 @@ function Amounts({ sum, byDue }: { sum: SpendingDay['sum']; byDue: boolean }) {
       {!byDue && <span className={sum.expected === sum.spent ? 'rd-same' : undefined}><span>应回 </span>{money(sum.expected)}</span>}
       <span className={sum.received && sum.left ? undefined : 'rd-inactive'}><span>已回 </span>{money(sum.received)}</span>
       <span className={sum.overdue ? 'return-late' : !sum.left ? 'rd-paid' : undefined}>
-        {sum.left ? <><span>待收 </span>{money(sum.left)}</> : '已收齐'}
+        {sum.left ? <><span>待收 </span>{money(sum.left)}</> : sum.received < sum.expected ? '含结损' : '已收齐'}
       </span>
     </span>
     <RightOutlined className="rd-arrow" aria-hidden="true" />

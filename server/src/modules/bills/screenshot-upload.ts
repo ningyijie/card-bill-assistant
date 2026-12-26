@@ -209,7 +209,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
       if (previous !== undefined) page.duplicateOf = previous;
       else {
         seen.set(hash, page.index);
-        const result = await recognizeImage(file.data, purpose ?? 'statement');
+        const result = await recognizeImage(file.data, purpose === 'debit' ? 'receipts' : purpose ?? 'statement');
         const { text, fallback, reason: primaryReason } = result;
         const compact = 'compact' in result && result.compact;
         reason = primaryReason;

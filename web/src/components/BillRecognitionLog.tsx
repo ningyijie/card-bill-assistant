@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Card, Checkbox, Empty, Flex, Modal, Segmented, Spin, Tag, Typography } from 'antd';
 import { useResource } from '../lib/useResource';
 
-const purposes = { statement: '账单', plans: '消费', receipts: '到账' };
+const purposes = { statement: '账单', plans: '消费', receipts: '到账', debit: '储蓄卡' };
 type Purpose = keyof typeof purposes;
 interface Entry {
   time: string; batch: string; page?: number; status: string; purpose?: Purpose;

@@ -73,6 +73,7 @@ export function ReturnOverview({ rows, data, showSchedule }: {
         <div><span>应回金额</span><strong>{money(sum.expected)}</strong></div>
         <div><span>已匹配回款</span><strong>{money(sum.received)}</strong></div>
       </div>
+      {rows.some(p => p.closed) && <div className="monthly-secondary">已结损未到账 {money(sum.expected - sum.received - sum.left)}，已停止催收。仅未收回的实付本金计入消费。</div>}
       <Gains rows={rows} />
       {!!rows.length && <div className="ro-charts">
         <div className="ro-forecast">
@@ -88,7 +89,7 @@ export function ReturnOverview({ rows, data, showSchedule }: {
               <Bar value={day.amount} peak={peak} />
               <b>{money(day.amount)}</b>
             </button>
-          ) : <span className="monthly-secondary">{sum.left ? '剩余款项均已逾期' : '本范围已全部收齐'}</span>}
+          ) : <span className="monthly-secondary">{sum.left ? '剩余款项均已逾期' : sum.received < sum.expected ? '已结清，含结损记录' : '本范围已全部收齐'}</span>}
         </div>
         <div className="ro-duration">
           <div className="ro-heading"><strong>平均回款用时</strong><span>已收齐 {settledCount} 笔</span></div>

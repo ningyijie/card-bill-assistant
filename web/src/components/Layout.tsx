@@ -55,6 +55,7 @@ export const APP_MENU = [
   { key: '/cards', icon: <CreditCardOutlined />, label: '卡片管理', mobileLabel: '卡片' },
   { key: '/bills', icon: <FileTextOutlined />, label: '账单中心', mobileLabel: '账单' },
   { key: '/transactions', icon: <ProfileOutlined />, label: '账单明细', mobileLabel: '明细' },
+  { key: '/spending', icon: <ProfileOutlined />, label: '消费分析', mobileLabel: '消费' },
   { key: '/use', icon: <WalletOutlined />, label: '用卡', mobileLabel: '用卡' },
   { key: '/returns', icon: <PayCircleOutlined />, label: '回款跟踪', desktopLabel: '回款跟踪', mobileLabel: '回款' },
   { key: '/data', icon: <SyncOutlined />, label: '同步概览', mobileLabel: '数据' },

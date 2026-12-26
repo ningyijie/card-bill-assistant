@@ -2,7 +2,7 @@
 export const mainKeys = ['/', '/bills', '/use', '/returns', '/cards'];
 const syncKeys = ['/data', '/email', '/parsers', '/sources'];
 export const parentKeys: Record<string, string> = {
-  '/transactions': '/bills', '/offers': '/use',
+  '/transactions': '/bills', '/spending': '/bills', '/offers': '/use',
 };
 export function navigationGroups<T extends { key: string }>(menu: T[]) {
   const ordered = (keys: string[]) => keys.flatMap(key => menu.filter(item => item.key === key));
@@ -15,10 +15,10 @@ export function navigationGroups<T extends { key: string }>(menu: T[]) {
 }
 
 export const desktopSections: Record<string, string[][]> = {
-  '/bills': [['/bills?view=open', '账单中心'], ['/transactions', '交易明细'], ['/bills?calendar=1', '还款日历']],
+  '/bills': [['/bills?view=open', '账单中心'], ['/spending', '消费分析'], ['/transactions', '交易明细'], ['/bills?calendar=1', '还款日历']],
   '/use': [['/use?pane=advice', '用卡建议'], ['/use?pane=progress', '达标进度'], ['/offers', '权益优惠'], ['/use?pane=savings', '收益统计']],
   '/returns': [['/returns?view=all', '回款概览'], ['/returns?view=open', '待收消费'], ['/returns?view=receipts', '到账流水']],
-  '/cards': [['/cards?tab=list', '我的卡片'], ['/cards?tab=annual', '年费管理'], ['/cards?tab=points', '积分与奖励规则']],
+  '/cards': [['/cards?tab=list', '我的卡片'], ['/cards?tab=debit', '储蓄卡'], ['/cards?tab=annual', '年费管理'], ['/cards?tab=points', '积分与奖励规则']],
 };
 export function desktopSelection(path: string, search: string) {
   const query = new URLSearchParams(search);

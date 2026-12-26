@@ -19,6 +19,7 @@
     "antd": "^6.1.0",
     "antd-mobile": "^5.43.0",
     "dayjs": "^1.11.19",
+    "fflate": "0.8.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router": "^8.5.2",

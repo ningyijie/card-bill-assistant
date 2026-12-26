@@ -34,6 +34,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
   const { message } = App.useApp();
   const { kind, id } = editor;
   const receipt = kind === 'receipts';
+  const sources = [...new Set([...cards, ...destinations])];
   const [days] = useState(initialDays);
   const [schedule, setSchedule] = useState<BatchReturn>();
   const [mode, setMode] = useState<ReturnDefault>({});
@@ -69,7 +70,7 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
     setWarnings([]);
     try {
       const seed = !imports && rows.length === 1 && !rows[0].amount && !rows[0].description ? rows[0] : undefined;
-      const result = await captureDrafts(files, kind, receipt ? destinations : cards,
+      const result = await captureDrafts(files, kind, receipt ? destinations : sources,
         receipt ? '' : editor.draft.destination, active, setBusy);
       if (!active.current) return;
       const { drafts, warnings } = result;
@@ -231,8 +232,8 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
               : selected.length === 1 && selected[0].left > row.amount ? '部分到账，仍待收 ' + money(selected[0].left - row.amount)
               : problem || '将结清所选消费'}</div>
           </div> : <>
-            <label>消费卡<AutoComplete allowClear value={value.source} maxLength={80} placeholder="可选，选择或输入"
-              options={cards.map(value => ({ value }))} onChange={v => update(i, { source: v || '' })} /></label>
+            <label>消费卡<AutoComplete allowClear value={value.source} maxLength={80} placeholder="信用卡或储蓄卡"
+              options={sources.map(value => ({ value }))} onChange={v => update(i, { source: v || '' })} /></label>
             <Amount label="应回金额" value={value.expected} onChange={expected => update(i, { basis: 'custom', expected })} />
             <PaymentFields row={row} basis={value.basis} expected={value.expected} cards={cards} update={patch => update(i, patch)} />
             <Schedule row={row} checked={checked[i]} accounts={destinations} uniform={!!schedule} update={patch => update(i, patch)} />

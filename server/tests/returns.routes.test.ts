@@ -3,9 +3,10 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import router from '../src/routes/returns.routes';
+import type { spendingReport } from '../src/modules/returns/spending';
 
 const db = vi.hoisted(() => ({
-  appSetting: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
+  appSetting: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
   returnRule: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   billTransaction: { findMany: vi.fn() },
   returnPlan: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -39,6 +40,48 @@ const send = (path: string, payload: unknown, method = 'POST') =>
   fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 const plan = { date: '2025-01-01', amount: 9900, destination: '工行1234', description: '消费', expected: 9800, due: '2025-01-08' };
 const receipt = { date: '2025-01-08', amount: 5000, destination: plan.destination, description: '到账', planIds: [1] };
+
+it('储蓄卡幂等导入，同日同额的信用卡正式账单与截图按出现次数去重，分类可更正', async () => {
+  const row = { date:plan.date, account:plan.destination, amount:2000, description:'地铁' };
+  expect((await send('/debit',[{...row, account:'1234567890123456'}])).status).toBe(400);
+  db.appSetting.createMany.mockResolvedValueOnce({count:1});
+  expect(await (await send('/debit',[row,row])).json()).toEqual({added:1,skipped:1});
+  const {data,skipDuplicates} = db.appSetting.createMany.mock.lastCall![0];
+  expect(data).toHaveLength(1);
+  expect(skipDuplicates).toBe(true);
+  const bill = { bankName:'测试银行', cardId:5, cardLast4:'5555', currency:'CNY', description:'超市',
+    transactionDate:new Date('2025-01-01T00:00:00Z'), amount:12.34, billId:3, screenshot:false };
+  function seed() {
+    db.appSetting.findMany.mockResolvedValueOnce(data);
+    db.billTransaction.findMany.mockResolvedValueOnce([bill,bill,{...bill,billId:null,screenshot:true}]);
+    db.returnPlan.findMany.mockResolvedValueOnce([]);
+  }
+  seed();
+  const month = '2025-01';
+  const report = await (await fetch(url+'/spending?month='+month)).json() as ReturnType<typeof spendingReport>;
+  expect(report.trend.at(-1)).toMatchObject({month,credit:2468,debit:2000,total:4468});
+  const key = report.rows[0].key;
+  seed();
+  expect((await send('/spending',{key,month,kind:'transfer'},'PUT')).status).toBe(200);
+  const saved = db.appSetting.upsert.mock.lastCall![0].create;
+  seed();
+  db.appSetting.findMany.mockResolvedValueOnce([saved]);
+  const edited = await (await fetch(url+'/spending?month='+month+'&summary=1')).json() as ReturnType<typeof spendingReport>;
+  expect(edited.trend.at(-1)?.total).toBe(2468);
+  expect(edited.rows).toBeUndefined();
+});
+
+it('确认损失校验最新余额，结损后阻止重复登记，支持撤销', async () => {
+  const partial = {...plan, allocations:[{amount:5000}]};
+  db.returnPlan.findUnique.mockResolvedValueOnce(partial).mockResolvedValueOnce(partial);
+  expect((await send('/loss/1',{close:true,left:9800},'PUT')).status).toBe(409);
+  expect((await send('/loss/1',{close:true,left:4800},'PUT')).status).toBe(200);
+  const saved = db.appSetting.create.mock.lastCall![0].data;
+  db.appSetting.findMany.mockResolvedValueOnce([saved]);
+  expect((await send('/receipts',[receipt])).status).toBe(409);
+  expect((await send('/loss/1',{close:false,left:0},'PUT')).status).toBe(200);
+  expect(db.appSetting.deleteMany).toHaveBeenCalledWith({where:{key:saved.key}});
+});
 
 it('支付优惠与消费同时保存、读取和删除，拒绝原价与回款方式冲突', async () => {
   const promo = { ...plan, gross: 10223, discountLabel: '红包', basis: 'gross', expected: 10223 };

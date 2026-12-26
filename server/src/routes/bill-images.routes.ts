@@ -24,7 +24,7 @@ const digest = (token: string) => createHash('sha256').update(token).digest();
 
 async function uploadBatch(req: Request, owner: number) {
   const images = await readScreenshotUpload(req.get('Content-Type') ?? '', req.body);
-  const purpose = z.enum(['plans', 'receipts']).optional().parse(req.query.purpose);
+  const purpose = z.enum(['plans', 'receipts', 'debit']).optional().parse(req.query.purpose);
   const id = createScreenshotCapture(owner, images, purpose);
   return { id, reviewPath: '/bills?capture=' + id };
 }

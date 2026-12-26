@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { App, Button, Collapse, Radio, Space } from 'antd';
 import { Button as MobileButton } from 'antd-mobile';
 import { SpendHighlights, useHighlightSetting } from '../nas/SpendHighlights';
+import { SpendingHome } from '../nas/SpendSummary';
 import SettingSwitch from '../components/SettingSwitch';
 import {
   ExclamationCircleFilled,
@@ -1515,6 +1516,7 @@ export default function Dashboard() {
         />
       )}
 
+      {!customizing && <SpendingHome key={'spending-' + highlightsRevision} />}
       {!customizing && showHighlights && <SpendHighlights key={highlightsRevision} hide={() => setShowHighlights(false)} />}
       {renderLayoutBody()}
     </div>

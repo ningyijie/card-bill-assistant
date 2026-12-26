@@ -1,6 +1,17 @@
 import { expect, it } from 'vitest';
 import { balances, blank, entryInput, groupPurchases, paymentStats, preview, readDrafts, totals, type Editor, type Ledger } from './ledger';
 
+it('已结损的垫资保留实收，不再列入待收、逾期或到账推荐', () => {
+  const data: Ledger = { today:'2026-12-25', receipts:[], plans:[{id:1,date:'2026-12-01',due:'2026-12-19',source:'储蓄卡',
+    amount:9000,expected:10000,destination:'工行',description:'订单',notify:true,closed:'2026-12-24'}] };
+  const row = {...blank(data.today,'工行'),amount:10000,description:'转入'};
+  const editor: Editor = {kind:'receipts', draft:row};
+  expect(balances(data)[0]).toMatchObject({left:0,overdue:false,received:0,status:'已结损'});
+  expect(preview(data,editor,[row],10)[0].candidates).toHaveLength(0);
+  delete data.plans[0].closed;
+  expect(preview(data,editor,[row],10)[0].candidates).toHaveLength(1);
+});
+
 it('支付截图换算为分，按单笔、整批、标题、自动的优先级计算应回', () => {
   const { drafts } = readDrafts({ status: 'ready', pages: [{ index: 1, fields: { tail: '1234' },
     transactions: [{ date: '2026-12-25', amount: 10784.77, description: '门店', gross: 10788, discountLabel: '支付红包' }] }] },

@@ -4,7 +4,7 @@ import { debitStatement } from './debit-statement';
 import { paymentDetail } from './payment-detail';
 import { parseScreenshotText, type ScreenshotFields, type ScreenshotTransaction } from '../bills/screenshot-parser';
 
-export type CapturePurpose = 'plans' | 'receipts';
+export type CapturePurpose = 'plans' | 'receipts' | 'debit';
 
 function mask(value: string) {
   return value.replace(/(?:\d[ -]?){12,}/g, s => '尾号' + s.replace(/\D/g, '').slice(-4)).slice(0, 120);
@@ -252,6 +252,7 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
   const incoming = purpose === 'receipts';
   const result = { fields, transactions: rows };
   if ((fields.currency && fields.currency !== 'CNY') || /美元|港币|USD|HKD|\$|€/.test(text)) return result;
+  if (purpose === 'debit') return debitStatement(text.split('\n').map(s => s.trim()).filter(Boolean), mask, true) ?? result;
   const payment = paymentDetail(text, purpose, banks);
   if (payment) {
     // 同一笔可能同时上传订单列表和支付凭证，复用订单指纹。编号只用于本地比对。

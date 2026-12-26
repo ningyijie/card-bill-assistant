@@ -29,6 +29,7 @@ type LazyPageLoader = () => Promise<{ default: ComponentType }>;
 const loadDashboard: LazyPageLoader = () => import('./pages/Dashboard');
 const loadCards: LazyPageLoader = () => import('./pages/Cards');
 const loadBills: LazyPageLoader = () => import('./pages/Bills');
+const loadSpending: LazyPageLoader = () => import('./nas/Spending');
 const loadTransactions: LazyPageLoader = () => import('./pages/Transactions');
 const loadEmail: LazyPageLoader = () => import('./pages/Email');
 const loadParserCenter: LazyPageLoader = () => import('./pages/ParserCenter');
@@ -235,6 +236,7 @@ export default function App() {
             <Route path="notice/:id" element={<DeferredPage loader={loadNotice} />} />
             <Route path="cards" element={<DeferredPage loader={loadCards} />} />
             <Route path="bills" element={<DeferredPage loader={loadBills} />} />
+            <Route path="spending" element={<DeferredPage loader={loadSpending} />} />
             <Route path="transactions" element={<DeferredPage loader={loadTransactions} />} />
             <Route path="use" element={<UsePage />} />
             <Route path="returns" element={<DeferredPage loader={loadReturns} />} />

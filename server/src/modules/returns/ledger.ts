@@ -4,6 +4,7 @@ import { daysBetween, fromYmd, isValidYmd, today, ymd } from '../../lib/dates';
 import { ApiError, MAX_INT32 } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { paymentFields } from './payment';
+import { lossDates, lossQuery } from './loss';
 
 const money = z.int().positive().max(MAX_INT32);
 const date = z.string().refine(isValidYmd, '请填写有效日期');
@@ -124,5 +125,6 @@ export async function collectReturnReminders(now = today()) {
   const plans = await prisma.returnPlan.findMany({
     where: { notify: true, due: { lte: ymd(now) } }, include: { allocations: true },
   });
-  return returnEvents(plans, now);
+  const closed = lossDates(await prisma.appSetting.findMany(lossQuery));
+  return returnEvents(plans.filter(p => !closed.has(p.id)), now);
 }

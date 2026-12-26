@@ -34,7 +34,7 @@ function Original({ file, region, label, close }: {
 
 export function DraftSource({ row }: { row: Draft }) {
   const [open, setOpen] = useState(false);
-  const label = '第 ' + row.screenshot + ' 张' + (row.position ? ' · 第 ' + row.position + ' 笔' : '');
+  const label = row.screenshot ? '第 ' + row.screenshot + ' 张' + (row.position ? ' · 第 ' + row.position + ' 笔' : '') : '流水第 ' + row.position + ' 笔';
   return <>
     <strong>{label}</strong>
     {row.original && <Button type="link" size="small" onClick={() => setOpen(true)}>查看原图</Button>}

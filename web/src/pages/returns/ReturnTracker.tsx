@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import type { CardRow } from '../../api/types';
 import { Page } from '../../components/Layout';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
@@ -44,7 +44,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const [showDestinations, setShowDestinations] = useState(false);
   const [query, setQuery] = useSearchParams();
   const requested = query.get('view') ?? '';
-  const tab = ['due','open','receipts','done','pending'].includes(requested) ? requested : 'all';
+  const tab = ['due','open','receipts','done','pending','closed'].includes(requested) ? requested : 'all';
   const [page, setPage] = useState(1);
   const [layout, setLayout] = useState<Layout>();
   const [batch, setBatch] = useState<ReceiptBatch>();
@@ -77,7 +77,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const pending = receipts.filter(r => !r.allocations.length);
   const selected = schedulePlans.filter(p => inAccount(p) && (byDue ? p.due : p.date).startsWith(month));
   const due = selected.filter(p => p.overdue || p.dueToday);
-  const visible = selected.filter(p => tab === 'due' ? p.overdue || p.dueToday : tab === 'open' ? p.left : tab === 'done' ? !p.left : true)
+  const visible = selected.filter(p => tab === 'due' ? p.overdue || p.dueToday : tab === 'open' ? p.left : tab === 'done' ? !p.left && !p.closed : tab === 'closed' ? p.closed : true)
     .sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || Number(!a.left) - Number(!b.left) || a.due.localeCompare(b.due));
   const listReceipts = tab === 'pending' ? pending : receipts;
   const days = daily ? groupSpending(visible, byDue) : [];
@@ -131,13 +131,14 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const renderPlan = (p: typeof plans[number]) => <article key={p.id} className={'return-record' + (p.id === focus ? ' return-focus' : '')}>
     <div>
       <Flex gap={8} align="center" wrap>
-        <Tag color={p.overdue ? 'error' : p.dueToday ? 'warning' : !p.left ? 'success' : 'processing'}>{p.status}</Tag>
+        <Tag color={p.closed || p.overdue ? 'error' : p.dueToday ? 'warning' : !p.left ? 'success' : 'processing'}>{p.status}</Tag>
         <strong>{p.description}</strong>
         {p.fromBill && <Tag>账单识别</Tag>}
       </Flex>
       <div className="monthly-secondary">{p.date} 消费 {money(p.amount)} {p.source && ' · ' + p.source}</div>
       {p.gross && p.gross > p.amount && <div className="monthly-secondary">原价 {money(p.gross)} · {p.discountLabel || '支付优惠'} {money(p.gross - p.amount)}</div>}
-      {p.expected !== p.amount && <div>{p.left ? '预计' : '已实现'}净收益 {money(p.expected - p.amount)}</div>}
+      {p.closed ? <div>{p.closed} 确认损失 {money(Math.max(0, p.amount - p.received))}</div> :
+        p.expected !== p.amount && <div>{p.left ? '预计' : '已实现'}净收益 {money(p.expected - p.amount)}</div>}
       <div>{p.due} 应回{p.destination ? '至 ' + p.destination : ' · 未指定收款卡'}{!!p.left && !p.notify && ' · 未开提醒'}</div>
     </div>
     <div>
@@ -152,8 +153,14 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
       {!!p.left && <Button size="small" type="primary" onClick={() => setEditor({ kind: 'receipts', draft: {
         ...blank(data.today, p.destination), amount: p.left, description: p.description + '回款', planIds: [p.id],
       } })}>登记到账</Button>}
-      <Button size="small" onClick={() => editPlan(p)}>编辑</Button>
-      {!p.received && remove('plans', p.id)}
+      {!p.closed && <Button size="small" onClick={() => editPlan(p)}>编辑</Button>}
+      {!p.closed && !p.received && remove('plans', p.id)}
+      {(!!p.left || p.closed) && <Popconfirm title={p.closed ? '恢复待收和原提醒设置？' : '确认剩余款项无法收回？'}
+        description={p.closed ? '同时撤销这笔损失。' : '停止催收，未收回的实付本金 ' + money(Math.max(0, p.amount - p.received)) + ' 计入本月损失。'}
+        okText="确认" cancelText="取消" onConfirm={async () => {
+          try { await api.put('/api/returns/loss/' + p.id, { close: !p.closed, left: p.left }); await refresh(); }
+          catch (e) { message.error(e instanceof Error ? e.message : '操作失败'); }
+        }}><Button type="text" size="small">{p.closed ? '撤销结损' : '确认损失'}</Button></Popconfirm>}
     </Flex>
   </article>;
   return <>
@@ -177,7 +184,8 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
     <ReturnOverview rows={selected} data={data} showSchedule={showSchedule} />
     <div className="monthly-secondary return-daily-note">{byDue
       ? '按预计回款日和收款卡汇总，已回金额含跨月到账。待收日期优先。'
-      : '按消费日汇总，含跨月回款。到账流水按到账日统计，共 ' + money(receipts.reduce((n, r) => n + r.amount, 0)) + '。'}</div>
+      : '按消费日汇总，含跨月回款。到账流水按到账日统计，共 ' + money(receipts.reduce((n, r) => n + r.amount, 0)) + '。'}
+      <Link to={'/spending' + (month && !byDue ? '?month=' + month : '')}>查看扣除垫资后的真实消费 ›</Link></div>
     {!!pending.length && <Alert type="warning" title={pending.length + ' 笔到账待匹配 · ' + money(pending.reduce((n, r) => n + r.amount, 0))}
       action={<Button size="small" onClick={() => go('pending')}>去匹配</Button>} />}
     <section className="monthly-panel return-panel" ref={panel}>
@@ -190,6 +198,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
           { key: 'all', label: '全部消费' }, { key: 'due', label: '到期未收 ' + due.length },
           { key: 'receipts', label: '到账流水' }, { key: 'open', label: '待收' }, { key: 'done', label: '已收齐' },
           { key: 'pending', label: '待匹配 ' + pending.length },
+          ...(plans.some(p => p.closed) ? [{ key: 'closed', label: '已结损' }] : []),
         ].map(item => <Button key={item.key} aria-pressed={item.key === tab} type={item.key === tab ? 'primary' : 'text'}
           onClick={() => go(item.key)}>{item.label}</Button>)}</div>
         {!showReceipts && !!plans.length && <div className="return-views">

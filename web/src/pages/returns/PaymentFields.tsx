@@ -43,7 +43,7 @@ export function PaymentFields({ row, basis, expected, cards, update }: {
       </>}
       <div className="wide monthly-secondary">{discount < 0 ? '订单原价不能低于实付' : '预计净收益 ' + money(expected - row.amount)}
         {discount > 0 && row.saving !== 'exclude' && <div>{cards.includes(row.source)
-          ? '优惠归属 · ' + row.source : '请选择对应消费卡以归入每卡实省'}</div>}
+          ? '优惠归属 · ' + row.source : row.source ? '未关联信用卡，优惠仅在回款中统计' : '请选择对应消费卡以归入每卡实省'}</div>}
       </div>
     </div>
   </details>;

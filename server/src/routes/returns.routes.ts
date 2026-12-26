@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/client';
-import { ymd } from '../lib/dates';
+import { isValidYm, isValidYmd, ymd } from '../lib/dates';
+import { changeInput, changeMovement, debitRows, importDebit, loadSpending, removeDebit } from '../modules/returns/spending-store';
+import { guardOpen, lossDates, lossPrefix, lossQuery } from '../modules/returns/loss';
 import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { prisma } from '../lib/prisma';
 import { allocate, compatibleDestinations, destinationInput, fingerprint, orderFingerprint, storedOrderKey, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
@@ -20,16 +22,18 @@ const destinationQuery = (prefix: string) => ({
 } as const);
 
 router.get('/', asyncHandler(async (req, res) => {
-  const [plans, receipts, rules, names, payments] = await prisma.$transaction([
+  const [plans, receipts, rules, names, payments, losses] = await prisma.$transaction([
     prisma.returnPlan.findMany({ include: { billMatch: { select: { planId: true } } }, orderBy: [{ due: 'asc' }, { id: 'asc' }] }),
     prisma.returnReceipt.findMany({ omit: { fingerprint: true }, include: { allocations: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     prisma.returnRule.findMany({ orderBy: ruleOrder, omit: { normalized: true } }),
     prisma.appSetting.findMany(destinationQuery(destinationPrefix(req))),
     prisma.appSetting.findMany(paymentQuery()),
+    prisma.appSetting.findMany(lossQuery),
   ]);
+  const closed = lossDates(losses);
   const meta = paymentIndex(payments);
   res.json({
-    plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, ...meta.plan.get(p.id), orderKey: storedOrderKey(key), fromBill: !!billMatch })),
+    plans: plans.map(({ billMatch, fingerprint: key, ...p }) => ({ ...p, closed: closed.get(p.id), ...meta.plan.get(p.id), orderKey: storedOrderKey(key), fromBill: !!billMatch })),
     receipts, rules: rules.map(r => ({ ...r, ...meta.rule.get(r.id) })), destinations: names.map(row => row.value), today: ymd(),
   });
 }));
@@ -47,6 +51,49 @@ async function write(fn: (tx: Tx) => Promise<void>) {
     throw err;
   }
 }
+
+const monthInput = z.string().refine(isValidYm);
+router.get('/spending', asyncHandler(async (req, res) => {
+  const month = monthInput.parse(req.query.month ?? ymd().slice(0, 7));
+  const report = await loadSpending(month);
+  res.json(req.query.summary === '1' ? { trend: report.trend, outstanding: report.outstanding } : report);
+}));
+router.post('/debit', asyncHandler(async (req, res) => {
+  const rows = debitRows.parse(req.body);
+  let result;
+  await write(async tx => { result = await importDebit(tx, rows); });
+  res.json(result);
+}));
+router.delete('/debit/:date/:key', asyncHandler(async (req, res) => {
+  const date = z.string().refine(isValidYmd).parse(req.params.date);
+  const key = z.string().regex(/^d[a-f0-9]{64}$/).parse(req.params.key);
+  await write(async tx => { await removeDebit(tx, key, date); });
+  res.json({ ok: true });
+}));
+router.put('/spending', asyncHandler(async (req, res) => {
+  const month = monthInput.parse(req.body.month);
+  const input = changeInput.parse(req.body);
+  await write(async tx => {
+    const report = await loadSpending(month, tx);
+    const row = report.rows.find(r => r.key === input.key);
+    if (!row) throw new ApiError(409, '流水已变更，请刷新后再试');
+    await changeMovement(tx, input, row);
+  });
+  res.json({ ok: true });
+}));
+router.put('/loss/:id', asyncHandler(async (req, res) => {
+  const id = parsePositiveInt(req.params.id);
+  const { close, left } = z.object({ close: z.boolean(), left: z.int().nonnegative() }).parse(req.body);
+  const key = lossPrefix + id;
+  await write(async tx => {
+    if (!close) { await tx.appSetting.deleteMany({ where: { key } }); return; }
+    const plan = await tx.returnPlan.findUnique({ where: { id }, include: { allocations: true } });
+    if (!plan || !left || outstanding(plan) !== left) throw new ApiError(409, '待收金额已变更，请重新核对');
+    await guardOpen(tx, [id]);
+    await tx.appSetting.create({ data: { key, value: ymd() } });
+  });
+  res.json({ ok: true });
+}));
 
 router.put('/destinations', asyncHandler(async (req, res) => {
   const { destinations, previous } = destinationInput.parse(req.body);
@@ -85,6 +132,7 @@ async function savePlan(tx: Tx, row: PlanInput, id?: number) {
     if (meta) await savePayment(tx, 'plan', created.id, meta);
     return;
   }
+  await guardOpen(tx, [id]);
   const allocations = await tx.returnAllocation.findMany({ where: { planId: id }, include: { receipt: true } });
   if (outstanding({ expected: row.expected, allocations }) < 0 ||
     allocations.some(a => a.receipt.date < row.date || !compatibleDestinations([a.receipt.destination, row.destination]))) {
@@ -96,9 +144,16 @@ async function savePlan(tx: Tx, row: PlanInput, id?: number) {
   await savePayment(tx, 'plan', id, meta);
 }
 
+async function clearLinks(tx: Tx, receiptId: number) {
+  const links = await tx.returnAllocation.findMany({ where: { receiptId }, select: { planId: true } });
+  await guardOpen(tx, links.map(a => a.planId));
+  await tx.returnAllocation.deleteMany({ where: { receiptId } });
+}
+
 async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
   const { planIds, planBalances: _balances, matchDays: _matchDays, captureRef: _ref, ...fields } = row;
-  if (id) await tx.returnAllocation.deleteMany({ where: { receiptId: id } });
+  if (id) await clearLinks(tx, id);
+  await guardOpen(tx, planIds);
   const plans = planIds.length ? await tx.returnPlan.findMany({ where: { id: { in: planIds } }, include: { allocations: true } }) : [];
   const links = allocate(row, plans);
   const data = { ...fields, fingerprint: fingerprint(row) };
@@ -164,10 +219,14 @@ router.delete('/:kind/:id', asyncHandler(async (req, res) => {
   const isPlan = kind.parse(req.params.kind) === 'plans';
   await write(async tx => {
     if (isPlan) {
+      await guardOpen(tx, [id]);
       if (await tx.returnAllocation.count({ where: { planId: id } })) throw new ApiError(409, '请先在到账流水中解除匹配');
       await tx.returnPlan.delete({ where: { id } });
       await savePayment(tx, 'plan', id);
-    } else await tx.returnReceipt.delete({ where: { id } });
+    } else {
+      await clearLinks(tx, id);
+      await tx.returnReceipt.delete({ where: { id } });
+    }
   });
   res.json({ ok: true });
 }));

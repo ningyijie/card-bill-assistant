@@ -13,7 +13,7 @@ interface Payment {
 }
 export interface Plan extends Entry, Payment {
   source: string; expected: number; due: string; notify: boolean;
-  fromBill?: boolean; orderKey?: string;
+  fromBill?: boolean; orderKey?: string; closed?: string;
 }
 export interface Receipt extends Entry {
   allocations: { planId: number; amount: number }[];
@@ -84,11 +84,11 @@ export function balances(data: Ledger, omitReceipt?: number) {
   }
   return data.plans.map(plan => {
     const received = paid.get(plan.id) ?? 0;
-    const left = plan.expected - received;
+    const left = plan.closed ? 0 : plan.expected - received;
     const overdue = left > 0 && plan.due < data.today;
     const due = left > 0 && plan.due === data.today;
     return { ...plan, received, left, overdue, dueToday: due,
-      status: !left ? '已收齐' : overdue ? '逾期 ' + dayjs(data.today).diff(plan.due, 'day') + ' 天' : due ? '今日到期' : received ? '部分到账' : '待回款' };
+      status: plan.closed ? '已结损' : !left ? '已收齐' : overdue ? '逾期 ' + dayjs(data.today).diff(plan.due, 'day') + ' 天' : due ? '今日到期' : received ? '部分到账' : '待回款' };
   });
 }
 
@@ -114,7 +114,7 @@ export function paymentStats(rows: ReturnType<typeof balances>) {
     if (discount > 0) cards.set(source, (cards.get(source) ?? 0) + discount);
     for (const gain of [total, bucket]) {
       gain.discount += discount;
-      gain.estimated += row.expected - row.amount;
+      gain.estimated += (row.closed ? row.received : row.expected) - row.amount;
       if (!row.left) gain.realized += row.received - row.amount;
     }
   }

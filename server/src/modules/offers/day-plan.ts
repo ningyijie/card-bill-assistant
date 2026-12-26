@@ -1,6 +1,7 @@
 import { prisma } from '../../lib/prisma';
 import { addDays, dayOf, periodOf, today, ymd } from '../../lib/dates';
 import { outstanding } from '../returns/ledger';
+import { lossDates, lossQuery } from '../returns/loss';
 import { loadMonthlyBenefits } from './monthly-benefits';
 import { loadChannelPoints } from './channel-points';
 
@@ -9,15 +10,18 @@ export async function dayPlan(now = today()) {
   const month = periodOf(now);
   const date = ymd(now);
   const last = periodOf(addDays(now, -dayOf(now)));
-  const [summary, previous, points, plans, pending, received] = await Promise.all([
+  const [summary, previous, points, plans, pending, received, losses] = await Promise.all([
     loadMonthlyBenefits(month, now),
     dayOf(now) >= 2 ? loadMonthlyBenefits(last, now) : null,
     loadChannelPoints(month, now),
-    prisma.returnPlan.findMany({ select: { expected: true, due: true, allocations: { select: { amount: true } } } }),
+    prisma.returnPlan.findMany({ select: { id: true, expected: true, due: true, allocations: { select: { amount: true } } } }),
     prisma.returnReceipt.count({ where: { allocations: { none: {} } } }),
     prisma.returnAllocation.aggregate({ where: { receipt: { date: { gte: month + '-01', lte: date } } }, _sum: { amount: true } }),
+    prisma.appSetting.findMany(lossQuery),
   ]);
+  const closed = lossDates(losses);
   const returns = plans.reduce((sum, plan) => {
+    if (closed.has(plan.id)) return sum;
     const left = outstanding(plan);
     if (left > 0) {
       sum.left += left;

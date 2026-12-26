@@ -38,6 +38,13 @@ type Transaction = {
   billId: number | null; statementMailLogId: number | null; screenshot: boolean;
 };
 
+export function billIdentity(row: Transaction) {
+  const tail = row.card?.displayLast4 || row.cardLast4 || '----';
+  const description = normalize(row.description);
+  return JSON.stringify([row.bankName, row.cardId ?? tail, screenshotOverlapKey({ ...row, description })]);
+}
+export const billKey = (identity: string, n: number) => createHash('sha256').update(identity + ':' + n).digest('hex');
+
 // 账单、日账单和已核对截图可能描述同一笔。各来源按出现次序取并集，保留真实同日同额的多笔。
 export function billCandidates(rows: Transaction[], rules: PaymentRule[], day: string) {
   const occurrences = new Map<string, number>();
@@ -53,11 +60,11 @@ export function billCandidates(rows: Transaction[], rules: PaymentRule[], day: s
     if (date < rule.billFrom || date > day) continue;
     const tail = row.card?.displayLast4 || row.cardLast4 || '----';
     const source = row.bankName + '（' + tail + '）' + (row.card?.nickname ? ' · ' + row.card.nickname.trim() : '');
-    const identity = JSON.stringify([row.bankName, row.cardId ?? tail, screenshotOverlapKey({ ...row, description: text })]);
+    const identity = billIdentity(row);
     const origin = row.billId != null || row.statementMailLogId != null ? 'bill' : row.screenshot ? 'screen' : 'daily';
     const n = (occurrences.get(origin + identity) ?? 0) + 1;
     occurrences.set(origin + identity, n);
-    const key = createHash('sha256').update(identity + ':' + n).digest('hex');
+    const key = billKey(identity, n);
     if (candidates.has(key)) continue;
     const suffix = n > 1 ? ' · 第' + n + '笔' : '';
     const description = row.description.trim().replace(/(?:\d[ -]?){12,}/g, s => '尾号' + s.replace(/\D/g, '').slice(-4));

@@ -18,7 +18,7 @@ export function returnTiming(rows: ReturnType<typeof balances>, receipts: Receip
   let settledCount = 0;
   for (const row of rows) {
     plannedDays += dayOffset(row.due, row.date);
-    if (row.left === 0) {
+    if (row.left === 0 && !row.closed) {
       const date = lastReceipt.get(row.id);
       if (date) {
         settledDays += dayOffset(date, row.date);

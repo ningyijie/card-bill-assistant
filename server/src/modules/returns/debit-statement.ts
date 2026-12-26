@@ -14,9 +14,9 @@ function ownTail(line: string) {
 const pad = (value: string) => value.padStart(2, '0');
 
 // 只沿用同一张截图内的日期标题。下一张仍需看到日期，不能继承上一张的最后一天。
-export function debitStatement(lines: string[], mask: (s: string) => string) {
+export function debitStatement(lines: string[], mask: (s: string) => string, both = false) {
   const heading = lines.slice(0, 8).join('\n');
-  if (/未出账单|本期应还|账单日|信用卡\s*(?:尾号\s*)?\d{4}/.test(heading)) return;
+  if (/未出账单|本期应还|账单日/.test(heading) || (!both && /信用卡\s*(?:尾号\s*)?\d{4}/.test(heading))) return;
   const signed = lines.filter(line => /[+-]\s*¥?\s*[\d,]+\.\d{2}/.test(line)).length;
   const list = /交易明细|账户明细|收支|明细查询|交易流水|储蓄卡|借记卡|账户流水/.test(heading);
   if (!list && signed < 2) return;
@@ -56,7 +56,10 @@ export function debitStatement(lines: string[], mask: (s: string) => string) {
     const [, title, sign, value] = match;
     const label = title.trim() || previous;
     previous = '';
-    if (sign === '-' || (sign !== '+' && !credit.test(label)) || ignore.test(label) ||
+    const outgoing = sign === '-' || (!sign && /支出|转出|付款|扣款|消费/.test(label));
+    const skip = both ? /余额|合计|总计|小计|累计|本月收入|本月支出|失败|处理中|待到账|待入账|未到账|已撤销|冻结/.test(label)
+      || (!sign && !outgoing && !credit.test(label)) : sign === '-' || (sign !== '+' && !credit.test(label)) || ignore.test(label);
+    if (skip ||
         /[+-]\s*[\d,]+\.\d\d/.test(label) || /^(?:失败|交易失败|处理中|待到账|已撤销)$/.test(lines[i + 1] ?? '')) continue;
     const amount = Number(value.replace(/,/g, ''));
     if (!(amount > 0 && amount < 21474836.48)) continue;
@@ -65,10 +68,10 @@ export function debitStatement(lines: string[], mask: (s: string) => string) {
     const meta = cardTail ? detail : '';
     const tail = cardTail || fields.tail;
     const time = (meta || (/^\d{1,2}:\d\d(?::\d\d)?$/.test(detail) ? detail : '')).match(/\d{1,2}:\d\d(?::\d\d)?/)?.[0];
-    const description = mask((label || '储蓄卡入账') + (time ? ' ' + time : ''));
-    transactions.push({ date, description, amount, tail });
+    const description = mask((label || (outgoing ? '储蓄卡支出' : '储蓄卡入账')) + (time ? ' ' + time : ''));
+    transactions.push({ date, description, amount: both && !outgoing ? -amount : amount, tail });
   }
-  const warning = !transactions.length ? '未识别到明确的入账，请保留日期、摘要和金额正负号。'
+  const warning = !transactions.length ? (both ? '未识别到收支明细，请保留日期和金额正负号。' : '未识别到明确的入账，请保留日期、摘要和金额正负号。')
     : transactions.some(t => !t.date) ? '部分流水缺少年月日，请核对截图或补填日期。' : undefined;
   return { fields, transactions, warning };
 }

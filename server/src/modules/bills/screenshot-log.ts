@@ -13,7 +13,7 @@ const safeReason = /^(?:复读|备用识别)?(?:未找到识别组件|识别超�
 const count = z.number().int().nonnegative().optional();
 const eventSchema = z.object({
   batch: z.string().regex(/^[\da-f]{8}$/i),
-  purpose: z.enum(['statement', 'plans', 'receipts']).default('statement'),
+  purpose: z.enum(['statement', 'plans', 'receipts', 'debit']).default('statement'),
   status: z.enum(['ok', 'review', 'duplicate', 'error', 'created', 'merged', 'official', 'unbilled', 'saved']),
   page: count, width: count, height: count, bytes: count, elapsedMs: count,
   expected: count, first: count, retry: count, unmatched: count, preview: count,
