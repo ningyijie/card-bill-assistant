@@ -1,11 +1,18 @@
 import { expect, it } from 'vitest';
-import { blank, dayOffset, preview, type Ledger } from './ledger';
+import { blank, dayOffset, preview, receiptDateChoices, type Ledger } from './ledger';
 import { matchStatement } from './statementMatch';
 
 const account = '招行1234';
 const plan = { ...blank('2026-01-02', account), id: 1, amount: 52000, expected: 50000, due: '2026-01-10', description: '订单甲' };
 const ledger: Ledger = { today: '2026-01-31', plans: [plan], receipts: [] };
 const payment = { ...blank('2026-01-10'), amount: 50000, description: '跨行转入' };
+
+it('只提供真实且不晚于今天的当月或上月日期，支持跨年和闰月', () => {
+  expect(receiptDateChoices('2027-01-02', '29')).toEqual(['2026-12-29']);
+  expect(receiptDateChoices('2026-03-30', '29')).toEqual(['2026-03-29']);
+  expect(receiptDateChoices('2028-03-30', '29')).toEqual(['2028-03-29', '2028-02-29']);
+  expect(receiptDateChoices('2026-04-30', '00')).toEqual([]);
+});
 
 it('千笔流水只推荐同卡同额且双方日期最近的一笔，不受上传顺序影响', () => {
   const other = Array.from({ length: 1000 }, (_, i) => ({ ...payment, amount: 1000 + i }));
@@ -49,4 +56,45 @@ it('缺失卡片、异常摘要、日期缺失、收入重复和已保存同额�
   expect(matchStatement(ledger, ['', '2026-02-01', '2025-02-30'].map(date => ({ ...payment, date })), account, 7).invalid).toBe(3);
   const saved = { ...payment, id: 2, destination: account, description: '银行入账', allocations: [] };
   expect(matchStatement({ ...ledger, receipts: [saved] }, [payment], account, 7).matches[0].reason).toContain('重复');
+});
+const amounts = [1424000,2136000,712000];
+const bundle = amounts.map((expected,i) => ({ ...plan, expected, amount:expected, id:i+1,
+  description:'训练包 · 订单尾号1234' + i + 'P' }));
+const groupData = { ...ledger, plans:bundle };
+const incoming = { ...payment, amount:4272000, date:'2026-01-09', description:'他行汇入' };
+
+it('同卡同日标题合计只给一个候选，三笔结清，部分到账按剩余金额汇总', () => {
+  const result = matchStatement(groupData, [incoming], account, 1);
+  expect(result.matches[0].suggested).toBe('1/2/3');
+  expect(result.matches[0].candidates).toHaveLength(1);
+  expect(result.matches[0].candidates[0].plans.map(p=>p.left)).toEqual(amounts);
+  const first = {...incoming, id:8, destination:account, amount:100, allocations:[{planId:1,amount:100}]};
+  const partial = {...groupData, receipts:[first]};
+  expect(matchStatement(partial,[incoming],account,1).matches).toHaveLength(0);
+  expect(matchStatement(partial,[{...incoming,amount:4271900}],account,1).matches[0].suggested).toBe('1/2/3');
+  const extra = {...plan,id:4,description:'别的消费'};
+  expect(matchStatement({...ledger,plans:[extra,...bundle]},[incoming],account,1).matches[0].suggested).toBe('1/2/3');
+});
+
+it('没有完整日期只能预览，错卡、结损、日期不符或任意子集不能拼单', () => {
+  const missing = matchStatement(groupData,[{...incoming,date:''}],account,1);
+  expect(missing.matches).toHaveLength(0);
+  expect(missing.hints.get(0)?.[0].plans).toHaveLength(3);
+  expect(matchStatement(groupData,[incoming],account,0).matches).toHaveLength(0);
+  expect(matchStatement(groupData,[incoming],'',7).matches).toHaveLength(0);
+  expect(matchStatement(groupData,[{...incoming,amount:amounts[0]+amounts[1]}],account,7).matches).toHaveLength(0);
+  for (const patch of [{destination:'工行2056'},{closed:'2026-01-06'},{date:'2026-01-10'},{due:'2026-01-30'}]) {
+    const data = {...ledger,plans:[{...bundle[0],...patch},...bundle.slice(1)]};
+    expect(matchStatement(data,[incoming],account,7).matches).toHaveLength(0);
+  }
+});
+it('单笔与合计冲突、同额候选或收入摘要均不预选', () => {
+  const alt = {...plan,id:4,expected:incoming.amount,date:'2026-01-03',due:'2026-01-12'};
+  const ambiguous = matchStatement({...ledger,plans:[...bundle,alt]},[incoming],account,7);
+  expect(ambiguous.matches[0].candidates).toHaveLength(2);
+  expect(ambiguous.matches[0].suggested).toBeUndefined();
+  const conflict = matchStatement(groupData,[incoming,{...incoming,amount:amounts[1]}],account,7);
+  expect(conflict.matches).toHaveLength(2);
+  expect(conflict.matches.every(m=>!m.suggested)).toBe(true);
+  expect(matchStatement(groupData,[{...incoming,description:'工资代发'}],account,7).matches[0].suggested).toBeUndefined();
 });

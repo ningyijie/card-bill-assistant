@@ -8,6 +8,7 @@ import { DefaultPayment, PaymentFields } from './PaymentFields';
 import type { ReturnDefault } from './ledger';
 import { captureDrafts } from './capture';
 import { StatementImport, type StatementBatch } from './StatementImport';
+import { matchStatement } from './statementMatch';
 
 const daysKey = 'returns.defaultDays.v2';
 function initialDays() {
@@ -75,7 +76,11 @@ export function ReturnEditor({ editor, data, cards, destinations, close, saved, 
       if (!active.current) return;
       const { drafts, warnings } = result;
       const untouched = rows.length === 1 && rows[0] === editor.draft;
-      if (receipt && !imports && drafts.length && (drafts.length > 1 || files.length > 1) &&
+      const single = receipt && !imports && drafts.length === 1 && !editor.draft.planIds?.length
+        ? matchStatement(data, drafts, rows[0].destination, 30) : undefined;
+      const merged = single?.matches.some(m => m.candidates.some(c => c.plans.length > 1)) ||
+        single?.hints.get(0)?.some(c => c.plans.length > 1);
+      if (receipt && !imports && drafts.length && (drafts.length > 1 || files.length > 1 || merged) &&
           (untouched || (rows.length === 1 && !rows[0].amount && !rows[0].description))) {
         setBatch(result);
         return;

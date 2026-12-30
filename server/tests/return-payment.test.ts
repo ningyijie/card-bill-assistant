@@ -34,6 +34,33 @@ it('差一分仍需人工核对，不能用应回差额臆测红包', () => {
   expect(p.review).toContain('核平');
   expect(p.gross).toBeUndefined();
 });
+
+it('支付详情兼容银行立减漏字、金额右箭头和跨行金字，仍按分核平', () => {
+  const withArrow = detail.replace('立减 -3.23', '减 -3.23 >');
+  const page = parseReturnScreenshot(withArrow, 'plans', ['测试银行', '测试银行']);
+  expect(page.fields.bankName).toBe('测试银行');
+  expect(page.transactions).toEqual([{ date: '2026-12-25', description: '示例商户', amount: 10784.77,
+    gross: 10788, discountLabel: '测试银行立减金', tail: '1234' }]);
+  for (const text of [withArrow.replace('3.23', '3.24'), withArrow.replace('银行减', '银行其他')]) {
+    const [row] = parseReturnScreenshot(text, 'plans').transactions;
+    expect(row.review).toContain('核平');
+    expect(row.gross).toBeUndefined();
+  }
+});
+
+it('无优惠的支付详情沿用商户名称和订单指纹，不把商品说明或推荐服务当成消费', () => {
+  const plain = detail.replace('订单金额 10788.00\n测试银行立减 -3.23\n金\n', '')
+    .replace('支付奖励', '商品说明 membership-2026122500123456PO\n支付奖励');
+  const page = parseReturnScreenshot(plain, 'plans', [], undefined, true);
+  expect(page.transactions).toEqual([{ date: '2026-12-25', description: '示例商户', amount: 10784.77,
+    tail: '1234', orderKey: orderKey('2026122500123456PO') }]);
+  expect(parseReturnScreenshot(plain, 'receipts').transactions).toEqual([]);
+  expect(parseReturnScreenshot(plain + '\n已退款', 'plans').transactions).toEqual([]);
+  expect(parseReturnScreenshot(plain + '\n' + plain, 'plans').transactions).toEqual([]);
+  const [partial] = parseReturnScreenshot(detail.replace('订单金额 10788.00\n', ''), 'plans').transactions;
+  expect(partial.review).toContain('核平');
+  expect(partial.gross).toBeUndefined();
+});
 const card = { id: 1, bankName: '测试银行', displayLast4: '1234', nickname: null };
 const p: PaymentSaving = { id: 10, card, label: '银行立减金', date: '2026-12-25', description: '示例商户', cents: 323 };
 const bill = { date: p.date, amount: 3.23, currency: 'CNY', description: p.label, cardId: 1, key: 'credit', cardKey: '[1,"CNY"]', kind: 'card_credit' as const };

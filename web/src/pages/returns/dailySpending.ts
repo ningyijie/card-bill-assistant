@@ -10,7 +10,7 @@ export type SpendingDay = {
 };
 
 // 只在汇总中去掉导入时追加的序号。旧截图没有 orderKey，仍保留六位订单尾号格式。
-function spendingTitle(row: Plan) {
+export function spendingTitle(row: Plan) {
   const text = row.description.normalize('NFKC').trim();
   if (row.fromBill) return text.replace(/\s*·\s*第(?:[2-9]|\d{2,})笔$/, '') || text;
   if (/^预售订单\s*·\s*原图第[1-9]\d*笔$/.test(text)) return '预售订单';

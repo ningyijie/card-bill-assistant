@@ -256,3 +256,19 @@ describe('预售订单局部实付复读', () => {
     expect((await review(partial + '\n支付时间:2025-05-20')).page.transactions[0].date).toBe('2025-05-20');
   });
 });
+
+it('支付详情和储蓄卡只返回诊断标记，区分优惠核平、缺失和仅有日号', async () => {
+  const text = ['账单详情','测试店>','-98.50','交易成功','订单金额 100.00','示例银行减 -1.50>','金',
+    '支付时间 2026-12-25 17:26:08','付款方式 示例银信卡(1234)>'].join('\n');
+  const result = await reviewReturnImage({ text }, 'plans', []);
+  expect(result.checks).toEqual(['payment_detail', 'merchant_header', 'paid_read', 'gross_read',
+    'discount_normalized', 'discount_read', 'payment_balanced', 'tail_read']);
+  const noDiscount = await reviewReturnImage({ text: text.replace('示例银行减 -1.50>', '') }, 'plans', []);
+  expect(noDiscount.checks).toContain('discount_missing');
+  expect(noDiscount.issues).toContain('amount_conflict');
+  const plain = await reviewReturnImage({ text: text.replace('订单金额 100.00\n示例银行减 -1.50>\n金\n', '') }, 'plans', []);
+  expect(plain.checks).toContain('gross_absent');
+  expect(plain.checks).toContain('merchant_header');
+  const partial = await reviewReturnImage({ text: '交易明细\n29 他行汇入 +99.00' }, 'receipts', []);
+  expect(partial.checks).toContain('day_only');
+});

@@ -341,7 +341,8 @@ export async function reviewReturnImage(layout: Layout, purpose: CapturePurpose,
   const shipment = detail && /待出库/.test(raw);
   const summary = detail ? readSummary(layout, issues) : undefined;
   const text = normalizeCapture(summary?.text ?? raw);
-  const firstPass = parseReturnScreenshot(layout.text, purpose, banks, layout.bands, true);
+  const checks = new Set<string>();
+  const firstPass = parseReturnScreenshot(layout.text, purpose, banks, layout.bands, true, checks);
   const first = firstPass.transactions.length;
   let page = summary?.used ? parseReturnScreenshot(text, purpose, banks, undefined, true) : firstPass;
   let repeated: number | undefined;
@@ -408,6 +409,9 @@ export async function reviewReturnImage(layout: Layout, purpose: CapturePurpose,
     if (row.review) issues.add('manual_review');
   }
   if (!page.transactions.length && !issues.has('excluded')) issues.add('incomplete');
-  return { page, first, retry: repeated, accepted, issues: [...issues],
+  if (purpose === 'plans' && !checks.size && /账单详情/.test(raw)) checks.add('payment_fallback');
+  if (purpose === 'receipts' && page.transactions.some(row => !row.date && row.dayHint)) checks.add('day_only');
+  if (checks.has('payment_unbalanced')) issues.add('amount_conflict');
+  return { page, checks: [...checks], first, retry: repeated, accepted, issues: [...issues],
     reviewCount: page.transactions.filter(row => row.review || row.unitPrice || !row.date).length };
 }

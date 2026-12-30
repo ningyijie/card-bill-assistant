@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { recentBillEvents, recordBillEvent } from '../src/modules/bills/screenshot-log';
+import { billEventHistory, recentBillEvents, recordBillEvent, setBillArchive } from '../src/modules/bills/screenshot-log';
 
 describe('截图识别日志', () => {
   it('区分用途及核对状态，兼容未传用途的账单识别，账号之间不可见', () => {
@@ -36,4 +36,22 @@ describe('截图识别日志', () => {
       expect(JSON.stringify([log.mock.calls, events])).not.toMatch(/private|4951/);
     } finally { log.mockRestore(); }
   });
+});
+
+it('历史诊断按账号恢复和去重，未知字段、损坏数据均不能带入页面', async () => {
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const append = vi.fn(async (_owner: number, _value: unknown) => {});
+  const saved = JSON.stringify({ time: '2025-12-30T10:00:00.000Z', status: 'ok', batch: 'abba0001',
+    checks: ['merchant_header','private'], text: 'private' });
+  setBillArchive({ append, read: async owner => owner === 800
+    ? [saved, 'bad', ...recentBillEvents(owner).map(e => JSON.stringify(e))] : [] });
+  try {
+    recordBillEvent(800, { batch: 'abba0002', status: 'ok', checks: ['paid_read','private'] });
+    const restored = await billEventHistory(800);
+    expect(append).toHaveBeenCalledOnce();
+    expect(restored).toHaveLength(2);
+    expect(restored.some(e => e.checks?.includes('merchant_header'))).toBe(true);
+    expect(JSON.stringify([log.mock.calls, append.mock.calls, restored])).not.toContain('private');
+    expect(await billEventHistory(801)).toEqual([]);
+  } finally { setBillArchive(); log.mockRestore(); }
 });

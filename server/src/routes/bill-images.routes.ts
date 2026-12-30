@@ -1,4 +1,5 @@
-import { recentBillEvents, recordBillEvent } from '../modules/bills/screenshot-log';
+import { billArchive } from '../modules/bills/screenshot-archive';
+import { billEventHistory, recordBillEvent, setBillArchive } from '../modules/bills/screenshot-log';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { afterSpendImport } from '../modules/bills/after-spend-import';
 import express, { Router, type Request } from 'express';
@@ -11,6 +12,7 @@ import { requireAuth, type AuthedRequest } from './middleware';
 import { attemptLimit } from './security.middleware';
 
 const router = Router();
+setBillArchive(billArchive);
 const SHORTCUT_KEY = 'billImageShortcutKey';
 const captureId = z.uuid();
 const shortcutKeySchema = z.object({ owner: z.number().int().positive(), hash: z.string().regex(/^[0-9a-f]{64}$/) });
@@ -64,7 +66,7 @@ router.post('/', attemptLimit(20, 60_000, { countSuccess: true }), upload, async
 }));
 
 router.get('/logs/recent', asyncHandler(async (req, res) => {
-  res.set('Cache-Control', 'no-store').json(recentBillEvents(ownerOf(req)));
+  res.set('Cache-Control', 'no-store').json(await billEventHistory(ownerOf(req)));
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {

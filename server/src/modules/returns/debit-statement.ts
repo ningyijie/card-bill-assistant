@@ -24,15 +24,17 @@ export function debitStatement(lines: string[], mask: (s: string) => string, bot
   if (signed < 2 && /收款成功|转入成功|到账金额|收款金额|转账详情|电子回单/.test(heading)) return;
   const tails = new Set(lines.map(ownTail).filter(Boolean));
   const fields = { currency: 'CNY', tail: tails.size === 1 ? [...tails][0] : undefined };
-  const transactions: ScreenshotTransaction[] = [];
-  let period = '', date = '', previous = '';
+  const transactions: (ScreenshotTransaction & { dayHint?: string })[] = [];
+  let period = '', date = '', previous = '', dayHint = '';
   for (const [i, raw] of lines.entries()) {
     if (transactions.length === 200) break;
     let line = raw;
     const full = line.match(/^(20\d{2})\s*[-/.年]\s*(\d\d?)\s*[-/.月]\s*(\d\d?)日?(?!\d)/);
-    const month = line.match(/^(20\d{2})\s*[-/.年]\s*(\d\d?)(?:月|\s|$)/);
+    const month = line.match(/^(?:交易明细|账户明细|收支|交易流水|明细查询)?\s*(20\d{2})\s*[-/.年]\s*(\d\d?)\s*(?:月|\s|$)/);
     const short = line.match(/^(\d\d?)\s*[-/月]\s*(\d\d?)日?(?=\s|$)/);
-    const day = line.match(/^(\d\d?)\s*日/);
+    // 工行日期列可能和交易摘要同一行，如「29 ¥ 他行汇入」。排除金额、时间、卡号。
+    const day = line.match(/^(\d\d?)\s*日/) ??
+      line.match(/^(\d\d?)(?=\s*(?:¥\s*)?(?:他行汇入|跨行转入|网银来账|转账收入|转入|汇入|回款|$))/);
     const yearMonth = full || month;
     const header = yearMonth || short || day;
     if (header) {
@@ -40,11 +42,14 @@ export function debitStatement(lines: string[], mask: (s: string) => string, bot
       const stamp = full ? period + '-' + pad(full[3]) : day ? period + '-' + pad(day[1])
         : short && period.endsWith('-' + pad(short[1])) ? period + '-' + pad(short[2]) : '';
       date = isValidYmd(stamp) ? stamp : '';
+      dayHint = !date && !period && day && Number(day[1]) >= 1 && Number(day[1]) <= 31 ? pad(day[1]) : '';
       previous = '';
       line = line.slice(header[0].length).trim();
+      if (day) line = line.replace(/^¥\s*(?=[\p{Script=Han}])/u, '');
       if (!line || (month && !full)) continue;
     } else if (/^(今天|昨日|昨天|前天)/.test(line)) {
       date = '';
+      dayHint = '';
       previous = '';
       continue;
     }
@@ -69,7 +74,7 @@ export function debitStatement(lines: string[], mask: (s: string) => string, bot
     const tail = cardTail || fields.tail;
     const time = (meta || (/^\d{1,2}:\d\d(?::\d\d)?$/.test(detail) ? detail : '')).match(/\d{1,2}:\d\d(?::\d\d)?/)?.[0];
     const description = mask((label || (outgoing ? '储蓄卡支出' : '储蓄卡入账')) + (time ? ' ' + time : ''));
-    transactions.push({ date, description, amount: both && !outgoing ? -amount : amount, tail });
+    transactions.push({ date, description, amount: both && !outgoing ? -amount : amount, tail, ...(dayHint ? { dayHint } : {}) });
   }
   const warning = !transactions.length ? (both ? '未识别到收支明细，请保留日期和金额正负号。' : '未识别到明确的入账，请保留日期、摘要和金额正负号。')
     : transactions.some(t => !t.date) ? '部分流水缺少年月日，请核对截图或补填日期。' : undefined;

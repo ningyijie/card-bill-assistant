@@ -259,3 +259,27 @@ it('多笔训练包独立识别，不把商品名课时数量当成金额', () =
     '私教20课时进阶训练包 | 1V1定制 | 原...', '￥' + n + '.0 ×1', '共1件商品 实付款：￥' + n + '.0'));
   expect(parseReturnScreenshot(lines.join('\n'), 'plans').transactions.map(t => t.amount)).toEqual(amounts);
 });
+describe('同卡汇总到账', () => {
+  it('识别工行行首日号并隔离缺失的月份，不把金额或时间当日期', () => {
+    const lines = '账户明细\n储蓄卡2056\n2026年12月\n29 ¥ 他行汇入 +42,720.00\n25 他行汇入 +35,640.00';
+    const full = parseReturnScreenshot(lines, 'receipts');
+    expect(full.transactions.map(r => [r.date,r.description,r.amount])).toEqual([
+      ['2026-12-29','他行汇入',42720], ['2026-12-25','他行汇入',35640],
+    ]);
+    const cropped = parseReturnScreenshot(lines.replace('2026年12月\n',''), 'receipts');
+    expect(cropped.transactions.map(r => [r.date,r.dayHint])).toEqual([['','29'],['','25']]);
+    const invalid = parseReturnScreenshot('账户明细\n2026年2月\n29 他行汇入 +1.00\n12:31 他行汇入 +2.00','receipts');
+    expect(invalid.transactions.map(r => r.date)).toEqual(['','']);
+  });
+  it('储蓄卡流水合并到账校验全部余额、日期和卡，不允许拆分变化或超额', () => {
+    const planBalances = [1424000,2136000,712000];
+    const plans = planBalances.map((expected,i) => ({ ...plan, id:i+1, expected, allocations:[] }));
+    const row = { ...receipt, planIds:[1,2,3], amount:4272000, planBalances, matchDays:1 };
+    expect(allocate(row,plans)).toEqual(plans.map(p => ({planId:p.id, amount:p.expected})));
+    expect(() => allocate({...row,planBalances:undefined},plans)).toThrow(/余额/);
+    expect(() => allocate({...row,amount:4271999},plans)).toThrow(/金额/);
+    expect(() => allocate({...row,planBalances:[1423999,2136001,712000]},plans)).toThrow(/变更/);
+    expect(() => allocate(row,[plans[0],{...plans[1],due:'2025-01-11'},plans[2]])).toThrow(/日期/);
+    expect(() => allocate(row,[plans[0],{...plans[1],destination:'另一张卡'},plans[2]])).toThrow(/收款卡/);
+  });
+});

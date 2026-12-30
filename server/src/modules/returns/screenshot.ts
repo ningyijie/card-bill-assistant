@@ -11,6 +11,7 @@ function mask(value: string) {
 }
 
 export type OrderDraft = ScreenshotTransaction & {
+  dayHint?: string;
   gross?: number;
   discountLabel?: string;
   unitPrice?: number;
@@ -245,7 +246,7 @@ export async function reviewShipment(raw: string, readAgain: () => Promise<strin
 }
 
 // 截图只产生核对草稿。信用卡账单以支出为正，收支流水以入账为正。
-export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, banks: string[] = [], bands?: (number | null)[], annotate = false): ReturnCapture {
+export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, banks: string[] = [], bands?: (number | null)[], annotate = false, checks?: Set<string>): ReturnCapture {
   const text = normalizeCapture(raw);
   const { fields, transactions } = parseScreenshotText(text, banks);
   const rows: ScreenshotTransaction[] = [];
@@ -253,7 +254,7 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
   const result = { fields, transactions: rows };
   if ((fields.currency && fields.currency !== 'CNY') || /美元|港币|USD|HKD|\$|€/.test(text)) return result;
   if (purpose === 'debit') return debitStatement(text.split('\n').map(s => s.trim()).filter(Boolean), mask, true) ?? result;
-  const payment = paymentDetail(text, purpose, banks);
+  const payment = paymentDetail(text, purpose, banks, checks);
   if (payment) {
     // 同一笔可能同时上传订单列表和支付凭证，复用订单指纹。编号只用于本地比对。
     const id = text.match(/(?:商品说明\s*:?\s*membership-|订单编号\s*:?\s*)(20\d{12,20}P[O0])\s*$/im)?.[1];

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Checkbox, Empty, Flex, Modal, Segmented, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Empty, Flex, Input, Modal, Segmented, Spin, Tag, Typography } from 'antd';
 import { useResource } from '../lib/useResource';
 
 const purposes = { statement: '账单', plans: '消费', receipts: '到账', debit: '储蓄卡' };
 type Purpose = keyof typeof purposes;
 interface Entry {
+  version?: string; checks?: string[];
   time: string; batch: string; page?: number; status: string; purpose?: Purpose;
   width?: number; height?: number; bytes?: number; format?: string;
   engine?: string; model?: string; elapsedMs?: number; reason?: string;
@@ -28,6 +29,20 @@ const issues: Record<string, string> = {
   retry_failed: '复读失败', fallback: '已使用备用识别', manual_review: '需手动核对',
 };
 
+const checks: Record<string, string> = {
+  payment_detail: '支付详情', merchant_header: '标题取自扣款上方的商户', merchant_missing: '商户未读清，使用默认标题',
+  paid_read: '已读实付', paid_missing: '未读清实付', gross_read: '已读订单原价', gross_unclear: '订单原价未读清',
+  gross_absent: '未见订单金额行，按实付预填', discount_normalized: '已修正银行立减标签漏字',
+  discount_read: '已读优惠', discount_missing: '原价高于实付，未识别出优惠项',
+  payment_balanced: '实付与优惠合计等于订单原价', payment_unbalanced: '金额未核平，请核对原价、实付和优惠',
+  tail_read: '已读消费卡尾号', tail_missing: '未读到消费卡尾号',
+  payment_fallback: '未匹配支付详情格式，已尝试通用解析', day_only: '仅识别到日号，请核对实际到账年月',
+};
+
+function diagnostic(row: Entry) {
+  return row.checks?.map(code => checks[code]).filter(Boolean).join(' · ');
+}
+
 function describe(row: Entry) {
   if (row.submitted !== undefined) return [
     '提交 ' + row.submitted + ' 笔',
@@ -36,7 +51,7 @@ function describe(row: Entry) {
     row.corrected !== undefined && '人工更正 ' + row.corrected + ' 笔',
   ].filter(Boolean).join(' · ');
   return [
-    row.format && [row.format, row.width && row.height && `${row.width} × ${row.height}`, row.bytes && `${row.bytes} 字节`].filter(Boolean).join(' '),
+    row.version && `v${row.version}`, row.format && [row.format, row.width && row.height && `${row.width} × ${row.height}`, row.bytes && `${row.bytes} 字节`].filter(Boolean).join(' '),
     row.engine, row.model, row.elapsedMs !== undefined && '含排队 ' + (row.elapsedMs / 1000).toFixed(1) + ' 秒',
     row.expected !== undefined && '截图标注 ' + row.expected + ' 笔',
     row.first !== undefined && '首轮 ' + row.first + ' 笔',
@@ -56,18 +71,21 @@ export default function BillRecognitionLog({ onClose }: { onClose: () => void })
   const { data, loading, error, refresh } = useResource<Entry[]>('/api/bill-images/logs/recent');
   const [purpose, setPurpose] = useState('all');
   const [attention, setAttention] = useState(false);
+  const [batch, setBatch] = useState('');
   const rows = data?.filter(row => (purpose === 'all' || (row.purpose ?? 'statement') === purpose) &&
-    (!attention || needsAttention(row)));
+    row.batch.toLowerCase().includes(batch.trim().toLowerCase()) && (!attention || needsAttention(row)));
   return <Modal open title="截图识别日志" width={620} onCancel={onClose} footer={null}>
     <Flex vertical gap={10}>
       <Segmented block aria-label="识别用途" value={purpose} onChange={setPurpose} options={[
         { label: '全部', value: 'all' }, ...Object.entries(purposes).map(([value, label]) => ({ label, value })),
       ]} />
       <Flex align="center" justify="space-between" wrap gap={8}>
+        <Input aria-label="按批次查找" placeholder="批次号" maxLength={8} allowClear value={batch}
+          style={{ width: 128 }} onChange={e => setBatch(e.target.value)} />
         <Checkbox checked={attention} onChange={e => setAttention(e.target.checked)}>仅看需核对或失败</Checkbox>
         <Button onClick={() => void refresh()} loading={loading}>刷新</Button>
       </Flex>
-      <Typography.Text type="secondary">当前账号最近 50 条，服务重启后清空。日志不含原图、金额或商户信息。</Typography.Text>
+      <Typography.Text type="secondary">同一账号跨设备查看最近 50 条，重启后保留。仅记录识别步骤和结果，不保存原图、原文、卡号、商户名或金额。</Typography.Text>
       {error && <Alert type="error" title={error} />}
       {loading && !data && <Spin />}
       {rows?.length === 0 && <Empty description={data?.length ? '当前筛选下暂无记录' : '暂无记录，上传截图后可在这里查看'} />}
@@ -78,14 +96,16 @@ export default function BillRecognitionLog({ onClose }: { onClose: () => void })
           const kind = purposes[row.purpose ?? 'statement'];
           const label = labels[row.status] ?? row.status;
           const detail = describe(row);
+          const steps = diagnostic(row);
           const reason = [row.reason, ...row.issues?.map(code => issues[code]) ?? []].filter(Boolean).join(' · ');
           return <Card size="small" key={row.time + index}>
             <Flex vertical gap={4}>
               <Flex align="center" wrap gap={4}>
                 <Tag>{kind}</Tag>
                 <Tag color={row.status === 'error' ? 'error' : needsAttention(row) ? 'warning' : 'default'}>{label}</Tag>
-                <Typography.Text copyable={{ text: [kind + ' · ' + label, title, detail, reason].filter(Boolean).join('\n') }}>{title}</Typography.Text>
+                <Typography.Text copyable={{ text: [kind + ' · ' + label, title, detail, steps, reason].filter(Boolean).join('\n') }}>{title}</Typography.Text>
               </Flex>
+              {steps && <div><strong>识别详情</strong> · {steps}</div>}
               {reason && <Typography.Text type="warning">{reason}</Typography.Text>}
               <Typography.Text type="secondary">{detail}</Typography.Text>
             </Flex>

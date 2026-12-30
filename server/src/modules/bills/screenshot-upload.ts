@@ -200,6 +200,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
     const started = Date.now();
     let reason: string | undefined;
     let reviewCount: number | undefined;
+    let checks: string[] | undefined;
     let regions: number | undefined;
     const issues: string[] = [];
     const page: CapturePage = { index: index + 1, name: file.name, fields: {}, transactions: [] };
@@ -225,6 +226,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
           const reviewed = await reviewReturnImage(layout, purpose, bankNames, retry);
           Object.assign(page, reviewed.page);
           reviewCount = reviewed.reviewCount;
+          checks = reviewed.checks;
           issues.push(...reviewed.issues);
           page.diagnostic = { engine, first: reviewed.first, retry: reviewed.retry, accepted: reviewed.retry ? reviewed.accepted : undefined, unmatched: [] };
         } else {
@@ -277,7 +279,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
       if (page.transactions.some(row => !row.date)) issues.push('missing_date');
     }
     recordBillEvent(capture.owner, {
-      purpose: purpose ?? 'statement', issues, reviewCount, regions,
+      purpose: purpose ?? 'statement', issues, checks, reviewCount, regions,
       reason, elapsedMs: Date.now() - started,
       batch, page: page.index, ...imageInfo(file.data), bytes: file.data.length, engine: page.diagnostic?.engine,
       expected: page.expectedCount, first: page.diagnostic?.first, retry: page.diagnostic?.retry,

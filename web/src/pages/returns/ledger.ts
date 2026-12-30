@@ -29,6 +29,7 @@ export interface Ledger { today: string; plans: Plan[]; receipts: Receipt[]; rul
 export type SharedReturn = { due?: string; destination?: string };
 export type BatchReturn = { days: number; due?: string; destination: string };
 type CaptureRow = Payment & {
+  dayHint?: string;
   position?: number; region?: { top: number; bottom: number };
   review?: string; unitPrice?: number; orderKey?: string;
 };
@@ -201,6 +202,14 @@ function validDate(date: string) {
   return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === date;
 }
 
+// 仅作补录快捷选项，不从预计回款日反推实际到账日。
+export function receiptDateChoices(today: string, day: string) {
+  const month = dayjs(today).startOf('month');
+  return [month, month.subtract(1, 'month')]
+    .map(m => m.format('YYYY-MM') + '-' + day)
+    .filter(date => date <= today && validDate(date));
+}
+
 // 图片和核对信息只在本次编辑中使用，提交时显式选择字段。
 export function entryInput(kind: Kind, row: ReturnType<typeof preview>[number]['value']) {
   const { date, amount, description, destination, planIds, source, due, expected, notify, orderKey, captureRef } = row;
@@ -241,7 +250,8 @@ export function readDrafts(capture: Capture, kind: Kind, accounts: string[], des
         ...(kind === 'plans' && row.gross ? { gross: Math.round(row.gross * 100), discountLabel: row.discountLabel } : {}),
         ...(kind === 'plans' && row.unitPrice && !row.amount ? { unitPrice: Math.round(row.unitPrice * 100) } : {}),
         captureRef, original: files[page.index - 1], position: row.position ?? index + 1, region: row.region,
-        review: row.review, orderKey: kind === 'plans' ? row.orderKey : undefined,
+        dayHint: row.dayHint, review: row.review || (kind === 'receipts' && !date ? '日期未读清，请对照原图补填' : undefined),
+        orderKey: kind === 'plans' ? row.orderKey : undefined,
         source: kind === 'plans' ? label : '', screenshot: page.index, amount: Math.round(row.amount * 100), description: row.description };
     });
   });

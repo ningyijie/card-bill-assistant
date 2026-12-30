@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { CardRow } from '../../api/types';
 import { Page } from '../../components/Layout';
+import BillRecognitionLog from '../../components/BillRecognitionLog';
 import { cardDisplayLabel } from '../../lib/cardDisplay';
 import '../offers/monthly-benefits.css';
 import { Alert, App, Button, Empty, Flex, Pagination, Popconfirm, Segmented, Select, Spin, Tag } from 'antd';
@@ -40,6 +41,7 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
   const { data, error, loading, refresh } = useResource<Ledger>('/api/returns');
   const { message } = App.useApp();
   const [editor, setEditor] = useState<Editor>();
+  const [showLog, setShowLog] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showDestinations, setShowDestinations] = useState(false);
   const [query, setQuery] = useSearchParams();
@@ -185,7 +187,10 @@ function ReturnTracker({ cards, focus }: { cards: string[]; focus: number }) {
     <div className="monthly-secondary return-daily-note">{byDue
       ? '按预计回款日和收款卡汇总，已回金额含跨月到账。待收日期优先。'
       : '按消费日汇总，含跨月回款。到账流水按到账日统计，共 ' + money(receipts.reduce((n, r) => n + r.amount, 0)) + '。'}
-      <Link to={'/spending' + (month && !byDue ? '?month=' + month : '')}>查看扣除垫资后的真实消费 ›</Link></div>
+      <Link to={'/spending' + (month && !byDue ? '?month=' + month : '')}>查看扣除垫资后的真实消费 ›</Link>
+      <Button type="link" size="small" onClick={() => setShowLog(true)}>识别日志</Button>
+    </div>
+    {showLog && <BillRecognitionLog onClose={() => setShowLog(false)} />}
     {!!pending.length && <Alert type="warning" title={pending.length + ' 笔到账待匹配 · ' + money(pending.reduce((n, r) => n + r.amount, 0))}
       action={<Button size="small" onClick={() => go('pending')}>去匹配</Button>} />}
     <section className="monthly-panel return-panel" ref={panel}>

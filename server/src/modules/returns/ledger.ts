@@ -73,7 +73,10 @@ export function outstanding(p: Pick<Balance, 'expected' | 'allocations'>) {
 }
 
 export function allocate(row: ReceiptInput, plans: Balance[]) {
-  if (row.matchDays !== undefined && row.planIds.length !== 1) throw new ApiError(400, '每条匹配流水需对应一笔消费');
+  if (row.matchDays !== undefined && row.planIds.length !== 1 &&
+    (!row.planIds.length || !row.planBalances || !row.destination.trim())) {
+    throw new ApiError(400, '合并匹配需明确收款卡和每笔待收余额');
+  }
   if (row.planBalances && row.planBalances.length !== row.planIds.length) throw new ApiError(400, '请逐笔核对所选消费的待收金额');
   if (!row.planIds.length) return [];
   if (new Set(row.planIds).size !== row.planIds.length) throw new ApiError(400, '同一笔消费不能重复选择');
@@ -93,7 +96,7 @@ export function allocate(row: ReceiptInput, plans: Balance[]) {
       throw new ApiError(409, '所选消费的待收金额或收款卡已变更，请刷新后重新核对');
     }
     if (left <= 0) throw new ApiError(409, '所选消费已收齐，请重新核对');
-    if (row.matchDays !== undefined && (!plan.due || left !== row.amount ||
+    if (row.matchDays !== undefined && (!plan.due || (row.planIds.length === 1 && left !== row.amount) ||
       Math.abs(daysBetween(fromYmd(plan.due), fromYmd(row.date))) > row.matchDays)) {
       throw new ApiError(409, '待收金额或日期已变化，请刷新后重新匹配');
     }

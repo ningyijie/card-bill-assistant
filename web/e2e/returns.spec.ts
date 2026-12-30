@@ -508,3 +508,58 @@ test('按消费月点图表跨月查看，整日登记不会默认选入其他�
   await page.getByRole('button', { name: '查看全部消费月份' }).click();
   await expect(day.locator('.rd-day-toggle')).toContainText('¥200.00');
 });
+test('手机端补全到账日后，一笔流水收齐三笔消费，保留未核对流水', async ({ page, request }) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  await page.setViewportSize({ width: 375, height: 812 });
+  const plans = [1424000, 2136000, 712000].map((amount, i) => ({
+    id: i + 1, amount, expected: amount, date: '2026-12-16', due: '2026-12-29',
+    description: '训练包 · 订单尾号1234' + i + 'P', source: '', destination: '工行2056', notify: true,
+  }));
+  await page.route('**/api/returns', r => r.fulfill({ json: { today: '2026-12-30', plans, receipts: [] } }));
+  await page.route('**/api/bill-images?purpose=receipts', r => r.fulfill({ json: { id: 'group' } }));
+  await page.route('**/api/bill-images/group', r => r.fulfill({ json: { status: 'ready', pages: [
+    { index: 1, fields: { tail: '2056' }, transactions: [
+      { date: '', dayHint: '29', amount: 42720, description: '他行汇入', review: '日期未读清，请对照原图补填' },
+      { date: '', dayHint: '25', amount: 35640, description: '他行汇入', review: '日期未读清，请对照原图补填' },
+    ] },
+  ] } }));
+  let submitted: unknown;
+  await page.route('**/api/returns/receipts', r => {
+    submitted = r.request().postDataJSON();
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/returns?add=receipts');
+  const modal = page.getByRole('dialog');
+  await modal.getByRole('button', { name: '匹配储蓄卡流水' }).click();
+  await modal.locator('input[type=file]').setInputFiles({ name: 'bank.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fixture') });
+  await expect(modal.getByRole('button', { name: '确认匹配 0 笔' })).toBeDisabled();
+  await modal.getByText('去核对').click();
+  await expect(modal.getByText(/同卡同额待收 · 3 笔合并/)).toBeVisible();
+  await expect(modal.getByRole('checkbox').first()).toBeDisabled();
+  await modal.getByText('填入 2026-12-29').click();
+  await modal.getByRole('checkbox').first().check();
+  await modal.getByText('返回匹配结果').click();
+  await expect(modal.getByText('合并到账 · 3 笔待收')).toBeVisible();
+  expect(await modal.locator('.ant-modal-body').evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1);
+  await modal.getByText('确认匹配 1 笔').click();
+  await expect.poll(() => submitted).toMatchObject([{ date: '2026-12-29', amount: 4272000, destination: '工行2056',
+    planIds: [1, 2, 3], planBalances: [1424000, 2136000, 712000], matchDays: 7 }]);
+  await expect(modal.getByText('填入 2026-12-25')).toBeVisible();
+});
+test('记回款直接上传单笔到账截图也能预览合并待收', async ({ page, request }) => {
+  await request.post('/__fixture', { data: { reset: true, installed: true, authed: true, upgrade: null } });
+  const plans = [10000, 20000].map((amount, i) => ({
+    id: i + 1, amount, expected: amount, date: '2026-12-16', due: '2026-12-26',
+    description: '示例订单', source: '', destination: '示例卡1234', notify: true,
+  }));
+  await page.route('**/api/returns', r => r.fulfill({ json: { today: '2026-12-30', plans, receipts: [] } }));
+  await page.route('**/api/bill-images?purpose=receipts', r => r.fulfill({ json: { id: 'single' } }));
+  await page.route('**/api/bill-images/single', r => r.fulfill({ json: { status: 'ready', pages: [
+    { index: 1, fields: { tail: '1234' }, transactions: [{ date: '2026-12-29', amount: 300, description: '他行汇入' }] },
+  ] } }));
+  await page.goto('/returns?add=receipts');
+  await page.locator('input[type=file]').last().setInputFiles({ name: 'bank.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fixture') });
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByText('合并到账 · 2 笔待收')).toBeVisible();
+  await expect(modal.getByRole('button', { name: '确认匹配 1 笔' })).toBeEnabled();
+});
