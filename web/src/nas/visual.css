@@ -42,7 +42,7 @@ html[data-skin^="modern@"] .app-shell {
   .app-shell .nas-nav .ant-segmented-group { gap:16px; }
   .app-shell .page-desktop .page-heading .ant-space { max-width:100%; }
 }
-.app-shell .page :is(.dm-card:not(.dm-hero-banner),.monthly-panel,.monthly-balance,.wl-box,.bp-picker,.bp-bank,.bp-rules,.settings-card,.offers-search-panel,.agenda-summary-metrics) {
+.app-shell .page :is(.dm-card:not(.dm-hero-banner,.annual-fee-notice),.monthly-panel,.monthly-balance,.wl-box,.bp-picker,.bp-bank,.bp-rules,.settings-card,.offers-search-panel,.agenda-summary-metrics) {
   border-color:var(--nas-rule); box-shadow:var(--nas-shadow);
 }
 html[data-skin^="modern@"] .app-shell :is(.dm-hero-banner,.page-desktop .agenda-summary-overview,.monthly-total) {

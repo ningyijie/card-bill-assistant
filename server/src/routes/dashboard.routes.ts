@@ -8,11 +8,12 @@ import { readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { buildLedger, type LedgerBillInput, type LedgerCard } from '../modules/bills/ledger';
 import {
   ANNUAL_FEE_NOTICE_CURSOR_KEY,
+  CIB_SERVICE_FEE,
   nextAnnualFee,
   parseAnnualFeeNoticeCursor,
   serializeAnnualFeeNoticeCursor,
 } from '../modules/bills/annual-fee-notice';
-import { annualFeeTransactions, loadAnnualFeeTracking, needsAnnualFeeAction } from '../modules/bills/annual-fee-tracking';
+import { loadAnnualFeeTracking, needsAnnualFeeAction } from '../modules/bills/annual-fee-tracking';
 import { buildBillsByCard, collectUpcoming, type CardLike } from '../modules/reminders/reminder.engine';
 import { occurrenceToView } from '../modules/reminders/custom-occurrences';
 
@@ -56,11 +57,15 @@ const acknowledgeAnnualFeeNoticeSchema = z.object({
   chargeKey: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 
+// 这里只筛候选，兼容银行把“年费”拆行的摘要。用途和逐笔配对仅供首页判断，不改账单入库金额。
 const feeTransactions = {
-  where: { description: { contains: '年费' } },
-  select: { sequence: true, dateText: true, cardId: true, cardLast4: true, bankName: true,
-    description: true, amount: true, currency: true },
-} as const;
+  where: { OR: [
+    { AND: [{ description: { contains: '年' } }, { description: { contains: '费' } }] },
+    { bankName: CIB_SERVICE_FEE.bankName, description: { contains: CIB_SERVICE_FEE.description } },
+  ] },
+  select: { sequence: true, dateText: true, transactionDate: true, cardId: true, cardLast4: true,
+    sourceCardLast4: true, bankName: true, description: true, amount: true, currency: true } as const,
+};
 
 router.get(
   '/summary',
@@ -74,7 +79,7 @@ router.get(
       prisma.bill.findMany({
         include: {
           cards: { select: { cardId: true } },
-          transactions: { ...annualFeeTransactions, select: { ...annualFeeTransactions.select, sequence: true, dateText: true } },
+          transactions: feeTransactions,
         },
       }),
       prisma.customReminder.findMany(),
