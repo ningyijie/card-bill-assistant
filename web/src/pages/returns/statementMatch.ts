@@ -58,7 +58,8 @@ export function matchStatement(data: Ledger, input: Draft[], destination: string
   const conflicts = new Set<number>();
   const matches: Suggestion[] = [];
   const hints = new Map<number, Bundle[]>();
-  let duplicates = 0, invalid = 0, unrelated = 0;
+  const unmatched = new Map<number, string>();
+  let duplicates = 0, invalid = 0;
   const assigned = destination.trim();
   for (const [index, draft] of input.entries()) {
     const tail = draft.destination.match(/^尾号(\d{4})$/)?.[1];
@@ -67,7 +68,8 @@ export function matchStatement(data: Ledger, input: Draft[], destination: string
     const account = normal(row.destination);
     const key = identity(row, 'receipts');
     const stamp = Date.parse(row.date);
-    const possible = (byAmount.get(row.amount) ?? []).filter(({ plans }) => {
+    const equalAmount = byAmount.get(row.amount) ?? [];
+    const possible = equalAmount.filter(({ plans }) => {
       const card = normal(plans[0].destination);
       return plans.length > 1 ? card === account : !account || !card || card === account;
     });
@@ -98,7 +100,14 @@ export function matchStatement(data: Ledger, input: Draft[], destination: string
         else if (distance === previous.distance) previous.index = -1;
       }
     }
-    if (!candidates.length) { unrelated++; continue; }
+    if (!candidates.length) {
+      const reason = !equalAmount.length ? '没有同额待收或同卡合计'
+        : !possible.length ? (account ? '有同额待收，收款卡不一致' : '请选择收款卡以核对合并到账')
+        : possible.every(c => c.plans.some(p => row.date < p.date)) ? '到账日早于消费日'
+        : '超出预计回款日前后 ' + windowDays + ' 天';
+      unmatched.set(index, reason);
+      continue;
+    }
     candidates.sort((a,b) => Math.abs(a.offset) - Math.abs(b.offset) || a.plans.length - b.plans.length || a.plans[0].id - b.plans[0].id);
     const first = candidates[0];
     let reason = '';
@@ -120,5 +129,5 @@ export function matchStatement(data: Ledger, input: Draft[], destination: string
     if (!match.reason) match.suggested = id;
   }
   matches.sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested) || b.row.date.localeCompare(a.row.date));
-  return { matches, duplicates, invalid, unrelated, hints };
+  return { matches, duplicates, invalid, unrelated: unmatched.size, unmatched, hints };
 }

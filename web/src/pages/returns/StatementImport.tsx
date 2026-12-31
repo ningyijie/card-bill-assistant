@@ -27,7 +27,7 @@ export function StatementImport({ data, destinations, initial, account, close, s
   const [choices, setChoices] = useState<Record<number, MatchKey>>({});
   const [auto, setAuto] = useState(true);
   const reset = () => { setChoices({}); setOther(false); setPage(1); setError(''); setAuto(true); };
-  const { matches, duplicates, unrelated, invalid, hints } = useMemo(
+  const { matches, duplicates, unrelated, invalid, hints, unmatched } = useMemo(
     () => matchStatement(data, batch.drafts, destination, days), [data, batch, destination, days]);
   const preselected = new Map(matches.slice(0, 100).filter(m => m.suggested).map(m => [m.index, m.suggested]));
   const choice = (i: number) => choices[i] ?? (auto ? preselected.get(i) : undefined);
@@ -45,6 +45,7 @@ export function StatementImport({ data, destinations, initial, account, close, s
   const used = new Set(ids);
   const overlap = ids.length !== used.size;
   const recommended = matches.filter(m => m.suggested).length;
+  const reviewCount = matches.filter(m => !m.suggested && !requiresReview(m.row)).length + unresolved.length;
   const first = (page - 1) * pageSize;
   function correct(index: number, patch: Partial<Draft>) {
     setBatch(old => ({ ...old, drafts: old.drafts.map((row, i) => i === index ? { ...row, confirmed: false, ...patch } : row) }));
@@ -116,8 +117,15 @@ export function StatementImport({ data, destinations, initial, account, close, s
       <div className="monthly-secondary">一次选同一张储蓄卡的多张截图，保留日期、摘要和金额正负号。截图未显示卡号时，请在上方指定收款卡。</div>
       {batch.warnings.map((warning, i) => <Alert type="warning" key={i} title={warning} />)}
       {!!batch.drafts.length && <>
-        <strong>入账 {batch.drafts.length} 笔 · 推荐 {recommended} · 需核对 {matches.length - recommended}</strong>
+        <strong>入账 {batch.drafts.length} 笔 · 推荐 {recommended} · 需核对 {reviewCount}</strong>
         <div className="monthly-secondary">跳过重复 {duplicates} 笔，未匹配 {unrelated} 笔，日期或金额异常 {invalid} 笔。调整卡片或天数将重新推荐。</div>
+        {!other && unrelated > 0 && <div className="monthly-secondary">
+          {Array.from(unmatched).slice(0, 3).map(([index, reason]) => {
+            const row = batch.drafts[index];
+            return <div key={index}>{row.date} · {money(row.amount)} · {reason}</div>;
+          })}
+          {unrelated > 3 && <div>其余原因可在「核对全部入账」查看。</div>}
+        </div>}
         {!!unresolved.length && <Alert type="warning" title={unresolved.length + ' 笔需对照原图确认，暂不参与自动匹配。' +
           (hints.size ? '其中 ' + hints.size + ' 笔有同卡同额待收，请补全到账日。' : '')}
           action={!other && <Button size="small" disabled={!!busy} onClick={() => {
@@ -137,6 +145,7 @@ export function StatementImport({ data, destinations, initial, account, close, s
             <Flex className="wide" align="center" wrap gap={6}><DraftSource row={row} /></Flex>
             <div className="wide" style={{ overflowWrap: 'anywhere' }}>{row.destination || destination || '未指定收款卡'} · {row.description}</div>
             {requiresReview(row) && <div className="wide return-check">{row.review}</div>}
+            {unmatched.has(first + i) && <div className="wide monthly-secondary">{unmatched.get(first + i)}</div>}
             {possible && <div className="wide" style={{ overflowWrap: 'anywhere' }}>
               同卡同额待收 · {possible[0].label}
               {possible.length > 1 && ' 等 ' + possible.length + ' 组'}

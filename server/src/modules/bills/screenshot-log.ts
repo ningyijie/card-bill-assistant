@@ -5,7 +5,7 @@ const checkCodes = new Set([
   'payment_detail', 'merchant_missing', 'merchant_header', 'paid_read', 'paid_missing',
   'gross_absent', 'gross_read', 'gross_unclear', 'discount_normalized', 'discount_read',
   'discount_missing', 'payment_balanced', 'payment_unbalanced', 'tail_read', 'tail_missing',
-  'payment_fallback', 'day_only',
+  'payment_fallback', 'day_only', 'statement_calendar', 'receipt_tail', 'receipt_no_tail',
 ]);
 
 // Only aggregate counters and fixed status codes reach either the UI or Docker logs.

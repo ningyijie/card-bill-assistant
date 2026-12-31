@@ -37,6 +37,8 @@ const checks: Record<string, string> = {
   payment_balanced: '实付与优惠合计等于订单原价', payment_unbalanced: '金额未核平，请核对原价、实付和优惠',
   tail_read: '已读消费卡尾号', tail_missing: '未读到消费卡尾号',
   payment_fallback: '未匹配支付详情格式，已尝试通用解析', day_only: '仅识别到日号，请核对实际到账年月',
+  statement_calendar: '按截图月份、日号和星期核对后推算年份',
+  receipt_tail: '已读收款卡尾号', receipt_no_tail: '部分入账未读到收款卡尾号',
 };
 
 function diagnostic(row: Entry) {

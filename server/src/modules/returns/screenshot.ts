@@ -264,7 +264,7 @@ export function parseReturnScreenshot(raw: string, purpose: CapturePurpose, bank
   const orders = orderDrafts(text, purpose, bands, annotate);
   if (orders) return orders;
   const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
-  const statement = incoming && debitStatement(lines, mask);
+  const statement = incoming && debitStatement(lines, mask, false, checks);
   if (statement) return statement;
   if (/失败|处理中|待到账|待支付|已撤销/.test(text) && transactions.length <= 1) return result;
 

@@ -533,6 +533,7 @@ test('手机端补全到账日后，一笔流水收齐三笔消费，保留未�
   await modal.getByRole('button', { name: '匹配储蓄卡流水' }).click();
   await modal.locator('input[type=file]').setInputFiles({ name: 'bank.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fixture') });
   await expect(modal.getByRole('button', { name: '确认匹配 0 笔' })).toBeDisabled();
+  await expect(modal.getByText('入账 2 笔 · 推荐 0 · 需核对 2')).toBeVisible();
   await modal.getByText('去核对').click();
   await expect(modal.getByText(/同卡同额待收 · 3 笔合并/)).toBeVisible();
   await expect(modal.getByRole('checkbox').first()).toBeDisabled();

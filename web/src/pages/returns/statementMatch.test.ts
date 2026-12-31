@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { blank, dayOffset, preview, receiptDateChoices, type Ledger } from './ledger';
+import { blank, dayOffset, preview, readDrafts, receiptDateChoices, type Ledger } from './ledger';
 import { matchStatement } from './statementMatch';
 
 const account = '招行1234';
@@ -62,6 +62,22 @@ const bundle = amounts.map((expected,i) => ({ ...plan, expected, amount:expected
   description:'训练包 · 订单尾号1234' + i + 'P' }));
 const groupData = { ...ledger, plans:bundle };
 const incoming = { ...payment, amount:4272000, date:'2026-01-09', description:'他行汇入' };
+
+it('工行按尾号匹配合并到账，其他入账区分金额、卡片或回款期限不符', () => {
+  const data = { today:'2026-12-31', receipts:[], plans:bundle.map(p => ({
+    ...p, date:'2026-12-16', due:'2026-12-26', destination:'工行2056',
+  })) };
+  const {drafts} = readDrafts({status:'ready', pages:[{index:1,fields:{},transactions:[
+    {date:'2026-12-29',description:'他行汇入 10:14:32',tail:'2056',amount:42720},
+    {date:'2026-12-25',description:'他行汇入 16:28:28',tail:'2056',amount:35640},
+  ]}]}, 'receipts', ['工行2056'], '');
+  const result = matchStatement(data,drafts,'',7);
+  expect(result.matches.map(m=>m.suggested)).toEqual(['1/2/3']);
+  expect(result.unmatched.get(1)).toContain('没有同额');
+  expect(matchStatement(data,drafts,'',2).unmatched.get(0)).toContain('超出');
+  expect(matchStatement(data,[{...drafts[0],destination:'另一张卡'}],'',7).unmatched.get(0)).toContain('收款卡不一致');
+  expect(matchStatement(data,[{...drafts[0],date:'2026-12-15'}],'',7).unmatched.get(0)).toContain('早于');
+});
 
 it('同卡同日标题合计只给一个候选，三笔结清，部分到账按剩余金额汇总', () => {
   const result = matchStatement(groupData, [incoming], account, 1);

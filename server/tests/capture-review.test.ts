@@ -272,3 +272,38 @@ it('支付详情和储蓄卡只返回诊断标记，区分优惠核平、缺失�
   const partial = await reviewReturnImage({ text: '交易明细\n29 他行汇入 +99.00' }, 'receipts', []);
   expect(partial.checks).toContain('day_only');
 });
+
+it('工行全部账户：月标题、左列日号与星期校验，卡尾紧接时间及余额，不把支出或余额当到账', async () => {
+  const text = [
+    '全部账户 筛选 选择时间', '收￥88,000.00', '12月 收支分析', '支￥55,000.00',
+    '30 跨行汇款 -40,000.00', '周三 示例', '工银借记卡205617:54:54 余额：3.374.64',
+    '消费 -0.51', '商户', '贷记卡570113:44:05',
+    '29 他行汇入 +42,720.00', '周二 示例公司', '工银借记卡205610:14:32 余额：43.374.64',
+    '27 跨行汇款 -14,000.00', '周日 示例', '工银借记卡205622:46:13 余额：654.64',
+    '25 他行汇入 +35,640.00', '周五 示例公司', '工银借记卡205616:28:28 余额：64,654.64',
+  ].join('\n');
+  const read = (source: string) => reviewReturnImage({ text: source }, 'receipts', []);
+  vi.useFakeTimers();
+  try {
+    for (const now of ['2026-12-31', '2027-01-01']) {
+      vi.setSystemTime(new Date(now + 'T08:00:00+08:00'));
+      const result = await read(text);
+      expect(result.page.transactions).toEqual([
+        { date: '2026-12-29', tail: '2056', description: '他行汇入 10:14:32', amount: 42720 },
+        { date: '2026-12-25', tail: '2056', description: '他行汇入 16:28:28', amount: 35640 },
+      ]);
+      expect(result.reviewCount).toBe(0);
+      expect(result.checks).toEqual(expect.arrayContaining(['statement_calendar', 'receipt_tail']));
+    }
+    const mixed = await read(text.replace('205616:28', '123416:28'));
+    expect(mixed.page.transactions.map(t => t.tail)).toEqual(['2056','1234']);
+    const cropped = await read(text.replace('工银借记卡205610:14:32', ''));
+    expect(cropped.page.fields.tail).toBeUndefined();
+    expect(cropped.page.transactions[0].tail).toBeUndefined();
+    for (const uncertain of [text.replace('周二', '周日'), text.replace('周二', ''), text.replace('12月', '11月')]) {
+      expect((await read(uncertain)).page.transactions[0]).toMatchObject({ date: '', dayHint: '29', review: expect.any(String) });
+    }
+    vi.setSystemTime(new Date('2026-12-28T08:00:00+08:00'));
+    expect((await read(text)).page.transactions.map(t => t.date)).toEqual(['','2026-12-25']);
+  } finally { vi.useRealTimers(); }
+});
