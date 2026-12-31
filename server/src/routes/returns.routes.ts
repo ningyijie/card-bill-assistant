@@ -11,6 +11,7 @@ import { recordReturnSave } from '../modules/bills/screenshot-upload';
 import { requireAuth, type AuthedRequest } from './middleware';
 import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
 import { paymentIndex, paymentQuery, savePayment } from '../modules/returns/payment';
+import { changeFunds, funds, setting, forgetBalance } from '../modules/returns/funds';
 
 const router = Router();
 router.use(requireAuth);
@@ -53,9 +54,17 @@ async function write(fn: (tx: Tx) => Promise<void>) {
 }
 
 const monthInput = z.string().refine(isValidYm);
+router.get('/funds', asyncHandler(async (req,res)=>{
+  res.json(await funds((req as AuthedRequest).adminId!));
+}));
+router.put('/funds', asyncHandler(async (req,res)=>{
+  const input = setting.parse(req.body);
+  await write(tx=>changeFunds(tx,(req as AuthedRequest).adminId!,input));
+  res.json({ok:true});
+}));
 router.get('/spending', asyncHandler(async (req, res) => {
   const month = monthInput.parse(req.query.month ?? ymd().slice(0, 7));
-  const report = await loadSpending(month);
+  const report = await loadSpending(month,prisma,req.query.year==='1'?12:6);
   res.json(req.query.summary === '1' ? { trend: report.trend, outstanding: report.outstanding } : report);
 }));
 router.post('/debit', asyncHandler(async (req, res) => {
@@ -105,6 +114,7 @@ router.put('/destinations', asyncHandler(async (req, res) => {
       throw new ApiError(409, '常用收款卡已变更，请刷新后重新核对');
     }
     // 只更新下拉候选，原消费、到账和规则保留当时的简称。
+    for (const name of previous) if (!destinations.includes(name)) await forgetBalance(tx,(req as AuthedRequest).adminId!,name);
     await tx.appSetting.deleteMany({ where: query.where });
     if (destinations.length) await tx.appSetting.createMany({
       data: destinations.map((value, i) => ({ key: prefix + String(i).padStart(2, '0'), value })),

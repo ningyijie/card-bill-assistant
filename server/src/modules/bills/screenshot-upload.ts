@@ -1,4 +1,5 @@
 import { recordBillEvent } from './screenshot-log';
+import { balanceHint } from '../returns/balance-hint';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -15,6 +16,7 @@ const MAX_PIXELS = 24_000_000;
 const TTL_MS = 45 * 60_000;
 interface ImageFile { name: string; data: Buffer }
 interface CapturePage extends ReturnType<typeof parseScreenshotText> {
+  balanceCents?: number;
   index: number;
   name: string;
   diagnostic?: { engine: string; first: number; retry?: number; accepted?: boolean; unmatched: number[] };
@@ -225,6 +227,7 @@ async function recognizeBatch(batch: string, capture: Capture, files: ImageFile[
           } : undefined;
           const reviewed = await reviewReturnImage(layout, purpose, bankNames, retry);
           Object.assign(page, reviewed.page);
+          if (purpose === 'debit') page.balanceCents = balanceHint(text);
           reviewCount = reviewed.reviewCount;
           checks = reviewed.checks;
           issues.push(...reviewed.issues);

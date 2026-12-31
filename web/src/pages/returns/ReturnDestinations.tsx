@@ -84,7 +84,7 @@ export function ReturnDestinations({ saved, history, close, refresh }: {
           <Button aria-label={`移除第 ${i + 1} 张收款卡`} type="text" danger
             onClick={() => update(cards.filter((_, j) => j !== i))}>移除</Button>
         </div>)}
-        <div className="monthly-secondary">可直接改名。改名或移除不影响历史记录和已有规则。</div>
+        <div className="monthly-secondary">可直接改名。改名或移除不影响历史记录和已有规则。余额和扣款关联会清除。</div>
       </section>}
       {!!suggestions.length && <section>
         <strong>从历史记录和规则加入</strong>

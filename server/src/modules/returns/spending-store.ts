@@ -57,10 +57,10 @@ export async function removeDebit(tx: Prisma.TransactionClient, key: string, dat
   await tx.appSetting.deleteMany({ where: { key: correction + key } });
 }
 
-export async function loadSpending(month: string, db: Prisma.TransactionClient = prisma) {
+export async function loadSpending(month: string, db: Prisma.TransactionClient = prisma, count: 6 | 12 = 6) {
   const last = fromYmd(month + '-01');
-  const months = Array.from({ length: 6 }, (_, i) => {
-    const part = monthParts(last, i - 5);
+  const months = Array.from({ length: count }, (_, i) => {
+    const part = monthParts(last, i - count + 1);
     return part.year + '-' + String(part.month).padStart(2, '0');
   });
   const start = addDays(fromYmd(months[0] + '-01'), -93);

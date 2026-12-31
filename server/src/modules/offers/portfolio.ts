@@ -40,6 +40,7 @@ type Line = {
   detail: string;
   amount: number;
   delta: number;
+  trialIds?: number[];
   worth?: number;
   date?: string;
   url?: string;
@@ -58,7 +59,7 @@ const sum = (rs: Tx[]) =>
     0,
     rs.reduce((n, r) => n + r.cents, 0),
   ) / 100;
-export async function portfolio(month: string, plan = 0, channel = '', now = today(), selected?: number) {
+export async function portfolio(month: string, plan = 0, channel = '', now = today(), selected?: number, activity = false) {
   const last = month + '-' + lastDayOfMonth(+month.slice(0, 4), +month.slice(5));
   const date = last < ymd(now) ? last : ymd(now);
   const next = periodOf(addDays(fromYmd(last), 1));
@@ -119,6 +120,8 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
     (c) => Object.values(c.book.extra).some((x) => x.cycle === 'year') || c.product?.id === 'czb-ces' ||
       c.drafts.some(d => d.rule.cycle === 'year'),
   );
+  const jan = month.slice(0,4)+'-01-01';
+  const since = ymd(addDays(fromYmd(date),-89));
   const rows = held.length
     ? await prisma.billTransaction.findMany({
         where: {
@@ -126,7 +129,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
           currency: 'CNY',
           screenshotExcluded: false,
           transactionDate: {
-            gte: fromYmd((annual ? month.slice(0, 4) + '-01' : month) + '-01'),
+            gte: activity ? fromYmd(since<jan?since:jan) : fromYmd((annual ? month.slice(0, 4) + '-01' : month) + '-01'),
             lt: addDays(fromYmd(date), 1),
           },
           OR: [{ billId: { not: null } }, { statementMailLog: { bills: { some: {} } } }, unbilledScreenshotFilter],
@@ -134,12 +137,13 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
         select: { cardId: true, description: true, amount: true, transactionDate: true },
       })
     : [];
-  const all: Tx[] = rows.flatMap((r) => {
+  const history: Tx[] = rows.flatMap((r) => {
     const cents = estimatedCents({ description: r.description, amount: Number(r.amount) });
     return cents && r.cardId && r.transactionDate
       ? [{ id: r.cardId, day: ymd(r.transactionDate), channel: pointChannel(r.description), cents }]
       : [];
   });
+  const all = activity ? history.filter(t=>t.day>=jan) : history;
   const monthly = all.filter((t) => t.day.startsWith(month));
   const lines: Line[] = [];
   const seen = new Set<string>();
@@ -259,6 +263,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
           cap: a.cap,
           amount: a.amount,
           delta: money(best.delta),
+          trialIds: [best.id],
           worth: profile.valuePer1000UpGold,
           date: next + '-02',
           url: product.url,
@@ -331,6 +336,7 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
           earned,
           cap,
           unit: '里程',
+          trialIds: members.filter(m=>m.p.milesChannel===channel).map(m=>m.id),
           url: product.url,
           delta: members.some((m) => (!selected || m.id === selected) && m.p.milesChannel === channel)
             ? Math.min(cap, miles(amount + plan)) - earned
@@ -397,6 +403,10 @@ export async function portfolio(month: string, plan = 0, channel = '', now = tod
     });
     return {
       id,
+      ...(activity ? {
+        purchases90:history.filter(t=>t.id===id && t.day>=since && t.cents>0).length,
+        spendYtd:all.filter(t=>t.id===id).reduce((sum,t)=>sum+t.cents,0),
+      }:{}),
       label: c.label,
       code: product?.id,
       title: info?.title || product?.name || raw,

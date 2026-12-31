@@ -12,6 +12,7 @@ import { collectOfferReminderEvents } from '../modules/offers/reminders';
 import { collectMonthlyBenefitReminder } from '../modules/offers/monthly-benefits';
 import { collectPointReminders } from '../modules/offers/channel-points';
 import { collectReturnReminders } from '../modules/returns/ledger';
+import { dailyBrief } from '../modules/returns/brief';
 import { syncReturnBills } from '../modules/returns/rules';
 import { barkBatches } from '../notify/bark-alarms';
 import { barkDetail, purgeBarkDigests } from '../notify/bark-digest';
@@ -78,7 +79,10 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
       return [];
     }),
   ]);
+  const brief = await dailyBrief(now).catch(() => { console.error('[job] 简报暂不可用，继续原提醒'); return []; });
+  if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
   const result = await sendReminderEvents([
+    ...brief,
     ...cardEvents.map((e) => ({
       type: e.type,
       refId: e.refId,

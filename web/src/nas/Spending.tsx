@@ -1,3 +1,4 @@
+import { MoneyReport } from './MoneyReport';
 import { useState } from 'react';
 import { Alert, App, Button, Empty, Flex, Input, Modal, Pagination, Popconfirm, Select, Spin, Tag } from 'antd';
 import dayjs from 'dayjs';
@@ -149,6 +150,7 @@ export default function Spending() {
           </section>
           <Ranking data={data} /><Ranking byCard data={data} />
         </div>
+        <MoneyReport key={month} data={data} current={current} />
         <section className="sp-panel">
           <Flex justify="space-between" align="center" gap={8} wrap>
             <strong>流水核对 · {rows.length} 笔</strong>

@@ -452,6 +452,7 @@ app.get('/api/offers/day-plan', (_req, res) => res.json({
   returns: { left: 0, due: 0, late: 0, pending: 0, received: 0 },
 }));
 app.get('/api/returns/spending', (_req, res) => res.json({ trend: [], outstanding: 0, plans: [], rows: [] }));
+app.get('/api/returns/funds', (_req, res) => res.json(null));
 app.get('/api/offers/spend-highlights', async (_req, res) => res.json(await loadSpendHighlights()));
 let accounts = [{ id: 1, email: 'demo@example.test', imapHost: 'imap.example.test', imapPort: 993, tls: true, authUser: 'demo@example.test', enabled: true, lastUid: 1234, lastSyncAt: date(todayText), syncDaysBack: 90, createdAt: date('2025-01-01') }];
 const emptyHistory = () => ({ running: false, startedAt: null as any, finishedAt: null as any, total: 0, processed: 0, matched: 0, unmatched: 0, image: 0, errors: 0, error: null as string | null });

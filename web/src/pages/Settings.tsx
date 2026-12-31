@@ -1,3 +1,4 @@
+import { FundsEntry } from '../nas/Funds';
 import { Link, useLocation } from 'react-router';
 import { settingsPath, settingsSections } from '../nas/settingsSections';
 import AboutSystemCard from '../components/AboutSystemCard';
@@ -684,6 +685,7 @@ export default function Settings() {
             </div>
             <div className="settings-grid" hidden={section !== 'notifications'}>
               <div className="settings-grid-notifications">
+                {section==='notifications'&&<FundsEntry mode="brief"/>}
                 <NotificationChannelsCard
                   settings={settingsFact.value}
                   reading={settingsFact.loading}

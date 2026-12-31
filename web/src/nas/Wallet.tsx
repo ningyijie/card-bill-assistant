@@ -1,3 +1,4 @@
+import { SmartPick, type PickContext } from './Pick';
 import { CalendarOutlined, CreditCardOutlined, WalletOutlined, RightOutlined } from '../skins/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -50,7 +51,8 @@ type Card = {
   assets: Record<string, { name: string; balance: number; expires?: string }>;
   rules: Record<string, { name: string; rate: number; per?: number; cap: number; unit: string; starts: string; ends?: string }>;
 };
-type Line = RewardProgress & {
+export type Line = RewardProgress & {
+  trialIds?: number[];
   key: string;
   ids: number[];
   delta: number;
@@ -296,7 +298,9 @@ export function Wallet({
   expanded,
   current = true,
   onCard,
+  context,
 }: {
+  context?: PickContext;
   expanded?: boolean;
   current?: boolean;
   onCard?: (id: number) => void;
@@ -459,6 +463,7 @@ export function Wallet({
           )}
         </Form>
       )}
+      {advice && current && plan && context && quote.data && !quote.loading && !quote.error && <SmartPick cards={filtered} lines={all} context={context} plan={plan} />}
       {!rules && diary.length > 0 && (
         <details>
           <summary>权益日历 · {diary.length} 项</summary>
@@ -498,7 +503,7 @@ export function Wallet({
               <article key={l.key} data-done={!l.reference && !l.unknown && l.earned >= l.cap}>
                 {!rules && <small>
                   {cards
-                    .filter((c) => l.ids.includes(c.id))
+                    .filter((c) => (plan && l.trialIds ? l.trialIds : l.ids).includes(c.id))
                     .map((c) => c.label)
                     .join('、')}
                 </small>}

@@ -1,3 +1,6 @@
+import { useFunds } from './Funds';
+import type { Book } from './CardValue';
+import type { Summary } from './SpendSummary';
 import { useState } from 'react';
 import { Alert, App, Button, Card, Flex, Select, Spin, Tag } from 'antd';
 import { Link } from 'react-router';
@@ -47,6 +50,21 @@ function Models() {
 }
 
 export default function DataCenter() {
+  const funds=useFunds();
+  const f=funds.info;
+  const portfolio=useResource<Book>('/api/offers/portfolio');
+  const summaryState=useResource<Summary>('/api/returns/spending?summary=1');
+  const cards=portfolio.data?.cards??[];
+  const checks:[number,string,string][]=[
+    [f?.accounts.filter(a=>!a.time||Date.now()-Date.parse(a.time)>86400000).length??0,'张储蓄卡未校准或余额超过一天','/cards?tab=debit'],
+    [f?.unassigned??0,'笔未来扣款未关联账户','/cards?tab=debit'],
+    [f?.unknown??0,'笔金额待核对或非人民币账单','/bills'],
+    [f?.noDetails??0,'笔本月账单缺明细','/bills?view=history'],
+    [f?.unlinked??0,'笔到账未匹配','/returns?view=pending'],
+    [f?.noAccount??0,'笔待收未标记收款卡','/returns?view=open'],
+    [summaryState.data?.trend?.at(-1)?.pending??0,'笔消费待核对','/spending?filter=pending'],
+    [cards.filter(c=>c.needs?.length).length,'张卡奖励条件待补充','/cards?tab=points'],
+  ];
   const mail = useLastMailboxSync();
   const sites = useResource<Source[]>('/api/offers/sources');
   const wechat = useResource<{ authorized: boolean; accounts: Source[] }>('/api/offers/weread-collection');
@@ -63,6 +81,11 @@ export default function DataCenter() {
     ['截图识别', log.error || (last ? displayDate(last.time, { time: true }) : '暂无识别日志'), '/bills?diagnosis=ocr'],
   ];
   return <Page title="数据中心"><div className="nas-review">
+    <Card size="small" title="数据核对" extra={<Button size="small" onClick={()=>[funds,portfolio,summaryState].forEach(s=>void s.refresh())}>重新核对</Button>}>
+      {checks.map(([n,label,to])=>n>0&&<div className="nas-line" key={label}><span>{n} {label}</span><Link to={to}>处理 ›</Link></div>)}
+      {funds.loading||portfolio.loading||summaryState.loading?<Spin/>:!f||funds.error||portfolio.error||summaryState.error?
+        <span>部分数据暂不可用，请重新核对。</span>:!checks.some(([n])=>n>0)?<span>当前未发现待核对项。</span>:null}
+    </Card>
     <Card size="small" title="数据来源" extra={<Button size="small" onClick={() => [sites,wechat,community,red,log].forEach(r => void r.refresh())}>刷新状态</Button>}>
       {rows.map(([name, status, url]) => <div className="nas-line" key={name}>
         <div><strong>{name}</strong><div>{status}</div></div>

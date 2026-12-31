@@ -3,6 +3,7 @@ import { CardOverview } from '../nas/CardOverview';
 import { displayDate } from '../lib/displayDate';
 import { cardDisplayLabel, withCardNickname } from '../lib/cardDisplay';
 import { useDataChanged } from '../lib/dataChanged';
+import { CardValue } from '../nas/CardValue';
 import { DebitCards } from '../nas/DebitCards';
 import { useDraftGuard } from '../lib/draftGuard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1568,16 +1569,19 @@ function MobileCardConfirmSheet({
   );
 }
 
-function CardTabs({ value = 'list' }: { value?: 'list' | 'annual' | 'points' | 'debit' }) {
+function CardTabs({ value = 'list' }: { value?: 'list' | 'annual' | 'points' | 'debit' | 'value' }) {
   const navigate = useNavigate();
-  return <Segmented className="nas-nav" block style={{ marginBottom: 12 }} value={value}
-    options={[{ label: '我的卡片', value: 'list' }, { label: '储蓄卡', value: 'debit' }, { label: '年费管理', value: 'annual' }, { label: '积分与奖励规则', value: 'points' }]}
+  return <Segmented className="nas-nav nf-nav" block style={{ marginBottom: 12 }} value={value}
+    options={[{ label: '我的卡片', value: 'list' }, { label: '储蓄卡', value: 'debit' }, { label: '年费管理', value: 'annual' }, { label: '积分与奖励规则', value: 'points' }, {label:'持卡价值',value:'value'}]}
     onChange={value => navigate('/cards?tab=' + value)} />;
 }
 
 export default function Cards() {
   const navigate = useNavigate();
   const { search } = useLocation();
+  if (new URLSearchParams(search).get('tab') === 'value') {
+    return <Page title="卡片管理"><CardTabs value="value" /><CardValue /></Page>;
+  }
   if (new URLSearchParams(search).get('tab') === 'debit') {
     return <Page title="卡片管理"><CardTabs value="debit" /><DebitCards /></Page>;
   }

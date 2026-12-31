@@ -1,4 +1,4 @@
-import { balances, dayOffset, identity, normal, reviewIncome, requiresReview, type Draft, type Ledger } from './ledger';
+import { balances, dayOffset, identity, money, normal, reviewIncome, requiresReview, type Draft, type Ledger } from './ledger';
 import { spendingTitle } from './dailySpending';
 
 export function distanceText(offset: number) {
@@ -121,7 +121,16 @@ export function matchStatement(data: Ledger, input: Draft[], destination: string
         : !possible.length ? (account ? '有同额待收，收款卡不一致' : '请选择收款卡以核对合并到账')
         : possible.every(c => c.plans.some(p => row.date < p.date)) ? '到账日早于消费日'
         : '超出预计回款日前后 ' + windowDays + ' 天';
-      unmatched.set(index, reason);
+      // 小额差异只解释，不改变精确匹配或自动选择。
+      const near = !equalAmount.length && account && !requiresReview(row) && !reviewIncome(row.description)
+        ? [...byAmount].flatMap(([amount, bundles]) => {
+          const gap = amount - row.amount;
+          if (gap <= 0 || gap > Math.min(5000, amount * 0.01)) return [];
+          return bundles.filter(b=>b.plans.every(p=>normal(p.destination)===account && p.date<=row.date &&
+            Math.abs(dayOffset(row.date,p.due))<=windowDays)).map(b=>({label:b.label, gap}));
+        }) : [];
+      unmatched.set(index, near.length===1 ? reason+'。同卡附近有 '+near[0].label+'，少到账 '+money(near[0].gap)+
+        '，请核对手续费或分批到账，可单独编辑。' : reason);
       continue;
     }
     candidates.sort((a,b) => Math.abs(a.offset) - Math.abs(b.offset) || a.plans.length - b.plans.length || a.plans[0].id - b.plans[0].id);

@@ -13,6 +13,7 @@ type Event = {
 // 根据业务事件定位页面，绝不把账单正文、活动入口或外部链接作为跳转目标。
 export function barkDetail(event: Event) {
   const { type, refId, fireDate, targetDate } = event;
+  if (type === 'nas_brief') return { category: '每日简报', action: '查看今日待办', path: '/' };
   const card = event.cardId ?? Math.abs(refId);
   const use = (id: number, month = periodOf(fireDate)) => '/use?month=' + month + (id ? '&cardId=' + id : '');
   const due = targetDate && ymd(targetDate) === ymd(fireDate);

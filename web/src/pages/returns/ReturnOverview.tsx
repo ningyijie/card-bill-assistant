@@ -1,3 +1,4 @@
+import { MerchantRisk } from './MerchantRisk';
 import { money, paymentStats, totals, type balances, type Ledger } from './ledger';
 import { returnTiming } from './returnTiming';
 import './return-overview.css';
@@ -74,6 +75,7 @@ export function ReturnOverview({ rows, data, showSchedule }: {
         <div><span>已匹配回款</span><strong>{money(sum.received)}</strong></div>
       </div>
       {rows.some(p => p.closed) && <div className="monthly-secondary">已结损未到账 {money(sum.expected - sum.received - sum.left)}，已停止催收。仅未收回的实付本金计入消费。</div>}
+      <MerchantRisk rows={rows} data={data} />
       <Gains rows={rows} />
       {!!rows.length && <div className="ro-charts">
         <div className="ro-forecast">

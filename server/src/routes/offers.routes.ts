@@ -42,7 +42,7 @@ router.get('/portfolio', asyncHandler(async (req, res) => {
     month: benefitMonth.optional(), plan: z.coerce.number().positive().max(10000000).optional(),
     channel: z.enum(pointChannels).optional(), selected: z.coerce.number().int().positive().optional(),
   }).parse(req.query);
-  res.json({ ...await portfolio(month ?? periodOf(today()), plan, channel, today(), selected), channels: pointChannels });
+  res.json({ ...await portfolio(month ?? periodOf(today()), plan, channel, today(), selected, req.query.activity==='1'), channels: pointChannels });
 }));
 router.get('/portfolio/:cardId/statement-hints', asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');

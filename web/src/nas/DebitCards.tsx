@@ -1,3 +1,4 @@
+import { Funding, useFunds } from './Funds';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Empty, Flex, Input, InputNumber, Modal, Pagination, Select, Spin } from 'antd';
 import { Link, useNavigate } from 'react-router';
@@ -124,6 +125,7 @@ export function DebitImport({ ledger, initial, close, saved }: {
 }
 
 export function DebitCards() {
+  const funds=useFunds();
   const navigate = useNavigate();
   const { data, error, refresh } = useResource<Ledger>('/api/returns');
   const [manage, setManage] = useState(false);
@@ -137,12 +139,14 @@ export function DebitCards() {
     </Flex>
     <p className="sp-muted">与回款里的常用收款卡共用。可用于付款和收款，只填写简称与尾号。改名或移除不会修改历史流水。</p>
     {!cards.length && <Empty description="添加一张储蓄卡，导入日常收支" />}
-    {cards.map(name => <Flex wrap className="sp-line" justify="space-between" align="center" key={name}>
+    {cards.filter(name=>!funds.info?.accounts.some(a=>a.name===name)).map(name => <Flex wrap className="sp-line" justify="space-between" align="center" key={name}>
       <strong>{name}</strong><Flex gap={8}><Link to={'/spending?account=' + encodeURIComponent(name)}>查看流水</Link>
         <Button size="small" onClick={() => setAccount(name)}>导入流水</Button></Flex>
     </Flex>)}
+    <Funding state={funds} mode="cards" onImport={setAccount}/>
     <p><Link to="/spending">查看全部消费分析 ›</Link></p>
-    {manage && <ReturnDestinations saved={cards} history={debitAccounts(data)} close={() => setManage(false)} refresh={refresh} />}
+    {manage && <ReturnDestinations saved={cards} history={debitAccounts(data)} close={() => setManage(false)}
+      refresh={async()=>{const [ok]=await Promise.all([refresh(),funds.refresh()]);return ok;}} />}
     {account && <DebitImport ledger={data} initial={account} close={() => setAccount('')}
       saved={(month, name) => navigate('/spending?month=' + month + '&account=' + encodeURIComponent(name))} />}
   </section>;

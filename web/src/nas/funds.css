@@ -1,0 +1,25 @@
+.nf-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.nf-home{padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius-lg);background:linear-gradient(110deg,color-mix(in srgb,var(--primary) 7%,var(--surface)),var(--surface));gap:6px}
+.nf-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;overflow-wrap:anywhere}
+.nf-line>*{min-width:0}
+.nf-note,.nf-metrics,.nf-bill{color:var(--text-secondary);font-size:var(--ant-font-size-sm);line-height:1.6;overflow-wrap:anywhere}
+.nf-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9em,100%),1fr));gap:8px}
+.nf-metrics b{display:block;color:var(--text);font-size:var(--ant-font-size);font-weight:650}
+.nf-trend{width:100%;height:108px;background:var(--ant-color-fill-quaternary);border-radius:10px}
+.nf-risk{color:var(--ant-color-error-text)}
+.nf-table{display:grid;grid-template-columns:3.5em repeat(3,minmax(0,1fr));gap:4px;text-align:right;border-bottom:1px solid var(--border);padding-bottom:5px}
+.nf-table>:first-child{text-align:left}
+.nf-bill{display:block;padding-top:4px}
+.nf-stack summary{cursor:pointer}
+.nf-home .ant-btn{white-space:normal;justify-self:start}
+.nf-stack .nf-line+.nf-line{border-top:1px solid var(--border);padding-top:8px}
+.nf-panel{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);min-width:0}
+.app-shell .nf-panel>.sp-summary{margin:0}
+.nf-panel>:only-child{grid-column:1/-1}
+.nf-panel .nf-risk{font-weight:600}
+@media(max-width:540px){
+  .app-shell .nas-nav.nf-nav .ant-segmented-group{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+  .app-shell .nf-nav .ant-segmented-item-label{min-height:100%;padding-inline:1px}
+}
+@media(min-width:980px){.nf-panel{grid-template-columns:repeat(2,minmax(0,1fr))}.nf-panel>.sp-summary{margin-block:0}}
+@media(max-width:600px){.nf-table{font-size:var(--ant-font-size-sm)}.nf-home .nf-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.nf-home .nf-metrics b{font-size:var(--ant-font-size-sm)}}

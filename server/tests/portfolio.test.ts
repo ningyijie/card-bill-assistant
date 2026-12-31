@@ -106,6 +106,19 @@ it('旧卡无需编辑，新卡自动识别，按持卡人隔离，提醒键稳�
   expect(await portfolioReminders(now)).toHaveLength(7);
 });
 
+it('持卡价值跨年看近九十天笔数，年度净消费只含今年，排除还款', async () => {
+  const now = fromYmd('2027-01-02');
+  db.card.findMany.mockResolvedValue([{ id:1, holderName:'测试', bankName:'示例银行',
+    displayLast4:'9999', nickname:'生活', rewardProfile:{} }]);
+  db.appSetting.findMany.mockResolvedValue([]);
+  const item = {cardId:1, amount:10, description:'财付通-测试', transactionDate:now};
+  db.billTransaction.findMany.mockResolvedValue([item, {...item,transactionDate:fromYmd('2026-12-31')},
+    {...item,amount:-2.35}, {...item,description:'自动还款',amount:-100}]);
+  const report = await portfolio('2027-01',0,'',now,undefined,true);
+  expect(report.cards[0]).toMatchObject({purchases90:2, spendYtd:765});
+  expect((await portfolio('2027-01',0,'',now)).cards[0]).not.toHaveProperty('purchases90');
+});
+
 import { updateBook } from '../src/modules/offers/portfolio-store';
 import { rewardClauses } from '../src/modules/offers/official-card-terms';
 it('未预设的卡片同样抽取官网奖励上限与例外，避免重复', () => {

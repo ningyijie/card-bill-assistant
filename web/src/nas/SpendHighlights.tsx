@@ -1,3 +1,6 @@
+import { Attention } from './Attention';
+import { Funding, useFunds } from './Funds';
+import { SpendSummary, type Summary } from './SpendSummary';
 import { CreditCardOutlined, WalletOutlined, FileTextOutlined, SearchOutlined } from '../skins/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -28,8 +31,10 @@ type Plan = {
 };
 
 export function SpendHighlights({ hide }: { hide: () => void }) {
+  const funds=useFunds();
+  const summary=useResource<Summary>('/api/returns/spending?summary=1');
   const { data, error, refresh } = useResource<Plan>('/api/offers/day-plan');
-  useDataChanged(() => refresh());
+  useDataChanged(() => Promise.all([refresh(),summary.refresh()]));
   const plan = data?.returns ? data : null;
   const rows = plan ? recommendations(plan.goals, plan.rewards, plan.date).filter(item => item.priority < 5).slice(0, 2) : [];
   return <section className="dm-card nas-review" aria-label="用卡提醒">
@@ -37,21 +42,24 @@ export function SpendHighlights({ hide }: { hide: () => void }) {
       <strong className="dm-primary-txt">今日关注</strong>
       <Button size="small" type="text" onClick={hide} aria-label="隐藏用卡提醒">隐藏</Button>
     </Flex>
+    <div className="nas-actions">
+      <Link to="/bills?import=screenshot"><FileTextOutlined aria-hidden="true" />导入账单</Link><Link to="/returns?add=plans"><CreditCardOutlined aria-hidden="true" />记消费</Link>
+      <Link to="/returns?add=receipts"><WalletOutlined aria-hidden="true" />记回款</Link><Link to="/offers"><SearchOutlined aria-hidden="true" />搜优惠</Link>
+      <Link to="/use?pane=advice"><CreditCardOutlined aria-hidden="true" />智能选卡</Link>
+    </div>
+    {plan&&<Attention plan={plan} funds={funds.info} uncertain={summary.data?.trend?.at(-1)?.pending??0}
+      total={summary.data?.trend?.at(-1)?.total}/>}
+    <div className="nf-panel">
+      <Funding state={funds} />
+      {!!summary.data?.trend?.length&&<SpendSummary data={summary.data} home/>}
+      {summary.error&&<Link to="/spending">消费统计暂不可用，查看消费分析 ›</Link>}
+    </div>
     {error && <Button onClick={refresh}>重新加载今日关注</Button>}
     {plan && <>
       <Flex className="nas-totals" wrap gap={16}>
         <Link to="/returns?view=open">待回款 <strong>{formatMoney(plan.returns.left / 100)}</strong></Link>
         <Link to="/returns?view=receipts">本月匹配到账 <strong>{formatMoney(plan.returns.received / 100)}</strong></Link>
         <Link to="/use?pane=savings">本月实省 <strong>{formatMoney(plan.total)}</strong></Link>
-      </Flex>
-      <Flex className="nas-attention" wrap gap={12}>
-        {!!plan.returns.late && <Link style={{ color: 'var(--ant-color-error)' }} to="/returns?view=due">{plan.returns.late} 笔回款逾期 ›</Link>}
-        {!!plan.returns.due && <Link to="/returns?view=due">{plan.returns.due} 笔今日待收 ›</Link>}
-        {!!plan.returns.pending && <Link to="/returns?view=pending">{plan.returns.pending} 笔到账待匹配 ›</Link>}
-        {!!plan.pending && <Link to="/use?pane=savings">{plan.pending} 项实省待核对 ›</Link>}
-        {!!plan.full && <Link to="/use?focus=points">{plan.full} 项渠道积分预计封顶 ›</Link>}
-        {plan.claims.map(c => <Link key={c.cardId + c.kind} to={'/use?month=' + c.month + '&cardId=' + c.cardId}>
-          {c.bank}（{c.tail}）核对{c.kind === 'up' ? ' UP 金兑换' : '立减金领取'} ›</Link>)}
       </Flex>
     </>}
     {rows.map(({ goal, reason }) => <Link key={goal.card.id + ':' + goal.ruleId} to={'/use?cardId=' + goal.card.id}>
@@ -60,9 +68,5 @@ export function SpendHighlights({ hide }: { hide: () => void }) {
         <span>{goal.endsOn.slice(5)} 止 · {reason} ›</span>
       </Flex>
     </Link>)}
-    <div className="nas-actions">
-      <Link to="/bills?import=screenshot"><FileTextOutlined aria-hidden="true" />导入账单</Link><Link to="/returns?add=plans"><CreditCardOutlined aria-hidden="true" />记消费</Link>
-      <Link to="/returns?add=receipts"><WalletOutlined aria-hidden="true" />记回款</Link><Link to="/offers"><SearchOutlined aria-hidden="true" />搜优惠</Link>
-    </div>
   </section>;
 }

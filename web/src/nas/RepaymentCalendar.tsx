@@ -1,3 +1,4 @@
+import { FundsEntry } from './Funds';
 import { Alert, Button, Empty, Modal, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
@@ -36,6 +37,7 @@ export function RepaymentCalendar({ scope, close }: { scope: string; close: () =
     groups.set(date, [...(groups.get(date) ?? []), row]);
   }
   return <Modal open title="还款日历" onCancel={close} footer={null} width={1140}>
+    <FundsEntry mode="bills"/>
     <p>按到期日列出待还信用卡账单，保留卡片和银行筛选。</p>
     {failed ? <Alert title="日历读取失败" action={<Button onClick={load}>重试</Button>} /> :
       !items ? <Spin /> : !items.length ? <Empty description="暂无待还账单" /> :

@@ -1516,7 +1516,7 @@ export default function Dashboard() {
         />
       )}
 
-      {!customizing && <SpendingHome key={'spending-' + highlightsRevision} />}
+      {!customizing && !showHighlights && <SpendingHome key={'spending-' + highlightsRevision} />}
       {!customizing && showHighlights && <SpendHighlights key={highlightsRevision} hide={() => setShowHighlights(false)} />}
       {renderLayoutBody()}
     </div>
