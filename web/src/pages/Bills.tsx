@@ -59,17 +59,24 @@ export default function Bills() {
   const query = new URLSearchParams(params); query.set('view', view); query.delete('diagnosis'); query.delete('calendar'); query.delete('capture'); query.delete('import');
   const scope = new URLSearchParams();
   ['cardId', 'cardIds', 'bank'].forEach(key => { const value = params.get(key); if (value) scope.set(key, value); });
+  const kinds = [
+    { value: 'credit_bill', label: '信用卡账单' }, { value: 'fixed_bill', label: '固定账单' }, { value: 'dynamic_bill', label: '动态账单' }, { value: 'general', label: '常规提醒' }, { value: 'statement', label: '出账提醒' }, { value: 'fee', label: '年费提醒' }, { value: 'repayment', label: '还款提醒' },
+  ];
+  const scopedCard = cards.data?.find(card => String(card.id) === params.get('cardId'));
+  const applied = [
+    params.get('bank'), scopedCard ? cardDisplayLabel(scopedCard) : params.has('cardId') && '指定卡片',
+    params.has('cardIds') && '指定卡组', kinds.find(k => k.value === params.get('kind'))?.label, params.get('q'),
+  ].filter(Boolean).join(' · ');
+  const clearFilters = () => { setSearch(''); setParams({ view }, { replace: true }); };
   const searchField = <Input.Search aria-label="搜索账单和提醒" placeholder="搜索银行、卡尾或提醒" allowClear value={search} onChange={event => setSearch(event.target.value)} onSearch={q => update({ q: q.trim() })} />;
   const fields = <div className="agenda-filters">
     <Select variant={isMobile ? 'outlined' : 'borderless'} aria-label="银行" placeholder="全部银行" allowClear value={params.get('bank') ?? undefined}
       options={[...new Set(cards.data?.map(card => card.bankName))].map(value => ({ value, label: value }))} onChange={bank => update({ bank, cardId: undefined, cardIds: undefined })} />
     <Select variant={isMobile ? 'outlined' : 'borderless'} aria-label="卡片" placeholder="全部卡片" allowClear showSearch optionFilterProp="label" value={params.get('cardId') ? Number(params.get('cardId')) : undefined}
       options={cards.data?.filter(card => !params.get('bank') || card.bankName === params.get('bank')).map(card => ({ value: card.id, label: cardDisplayLabel(card) }))} onChange={id => update({ cardId: id ? String(id) : undefined, cardIds: undefined })} />
-    <Select variant={isMobile ? 'outlined' : 'borderless'} aria-label="记录类型" placeholder="全部类型" allowClear value={params.get('kind') ?? undefined} onChange={kind => update({ kind })} options={[
-      { value: 'credit_bill', label: '信用卡账单' }, { value: 'fixed_bill', label: '固定账单' }, { value: 'dynamic_bill', label: '动态账单' }, { value: 'general', label: '常规提醒' }, { value: 'statement', label: '出账提醒' }, { value: 'fee', label: '年费提醒' }, { value: 'repayment', label: '还款提醒' },
-    ]} />
+    <Select variant={isMobile ? 'outlined' : 'borderless'} aria-label="记录类型" placeholder="全部类型" allowClear value={params.get('kind') ?? undefined} onChange={kind => update({ kind })} options={kinds} />
     {isMobile && searchField}
-    {(isMobile || ['bank', 'cardId', 'cardIds', 'kind', 'q'].some(key => params.has(key))) && <Button type={isMobile ? 'default' : 'text'} onClick={() => { setSearch(''); setParams({ view }, { replace: true }); }}>清除筛选</Button>}
+    {(isMobile || ['bank', 'cardId', 'cardIds', 'kind', 'q'].some(key => params.has(key))) && <Button type={isMobile ? 'default' : 'text'} onClick={clearFilters}>清除筛选</Button>}
   </div>;
   const changed = () => setRevision(value => value + 1);
   const run = async () => {
@@ -105,6 +112,8 @@ export default function Bills() {
       {isMobile && captureButton}
       {!isMobile && <div className="agenda-table-search">{searchField}</div>}
     </div>
+    {isMobile && applied && <div className="bill-applied"><span>{applied}</span>
+      <Button type="link" size="small" onClick={clearFilters}>清除筛选</Button></div>}
     {!isMobile && fields}
     {view === 'today' && <div className="agenda-toolbar"><Button icon={<ThunderboltOutlined />} loading={running} onClick={() => void run()}>立即推送今日提醒</Button>{runResult && <span role="status">已推送 <AnimatedCount value={runResult.pushed} suffix=" 条" /> · 已推送过 <AnimatedCount value={runResult.skipped} suffix=" 条" />{runResult.failed ? <> · 失败 <AnimatedCount value={runResult.failed} suffix=" 条" /></> : ''}</span>}{runError && <Alert type="error" title={runError} />}</div>}
   </>;
@@ -117,7 +126,7 @@ export default function Bills() {
         <Button type="text" size="large" block onClick={() => setShowTools(false)}>取消</Button>
       </Space>
     </Popup>
-    <Popup visible={filters} position="bottom" closeOnMaskClick onClose={() => setFilters(false)} bodyClassName="transaction-filter-sheet"><h3 style={{ padding: '16px 20px 0' }}>筛选账单</h3>{fields}<Button type="primary" block style={{ marginBottom: 20 }} onClick={() => setFilters(false)}>查看结果</Button></Popup>
+    <Popup visible={filters} position="bottom" closeOnMaskClick onClose={() => { setSearch(params.get("q") ?? ""); setFilters(false); }} bodyClassName="transaction-filter-sheet"><h3 style={{ padding: '16px 20px 0' }}>筛选账单</h3>{fields}<Button type="primary" block style={{ marginBottom: 20 }} onClick={() => { update({ q: search.trim() }); setFilters(false); }}>查看结果</Button></Popup>
     {settings && <ReminderSettings onClose={() => setSettings(false)} onChanged={changed} />}
     {params.get('calendar') === '1' && <RepaymentCalendar scope={scope.toString()} close={() => update({ calendar: undefined })} />}
     {(showLog || diagnostic) && <BillRecognitionLog onClose={() => { setShowLog(false); if (diagnostic) update({ diagnosis: undefined }); }} />}

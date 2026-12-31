@@ -62,6 +62,9 @@ for (const width of [375,1440]) test('今日资金、校准、选卡与持卡价
   await expect(page.getByText(/有记录 1 个月/)).toBeVisible();
   await fits();
   await page.goto('/use?pane=advice');
+  await page.getByRole('button',{name:'试算 500 元',exact:true}).click();
+  await expect(page.getByLabel('消费金额').first()).toHaveValue(/^500(\.00)?$/);
+  await expect(page.getByLabel('本笔选卡建议')).toBeVisible();
   await page.getByLabel('消费金额').first().fill('100');
   await page.getByRole('button',{name:/试\s*算/}).first().click();
   await expect(page.getByLabel('本笔选卡建议')).toContainText('立减金 +1 元');

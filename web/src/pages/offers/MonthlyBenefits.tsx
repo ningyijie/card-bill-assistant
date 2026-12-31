@@ -172,7 +172,7 @@ export function MonthlyBenefits({ today, offers, cards, describe, showCardOffers
   const scope = `${month}:${cardId ?? 'all'}`;
   const changeMonth = (offset: number) => setMonth(monthStart.add(offset, 'month').format('YYYY-MM'));
 
-  return <div className="monthly-benefits">
+  return <div className="monthly-benefits" data-pane={pane}>
     {!params && <Segmented block value={pane} onChange={(key) => update('pane', key)} options={[
       { label: month === thisMonth ? '本期进度' : '当期进度', value: 'progress' },
       { label: (month === thisMonth ? '本月实省' : '当月实省') + (pending ? ' · ' + pending + ' 待核对' : ''), value: 'savings' },

@@ -19,7 +19,7 @@ export function Advice({ goals, benefits, points, today, open }: {
       <strong>今天刷哪张卡？</strong>
       <Button onClick={() => open('/offers')}>按商户搜优惠</Button>
     </Flex>
-    <div className="monthly-secondary">按已有消费计划选择。年费、权益门槛和奖励空间依次排序，同级优先临近截止的目标。账单估算以银行核定为准。</div>
+    <div className="monthly-secondary">优先年费和权益达标，再看奖励空间。同级按截止日排序，以银行核定为准。</div>
     {limits.map(({ group, c }) => <div className="nas-line" key={group.cards[0].id + c.channel}>
       <div><Tag color={c.stage === 'full' ? 'red' : 'orange'}>{c.channel}</Tag>{group.bank} · 尾号 {group.cards.map(c => c.displayLast4).join('、')}
         <div>{c.stage === 'full' ? '积分预计封顶，建议换银行或渠道' : '预计还可累计 ' + c.remaining + ' 分'}</div></div>

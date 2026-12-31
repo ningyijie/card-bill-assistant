@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { DownOutlined, UpOutlined } from '../../skins/icons';
 import { MerchantRisk } from './MerchantRisk';
 import { money, paymentStats, totals, type balances, type Ledger } from './ledger';
 import { returnTiming } from './returnTiming';
@@ -37,9 +39,18 @@ function Gains({ rows }: { rows: ReturnType<typeof balances> }) {
   </div>;
 }
 
-export function ReturnOverview({ rows, data, showSchedule }: {
+const compactKey = 'nas.returns.compact';
+export function ReturnOverview({ rows, data, showSchedule, onDue }: {
+  onDue: () => void;
   rows: ReturnType<typeof balances>; data: Ledger; showSchedule: (date?: string) => void;
 }) {
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem(compactKey) === '1'; } catch { return false; }
+  });
+  function toggle() {
+    setCompact(!compact);
+    try { localStorage.setItem(compactKey, compact ? '0' : '1'); } catch { /* 本次浏览生效 */ }
+  }
   const sum = totals(rows);
   const ratio = sum.expected ? 100 * sum.received / sum.expected : 0;
   const percent = !sum.expected ? '—' : sum.left && ratio > 99.9 ? '>99.9%' : ratio.toFixed(1) + '%';
@@ -49,7 +60,7 @@ export function ReturnOverview({ rows, data, showSchedule }: {
   const longest = Math.max(avgDays ?? 0, avgPlannedDays ?? 0);
   const when = next && (next.days === 0 ? '今天' : next.days === 1 ? '明天' : next.days + ' 天后');
 
-  return <section className="return-balance" aria-label="回款概览">
+  return <section className="return-balance" data-compact={compact} aria-label="回款概览">
     <div className="ro-balance">
       <div>
         <span>待收余额 · {rows.filter(p => p.left).length} 笔</span>
@@ -66,6 +77,12 @@ export function ReturnOverview({ rows, data, showSchedule }: {
       <div className="ro-outstanding">
         <div>今日待收<b>{money(sum.due)}</b></div>
         <div>逾期未收<b className={sum.overdue ? 'ro-late' : undefined}>{money(sum.overdue)}</b></div>
+      </div>
+      <div className="ro-tools">
+        <button type="button" onClick={onDue}>查看到期未收 ›</button>
+        <button type="button" aria-expanded={!compact} onClick={toggle}>
+          {compact ? <>展开分析 <DownOutlined /></> : <>收起分析 <UpOutlined /></>}
+        </button>
       </div>
     </div>
     <div className="ro-details">

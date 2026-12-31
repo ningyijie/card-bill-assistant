@@ -176,9 +176,10 @@ export function Funding({state,mode='home',onImport}:{state:State;mode?:'home'|'
     <Switch aria-label="每日资金简报" checked={f.brief} loading={state.busy} onChange={on=>state.save({kind:'brief',on})}/></div>
     <p className="nf-note">随每日提醒发送未来 7 天待还、预计回款、资金缺口与待办摘要到已启用的 Bark 渠道，包含金额。独立到期提醒保持不变。</p>{warning}</section>;
   return <>
-    {mode==='home'&&<div className="nf-stack nf-home">
-      <div className="nf-line"><strong>未来 7 天</strong><Button type="link" size="small" onClick={()=>show(true)}>资金日历 ›</Button></div>
-      <div className="nf-metrics"><div>已填可用余额<b>{amount(f.balance)}</b></div><div>已知待还<b>{money(w.out)}</b></div><div>预计回款<b>{money(w.incoming)}</b></div></div>
+    {mode==='home'&&<div className="nf-stack nf-home today-money">
+      <div className="nf-line"><span>未来 7 天已知待还</span><Button type="link" size="small" onClick={()=>show(true)}>资金日历 ›</Button></div>
+      <strong className="today-amount">{money(w.out)}</strong>
+      <div className="nf-metrics"><div>已填可用余额<b>{amount(f.balance)}</b></div><div>预计回款<b>{money(w.incoming)}</b></div></div>
       {w.first&&<span className="nf-risk">{w.first.date.slice(5)} 起预计缺口最高 {money(-w.lowest.base!)}（不含回款）</span>}
       <div className="nf-note">已填 {count}/{f.accounts.length} 张 · {stale?stale+' 张余额超 24 小时 · ':''}非实时余额{f.unknown?' · 30 天内另有 '+f.unknown+' 笔未知或外币账单':''}</div>
     </div>}

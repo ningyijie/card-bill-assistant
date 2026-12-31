@@ -45,7 +45,7 @@ export function Attention({plan,funds,uncertain,total}:{plan:Agenda;funds?:Funds
     const active=Object.fromEntries(Object.entries(until).filter(([,v])=>v>=plan.date));
     change({...active,[key]:month?end:plan.date});
   };
-  if(!rows.length)return null;
+  if(!rows.length)return <div className="nf-note">暂无待处理事项</div>;
   return <div className="nf-stack">
     {(more?visible:visible.slice(0,3)).map(t=><div key={t.key} className="nf-line">
       <Link to={t.path} style={{flex:1}}><Tag color={['red','orange','blue'][t.level]}>{['优先','重要','核对'][t.level]}</Tag>{t.label} ›</Link>

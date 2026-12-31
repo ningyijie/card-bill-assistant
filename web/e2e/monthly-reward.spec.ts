@@ -158,8 +158,13 @@ test('渠道积分展示合并进度，手机上能调整倍率、预警比例�
   await page.getByRole('button', { name: '调整支付宝上限' }).click();
   await expect(dialog).toContainText('华夏银行 · 支付宝积分');
   await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toBeHidden();
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.getByLabel('积分分组', { exact: true }).fill('1001');
+  // 等待移动导航接管页面，再像实际用户一样点开搜索框输入卡尾。
+  await expect(page.getByRole('button', { name: '设置与更多' })).toBeVisible();
+  const groupPicker = page.getByLabel('积分分组', { exact: true });
+  await groupPicker.click();
+  await groupPicker.fill('1001');
   await page.locator('.bp-option').filter({ hasText: '建设银行' }).click();
   await page.locator('.bp-rules').getByRole('button', { name: '添加渠道' }).click();
   await dialog.getByRole('button', { name: '京东' }).click();

@@ -1,4 +1,6 @@
 import '../nas/visual.css';
+import '../nas/refined.css';
+import { QuickJump } from '../nas/QuickJump';
 import { desktopSections, desktopSelection, mainKeys, navigationGroups, parentKeys } from '../nas/navigation';
 import { settingsPath, settingsSections } from '../nas/settingsSections';
 import { NavigationGuard } from '../lib/draftGuard';
@@ -729,7 +731,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
           <header className="desktop-app-header" data-skin-slot="header">
             <SkinDecorations slot="header" />
             <div className="desktop-app-brand"><span className="desktop-brand-mark" aria-hidden="true"><CreditCardOutlined /></span><Typography.Title level={4} data-skin-slot="brand">{appName}{appVersion && <span className="app-version-suffix">v{appVersion}</span>}</Typography.Title></div>
-            <div className="desktop-header-actions">{(historyGate.blocked || historyGate.focusedTask) && <Button onClick={openHistoryProgress}>历史拉取进度</Button>}<ColorModeSwitch /><Button icon={<LogoutOutlined />} type="text" onClick={logout}>
+            <div className="desktop-header-actions"><QuickJump onGo={key => navigate(key)} />{(historyGate.blocked || historyGate.focusedTask) && <Button onClick={openHistoryProgress}>历史拉取进度</Button>}<ColorModeSwitch /><Button icon={<LogoutOutlined />} type="text" onClick={logout}>
               退出登录
             </Button></div>
           </header>
@@ -742,6 +744,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                 mode="inline"
                 items={desktopMenuItems(navigate)}
                 selectedKeys={[desktopSelection(selected, location.search)]}
+                key={parentKeys[selected] ?? selected}
                 defaultOpenKeys={[parentKeys[selected] ?? selected]}
                 onClick={({ key }) => navigate(key)}
               />
@@ -793,6 +796,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                   </div>
                 </div>
 
+                <QuickJump mobile onGo={openTool} />
                 {settings.length > 0 && <section className="mobile-more-menu-card" aria-label="系统设置">
                   <h2 className="mobile-more-row-title">系统设置</h2>
                   <div className="mobile-more-sections">

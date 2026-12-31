@@ -1572,7 +1572,7 @@ function MobileCardConfirmSheet({
 function CardTabs({ value = 'list' }: { value?: 'list' | 'annual' | 'points' | 'debit' | 'value' }) {
   const navigate = useNavigate();
   return <Segmented className="nas-nav nf-nav" block style={{ marginBottom: 12 }} value={value}
-    options={[{ label: '我的卡片', value: 'list' }, { label: '储蓄卡', value: 'debit' }, { label: '年费管理', value: 'annual' }, { label: '积分与奖励规则', value: 'points' }, {label:'持卡价值',value:'value'}]}
+    options={[{ label: '我的卡片', value: 'list' }, { label: '储蓄卡', value: 'debit' }, { label: '年费管理', value: 'annual' }, { label: <span>积分<span className="nav-expanded">与奖励</span>规则</span>, value: 'points' }, {label:'持卡价值',value:'value'}]}
     onChange={value => navigate('/cards?tab=' + value)} />;
 }
 

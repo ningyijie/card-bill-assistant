@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 240" fill="none">
+  <defs><linearGradient id="fade"><stop stop-color="#90e7de" stop-opacity="0"/><stop offset="1" stop-color="#90e7de" stop-opacity=".22"/></linearGradient></defs>
+  <g stroke="url(#fade)" stroke-width=".8">
+    <path d="M60 230 C220 12 380 256 508 8"/>
+    <path d="M60 233 C220 21 380 244 508 3"/>
+    <path d="M60 236 C220 30 380 232 508 -2"/>
+    <path d="M60 239 C220 39 380 220 508 -7"/>
+    <path d="M60 242 C220 48 380 208 508 -12"/>
+    <path d="M60 245 C220 57 380 196 508 -17"/>
+    <path d="M60 248 C220 66 380 184 508 -22"/>
+    <path d="M60 251 C220 75 380 172 508 -27"/>
+    <path d="M60 254 C220 84 380 160 508 -32"/>
+    <path d="M60 257 C220 93 380 148 508 -37"/>
+    <path d="M60 260 C220 102 380 136 508 -42"/>
+    <path d="M60 263 C220 111 380 124 508 -47"/>
+    <path d="M60 266 C220 120 380 112 508 -52"/>
+    <path d="M60 269 C220 129 380 100 508 -57"/>
+    <path d="M60 272 C220 138 380 88 508 -62"/>
+    <path d="M60 275 C220 147 380 76 508 -67"/>
+    <path d="M60 278 C220 156 380 64 508 -72"/>
+    <path d="M60 281 C220 165 380 52 508 -77"/>
+    <path d="M60 284 C220 174 380 40 508 -82"/>
+  </g>
+</svg>

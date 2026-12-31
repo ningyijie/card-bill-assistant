@@ -463,6 +463,10 @@ export function Wallet({
           )}
         </Form>
       )}
+      {advice && <div className="trial-presets" role="group" aria-label="快捷试算">
+        {[100, 500, 1000, 5000].map(amount => <button key={amount} type="button" aria-label={'试算 ' + amount + ' 元'}
+          onClick={() => { trialForm.setFieldsValue({ amount }); trialForm.submit(); }}>¥{amount}</button>)}
+      </div>}
       {advice && current && plan && context && quote.data && !quote.loading && !quote.error && <SmartPick cards={filtered} lines={all} context={context} plan={plan} />}
       {!rules && diary.length > 0 && (
         <details>
