@@ -241,6 +241,30 @@ it('待核对金额不计合计，先保存完整消费后保留待核对单及�
   ]);
 });
 
+it('未指定卡的合并到账展示实际到账卡，仅在确认后提交各笔余额及原卡状态', async () => {
+  const date = '2026-01-10';
+  const plans = [10000, 20000].map((amount, i) => ({ ...blank('2026-01-01'), id: i + 1, amount,
+    expected: amount, due: date, description: '训练包 · 订单尾号12345' + i }));
+  const save = vi.spyOn(api, 'post').mockResolvedValue({});
+  vi.spyOn(api, 'uploadForm').mockResolvedValue({ id:'test' });
+  vi.spyOn(api, 'get').mockResolvedValue({ status: 'ready', pages: [
+    { index: 1, fields: { tail: '1234' }, transactions: [{ amount: 300, description: '转入', date }] },
+  ] });
+  render(<App><ReturnEditor editor={{ kind: 'receipts', draft: blank(date) }}
+    data={{ today: date, plans, receipts: [] }} cards={[]} destinations={['工行1234']}
+    close={vi.fn()} saved={vi.fn()} /></App>);
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [new File(['test'], 'receipt.jpg', { type: 'image/jpeg' })] },
+  });
+  expect(await screen.findByText(/请核对到账卡「工行1234」/)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('确认匹配 1 笔'));
+  expect(save).toHaveBeenCalledWith('/api/returns/receipts', [
+    { date, amount: 30000, destination: '工行1234', description: '转入', planIds: [1,2],
+      planBalances:[10000,20000], unassignedPlanIds:[1,2], matchDays:7 },
+  ]);
+});
+
 it('批量匹配先收齐已核对流水，待核对金额保留原图序号和批次，必须单独确认后才推荐', async () => {
   const date = '2026-01-10';
   const account = '工行1234';

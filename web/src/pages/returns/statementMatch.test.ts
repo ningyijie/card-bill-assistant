@@ -63,6 +63,24 @@ const bundle = amounts.map((expected,i) => ({ ...plan, expected, amount:expected
 const groupData = { ...ledger, plans:bundle };
 const incoming = { ...payment, amount:4272000, date:'2026-01-09', description:'他行汇入' };
 
+it('未填收款卡仍可匹配同日同标题整组，排除入账后才消费的同额组', () => {
+  const plans = bundle.map(p => ({...p,destination:''}));
+  const future = plans.map(p => ({...p,id:p.id+3,date:'2026-01-10',due:'2026-01-15'}));
+  const data = {...ledger,plans:[...plans,...future]};
+  const result = matchStatement(data,[incoming,{...incoming,amount:3564000}],account,7);
+  expect(result.matches.map(m=>m.suggested)).toEqual(['1/2/3']);
+  expect(result.matches[0].candidates).toHaveLength(1);
+  expect(result.unrelated).toBe(1);
+  expect(matchStatement(data,[incoming],'',7).matches).toHaveLength(0);
+  expect(matchStatement(data,[incoming],'尾号1234',7).matches[0].suggested).toBeUndefined();
+  expect(matchStatement(data,[incoming,{...incoming,date:'2026-01-08'}],account,7).matches.every(m=>!m.suggested)).toBe(true);
+  const mixed = (patch:Partial<typeof plan>) => matchStatement({...ledger,plans:[{...plans[0],...patch},...plans.slice(1)]},[incoming],account,7);
+  expect(mixed({destination:account}).matches[0].suggested).toBe('1/2/3');
+  for (const patch of [{destination:'其他卡'},{description:'其他消费'},{date:'2026-01-01'},{due:'2026-01-11'}]) {
+    expect(mixed(patch).matches).toHaveLength(0);
+  }
+});
+
 it('工行按尾号匹配合并到账，其他入账区分金额、卡片或回款期限不符', () => {
   const data = { today:'2026-12-31', receipts:[], plans:bundle.map(p => ({
     ...p, date:'2026-12-16', due:'2026-12-26', destination:'工行2056',

@@ -281,5 +281,16 @@ describe('同卡汇总到账', () => {
     expect(() => allocate({...row,planBalances:[1423999,2136001,712000]},plans)).toThrow(/变更/);
     expect(() => allocate(row,[plans[0],{...plans[1],due:'2025-01-11'},plans[2]])).toThrow(/日期/);
     expect(() => allocate(row,[plans[0],{...plans[1],destination:'另一张卡'},plans[2]])).toThrow(/收款卡/);
+    const empty = plans.map(p => ({...p,destination:''}));
+    const snapshot = receiptInput.parse({...row,unassignedPlanIds:[1,2,3]});
+    expect(allocate(snapshot,empty)).toEqual(allocate(row,plans));
+    expect(allocate({...snapshot,unassignedPlanIds:[2,3]},[plans[0],...empty.slice(1)])).toEqual(allocate(row,plans));
+    expect(() => allocate(row,empty)).toThrow(/收款卡/);
+    expect(() => allocate(snapshot,[plans[0],...empty.slice(1)])).toThrow(/变更/);
+    expect(() => allocate(snapshot,[{...plans[0],destination:'异卡'},...empty.slice(1)])).toThrow(/变更/);
+    expect(() => allocate(snapshot,[{...empty[0],due:receipt.date},...empty.slice(1)])).toThrow(/日期/);
+    expect(() => allocate({...snapshot,unassignedPlanIds:[5]},empty)).toThrow(/收款卡/);
+    expect(() => allocate({...snapshot,matchDays:undefined},empty)).toThrow(/收款卡/);
+    expect(() => allocate({...snapshot,destination:''},empty)).toThrow(/收款卡/);
   });
 });

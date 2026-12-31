@@ -189,6 +189,25 @@ it('写入、解除关联、保护已核销的消费', async () => {
   expect(db.returnAllocation.createMany).toHaveBeenCalledTimes(1);
 });
 
+it('储蓄卡流水核销三笔未指定收款卡的消费，不改原计划或写入临时校验字段', async () => {
+  const planBalances = [1424000, 2136000, 712000];
+  const rows = planBalances.map((expected, i) => ({ ...plan, expected, destination: '', id: i + 1, allocations: [] }));
+  const batch = { ...receipt, date: plan.due, amount: 4272000, planIds: [1,2,3], planBalances, matchDays: 7,
+    destination: '储蓄卡1234', unassignedPlanIds: [1,2,3] };
+  db.returnPlan.findMany.mockResolvedValueOnce([{ ...rows[0], destination: '其他卡' }, ...rows.slice(1)]);
+  expect((await send('/receipts', [batch])).status).toBe(409);
+  expect(db.returnReceipt.create).not.toHaveBeenCalled();
+  db.returnPlan.findMany.mockResolvedValueOnce(rows);
+  db.returnReceipt.create.mockResolvedValueOnce({ id: 5 });
+  expect((await send('/receipts', [batch])).status).toBe(201);
+  const saved = db.returnReceipt.create.mock.lastCall![0].data;
+  expect(saved).not.toHaveProperty('unassignedPlanIds');
+  expect(saved.destination).toBe(batch.destination);
+  expect(db.returnPlan.update).not.toHaveBeenCalled();
+  expect(db.returnAllocation.createMany).toHaveBeenCalledWith({ data:
+    rows.map(p => ({planId:p.id, receiptId:5, amount:p.expected})) });
+});
+
 it('批量登记逐笔校验余额和收款卡，过时返回 409，成功只写入流水和分摊', async () => {
   const rows = [
     { ...plan, id: 1, allocations: [{ amount: 4800 }] },

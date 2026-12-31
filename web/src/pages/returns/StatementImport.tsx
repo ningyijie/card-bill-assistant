@@ -35,9 +35,11 @@ export function StatementImport({ data, destinations, initial, account, close, s
     const selected = candidates.find(c => c.id === choice(index));
     if (!selected || requiresReview(row)) return [];
     const { plans } = selected;
+    const unassignedPlanIds = plans.filter(p => !p.destination.trim()).map(p => p.id);
     return [{ date: row.date, description: row.description, amount: row.amount,
       destination: row.destination, planIds: plans.map(p => p.id), matchDays: days,
       ...(plans.length > 1 ? { planBalances: plans.map(p => p.left) } : {}),
+      ...(plans.length > 1 && unassignedPlanIds.length ? { unassignedPlanIds } : {}),
       ...(row.captureRef ? { captureRef: row.captureRef } : {}) }];
   });
   const unresolved = batch.drafts.filter(requiresReview);
@@ -96,7 +98,7 @@ export function StatementImport({ data, destinations, initial, account, close, s
       {buttons}
     </>}>
     <div className="return-form" inert={!!busy}>
-      <div className="monthly-secondary">按待收余额匹配单笔或同卡合计。支持同日同标题、整日消费和同日应回。仅保存确认关联的流水。</div>
+      <div className="monthly-secondary">按待收余额匹配单笔或同卡合计。未指定收款卡的消费，仅在消费日、标题和应回日一致时合并。仅保存确认关联的流水。</div>
       <Flex align="center" gap={8} wrap>
         <AutoComplete aria-label="流水收款卡" style={{ flex: '1 1 190px' }} allowClear value={destination}
           placeholder="流水未标卡时可选或填写储蓄卡" maxLength={80}
@@ -191,7 +193,10 @@ export function StatementImport({ data, destinations, initial, account, close, s
                 <div className="monthly-secondary">{p.date} 消费 · {p.due} 应回 · {p.destination || '未指定收款卡'}</div>
               </div>)}
             </div>}
-            <div className="wide monthly-secondary">{reason || (linked && linked.plans.length > 1 ? '同卡同日同标题，待收合计与入账金额一致' : '同卡同额，双方日期最接近')}</div>
+            {reason && <div className="wide monthly-secondary">{reason}</div>}
+            {linked && linked.plans.length > 1 && linked.plans.some(p => !p.destination.trim()) ?
+              <div className="wide return-check">同日同标题，待收合计与入账一致。原消费有未指定收款卡的记录，请核对到账卡「{row.destination}」。确认后仅登记到账，不改原消费。</div> :
+              !reason && linked && <div className="wide monthly-secondary">{linked.plans.length > 1 ? '同卡同日同标题，待收合计与入账金额一致' : '同卡同额，双方日期最接近'}</div>}
           </div>;
         })}
         {(other ? batch.drafts.length : matches.length) > pageSize && <Pagination simple current={page} total={other ? batch.drafts.length : matches.length} pageSize={pageSize} onChange={setPage} />}

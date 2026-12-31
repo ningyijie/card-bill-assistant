@@ -29,6 +29,7 @@ export const planInput = base.extend({
 export const receiptInput = base.extend({
   planIds: z.array(z.int().positive().max(MAX_INT32)).max(100).default([]),
   planBalances: z.array(money).min(1).max(100).optional(),
+  unassignedPlanIds: z.array(z.int().positive().max(MAX_INT32)).min(1).max(100).optional(),
   matchDays: z.int().min(0).max(30).optional(),
 });
 export type PlanInput = z.infer<typeof planInput>;
@@ -73,6 +74,11 @@ export function outstanding(p: Pick<Balance, 'expected' | 'allocations'>) {
 }
 
 export function allocate(row: ReceiptInput, plans: Balance[]) {
+  const unassigned = new Set(row.unassignedPlanIds);
+  if (row.unassignedPlanIds && (row.matchDays === undefined || row.planIds.length < 2 ||
+    unassigned.size !== row.unassignedPlanIds.length || row.unassignedPlanIds.some(id => !row.planIds.includes(id)))) {
+    throw new ApiError(400, '请核对合并流水中未指定收款卡的消费');
+  }
   if (row.matchDays !== undefined && row.planIds.length !== 1 &&
     (!row.planIds.length || !row.planBalances || !row.destination.trim())) {
     throw new ApiError(400, '合并匹配需明确收款卡和每笔待收余额');
@@ -92,10 +98,14 @@ export function allocate(row: ReceiptInput, plans: Balance[]) {
     }
     const left = outstanding(plan);
     // 批量登记按预览逐笔核销。同卡合计即使不变，余额或收款卡也可能已被另一台设备修改。
-    if (row.planBalances && (normalize(plan.destination) !== normalize(row.destination) || left !== row.planBalances[index])) {
+    const previewCard = unassigned.has(planId) ? '' : normalize(row.destination);
+    if (row.planBalances && (normalize(plan.destination) !== previewCard || left !== row.planBalances[index])) {
       throw new ApiError(409, '所选消费的待收金额或收款卡已变更，请刷新后重新核对');
     }
     if (left <= 0) throw new ApiError(409, '所选消费已收齐，请重新核对');
+    if (unassigned.size && (plan.date !== plans[0].date || plan.due !== plans[0].due || plan.allocations.length)) {
+      throw new ApiError(409, '未指定收款卡的合并消费日期或到账状态已变化，请重新匹配');
+    }
     if (row.matchDays !== undefined && (!plan.due || (row.planIds.length === 1 && left !== row.amount) ||
       Math.abs(daysBetween(fromYmd(plan.due), fromYmd(row.date))) > row.matchDays)) {
       throw new ApiError(409, '待收金额或日期已变化，请刷新后重新匹配');
