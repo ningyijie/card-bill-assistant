@@ -32,6 +32,14 @@ GitHub Actions 的任务摘要列出与上个稳定镜像相比需新增的压�
 
 更新前通过 db 内置的 mysqldump 导出数据库，保存在 update-state 卷的 backup-时间戳.sql.gz 文件，轮换保留 3 份。这些文件含敏感数据，请限制访问。备份不包含皮肤、Compose 配置和密钥。数据库备份失败时停止升级。新版未通过健康检查时尝试恢复旧容器，不会导入备份覆盖数据库。异常断电后更新器根据本地记录尝试恢复。若提示手动检查，先停止 updater，核对原容器和带 -nas-previous 后缀的容器，保留数据库卷与备份，不要同时运行两个 app。
 
+## 单独备份数据库
+
+从 0.9.5-0.7 开始，同时更新 app 和 updater 后，管理员可在「设置 → 关于系统 → 系统更新 → 立即备份数据库」确认导出。操作不拉取镜像、停机或覆盖现库。只支持上述原项目的标准 MySQL 服务。
+
+已登录的管理端提交 `POST /api/nas-update/backup`，JSON 请求体为 `{"confirm":true}`。HTTP 202 表示受理。读取 `GET /api/nas-update` 的 `databaseBackup`，核对本次 `started`、`phase`、`completed` 与 `file`。只有本次进入 `done` 才代表成功。失败时保留上一次成功的时间和文件名。请求超时后先查状态，避免重复提交。备份、检查与安装互斥。旧版 updater 需要在原项目中更新。
+
+导出后回读 gzip 并检查 SQL 文件结束标记。手动副本在 updater 的 `/var/lib/nas-updater/manual-时间戳.sql.gz`，与自动升级副本在同一私有 update-state 卷，各轮换保留 3 份。仅返回状态和文件名，不提供 SQL 下载或覆盖数据库的 HTTP 接口。文件只做压缩，请将需要长期保存的副本另存到受保护的异机存储，另存原配置和密钥。在原 Compose 项目目录，可用 `docker compose cp updater:/var/lib/nas-updater/文件名 私有目录/` 复制指定文件。恢复前请按部署文档在独立的空库试恢复并核对数据。
+
 ## 页面检查更新时找不到容器
 
 更新器先从自身的系统挂载信息读取完整容器 ID。若系统隐藏该信息，则通过本机网卡的 IP、MAC、主机名和 Compose 服务标签核对身份。不会按容器名称猜测项目。只允许同一项目中唯一的 app 和 db，跳过升级时保留的旧应用容器。

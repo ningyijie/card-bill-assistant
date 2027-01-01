@@ -2,9 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { label, latest, newer } from '../server/nas-update/release.mjs';
-import { context, spec, checkServices, preparationError } from '../server/nas-update/engine.mjs';
+import { context, spec, checkServices, preparationError, verifyDump } from '../server/nas-update/engine.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
+import { join } from 'node:path';
 import { install } from '../server/nas-update/install.mjs';
 
+test('回读区分完整的 mysqldump、缺少结尾的 SQL 和损坏的 gzip', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dump-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'test.sql.gz');
+  const sample = '-- sample\n'.repeat(100);
+  const complete = gzipSync(sample + '-- Dump completed on 2026-12-31 11:00:00\n');
+  await writeFile(file, complete);
+  await verifyDump(file);
+  await writeFile(file, gzipSync(sample));
+  await assert.rejects(verifyDump(file), /incomplete/);
+  await writeFile(file, complete.subarray(0, complete.length - 2));
+  await assert.rejects(verifyDump(file));
+});
 const app = {
   Id: 'a'.repeat(64), Name: '/project-app-1', Config: { User: 'node', Image: 'test.aliyuncs.com/test/app:nas-custom', Env: [], Labels: {} },
   HostConfig: { PortBindings: { '3000/tcp': [{ HostPort: '3010' }] }, NetworkMode: 'project_default' },

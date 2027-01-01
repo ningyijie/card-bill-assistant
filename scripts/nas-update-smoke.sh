@@ -64,13 +64,39 @@ trap cleanup EXIT
 docker compose up -d
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 "http://127.0.0.1:3010/api/app"
 docker compose exec -T app node --input-type=module <<'JS'
-import http from 'node:http';
 import assert from 'node:assert/strict';
-http.get({socketPath:'/app/data/update/nas.sock',path:'/status'},r=>{
-  assert.equal(r.statusCode,200);
-  r.resume();
-});
+import { randomUUID } from 'node:crypto';
+const root = 'http://127.0.0.1:3000/api';
+const post = (path, data, headers = {}) => fetch(root + path, { method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(data) });
+const password = randomUUID();
+assert.equal((await post('/setup/install', {password})).status, 200);
+const route = '/nas-update/backup';
+assert.equal((await post(route, {confirm:true})).status, 401);
+const login = await post('/auth/login', {username:'admin', password});
+assert.equal(login.status, 200);
+const headers = {cookie:login.headers.get('set-cookie').split(';')[0]};
+const current = async () => (await fetch(root + '/nas-update', {headers})).json();
+assert.equal((await current()).busy, false);
+assert.equal((await post(route, {}, headers)).status, 400);
+const accepted = await post(route, {confirm:true}, headers);
+assert.equal(accepted.status, 202);
+let status = await accepted.json();
+assert.equal(status.databaseBackup.phase, 'running');
+for (let i = 0; status.busy && i < 120; i++) {
+  await new Promise(r => setTimeout(r, 500));
+  status = await current();
+}
+assert.equal(status.databaseBackup.phase, 'done', status.databaseBackup.error);
+assert.match(status.databaseBackup.file, /^manual-\d+\.sql\.gz$/);
+assert.equal(status.phase, 'idle');
 JS
+# Round trip only into a new database on the disposable runner.
+docker compose exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -uroot -e "CREATE DATABASE restored_fixture"'
+docker compose exec -T updater sh -ec 'gzip -dc /var/lib/nas-updater/manual-*.sql.gz' |
+  docker compose exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -uroot restored_fixture'
+docker compose exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -uroot restored_fixture -e "SELECT COUNT(*) FROM DeviceBackup; SELECT COUNT(*) FROM _prisma_migrations"'
+docker compose exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -N -uroot restored_fixture -e "SELECT COUNT(*) FROM Admin"' | grep -qx 1
 docker compose exec -T updater node --input-type=module <<'JS'
 import * as engine from './nas-update/engine.mjs';
 import { install } from './nas-update/install.mjs';

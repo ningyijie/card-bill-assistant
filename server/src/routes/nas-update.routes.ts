@@ -7,6 +7,7 @@ import { ApiError, asyncHandler } from '../lib/errors';
 import { prisma } from '../lib/prisma';
 import { resolveNotificationChannels, sendNotificationChannelBatch } from '../notify/notification.service';
 import { requireAuth } from './middleware';
+import { attemptLimit } from './security.middleware';
 import { getUpgradeRuntimeState } from '../modules/upgrades/upgrade.runtime';
 
 const socketPath = '/app/data/update/nas.sock';
@@ -28,6 +29,7 @@ function call(path: string): Promise<Status> {
       res.on('data', part => { raw += part; });
       res.on('error', unavailable);
       res.on('end', () => {
+        if (res.statusCode === 404 && path === '/backup') return reject(new ApiError(409, '请在绿联原项目中一并更新 updater 和 app。'));
         if (res.statusCode === 409) return reject(new ApiError(409, '更新服务忙或版本已变化，请稍后重新检查'));
         if (res.statusCode !== 200) return unavailable();
         try { resolve(JSON.parse(raw)); } catch { unavailable(); }
@@ -77,6 +79,12 @@ router.put('/daily', asyncHandler(async (req, res) => {
 }));
 router.post('/check', asyncHandler(async (_req, res) => {
   res.json({ ...await call('/check'), daily: await daily() });
+}));
+router.post('/backup', attemptLimit(3, 60_000, { countSuccess: true }), asyncHandler(async (req, res) => {
+  z.object({ confirm: z.literal(true) }).strict().parse(req.body);
+  if (getUpgradeRuntimeState().mode !== 'ready') throw new ApiError(409, '请先完成当前版本的升级处理');
+  const enabled = await daily();
+  res.status(202).json({ ...await call('/backup'), daily: enabled });
 }));
 router.post('/install', asyncHandler(async (req, res) => {
   const input = install.parse(req.body);

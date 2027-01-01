@@ -3,9 +3,9 @@ import { hostname, networkInterfaces } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { createGzip } from 'node:zlib';
-import { createWriteStream } from 'node:fs';
-import { readFile, rename, rm, readdir } from 'node:fs/promises';
+import { createGzip, createGunzip } from 'node:zlib';
+import { createWriteStream, createReadStream } from 'node:fs';
+import { readFile, link, rm, readdir } from 'node:fs/promises';
 import { label, repoPattern } from './release.mjs';
 
 const enc = encodeURIComponent;
@@ -227,8 +227,21 @@ async function* stdout(source) {
   if (buffer.length || bytes < 512) throw Error('incomplete');
 }
 
-export async function backup(db) {
-  const file = storage + '/backup-' + Date.now() + '.sql.gz';
+export async function verifyDump(file) {
+  await pipeline(createReadStream(file), createGunzip(), async chunks => {
+    let size = 0, tail = Buffer.alloc(0);
+    for await (const chunk of chunks) {
+      size += chunk.length;
+      tail = Buffer.concat([tail, chunk]).subarray(-256);
+    }
+    if (size < 512 || !/-- Dump completed on [^\r\n]+\s*$/.test(tail.toString())) throw Error('incomplete');
+  });
+}
+
+export async function backup(db, manual = false) {
+  // 手动与升级前的副本独立轮换，接口不能指定任何路径或导出参数。
+  const prefix = manual ? 'manual-' : 'backup-';
+  const file = storage + '/' + prefix + Date.now() + '.sql.gz';
   const task = await api('/containers/' + db.Id + '/exec', {
     AttachStdout: true, AttachStderr: true,
     Cmd: ['sh', '-ec', 'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysqldump --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --hex-blob -u reminder due_reminder'],
@@ -238,9 +251,11 @@ export async function backup(db) {
     await pipeline(source, stdout, createGzip(), createWriteStream(file + '.part', { flags: 'wx', mode: 0o600 }));
     const result = await api('/exec/' + task.Id + '/json');
     if (result.Running || result.ExitCode !== 0) throw Error('dump');
-    await rename(file + '.part', file);
-    const files = (await readdir(storage)).filter(name => /^backup-\d+\.sql\.gz$/.test(name)).sort();
-    for (const old of files.slice(0, -3)) await rm(storage + '/' + old);
+    await verifyDump(file + '.part');
+    await link(file + '.part', file);
+    const files = (await readdir(storage)).filter(name =>
+      name.startsWith(prefix) && /^(manual|backup)-\d+\.sql\.gz$/.test(name) && name !== file.split('/').pop()).sort();
+    for (const old of files.slice(0, -2)) await rm(storage + '/' + old);
     return file.split('/').pop();
   } finally { await rm(file + '.part', { force: true }); }
 }

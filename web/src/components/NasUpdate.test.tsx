@@ -7,6 +7,28 @@ afterEach(() => vi.restoreAllMocks());
 const release = { digest: 'sha256:' + 'a'.repeat(64), version: '0.9.4-0.7', notes: '测试更新', available: true, compatible: true };
 const ready = { enabled: true, daily: true, phase: 'ready', release };
 
+it('数据库变更时仍可手动备份，确认后只提交备份，不安装更新', async () => {
+  const initial = { ...ready, release: { ...release, compatible: false }, databaseBackup: { phase: 'idle' } };
+  const done = { ...initial, databaseBackup: { phase: 'done', file: 'manual-1234.sql.gz', completed: 1234 } };
+  vi.spyOn(api, 'get').mockResolvedValueOnce(initial).mockResolvedValue(done);
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ ...initial, busy: true, databaseBackup: { phase: 'running' } });
+  render(<NasUpdate version="0.9.5-0.7" />);
+  fireEvent.click(await screen.findByText('立即备份数据库'));
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('确认备份'));
+  expect(await screen.findByText(/manual-1234.sql.gz/)).toBeTruthy();
+  expect(post).toHaveBeenCalledExactlyOnceWith('/api/nas-update/backup', { confirm: true });
+  expect(screen.queryByText('立即更新')).toBeNull();
+});
+
+it('备份尚在执行时，禁止同时升级或重复备份', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ ...ready, busy: true, databaseBackup: { phase: 'running' } });
+  render(<NasUpdate version="0.9.5-0.7" />);
+  expect((await screen.findByText('立即备份数据库')).closest('button')?.disabled).toBe(true);
+  expect(screen.getByText('检查更新').closest('button')?.disabled).toBe(true);
+  expect(screen.queryByText('立即更新')).toBeNull();
+});
+
 it('检查结果与手动确认分离，只对确认的镜像摘要发出安装请求', async () => {
   vi.spyOn(api, 'get').mockResolvedValue(ready);
   const post = vi.spyOn(api, 'post').mockResolvedValue(ready);

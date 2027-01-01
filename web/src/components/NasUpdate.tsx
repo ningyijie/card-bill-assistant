@@ -11,6 +11,7 @@ const phases: Record<string, string> = {
 type State = {
   enabled: boolean; phase: string; daily: boolean; checked?: number; busy: boolean; bytes?: number;
   target?: string; error?: string; retryHint?: string; cleanup?: boolean;
+  databaseBackup?: { phase: 'idle' | 'running' | 'done' | 'failed'; completed?: number; file?: string; error?: string };
   release?: { version: string; notes: string; digest: string; available: boolean; compatible: boolean };
   history?: { at: number; version?: string; phase: string; error?: string; backup?: string }[];
 };
@@ -22,6 +23,7 @@ export default function NasUpdate({ version }: { version: string }) {
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [backupConfirm, setBackupConfirm] = useState(false);
   const waiting = useRef(false);
   useEffect(() => {
     let active = true;
@@ -32,7 +34,7 @@ export default function NasUpdate({ version }: { version: string }) {
         const next = await api.get<State>(path);
         if (!active) return;
         setState(next);
-        setError('');
+        if (waiting.current) setError('');
         failures = 0;
         if (next.phase === 'done' && next.target && version !== next.target) {
           const info = await api.get<{ version: string }>('/api/app');
@@ -42,7 +44,7 @@ export default function NasUpdate({ version }: { version: string }) {
       } catch (e) {
         if (!active) return;
         if (!waiting.current || ++failures > 100) { setError(reason(e)); return; }
-        setError('正在等待小管家重启，恢复后将自动刷新。');
+        setError('正在等待服务响应，恢复后将自动刷新。');
       }
       if (active) timer = window.setTimeout(poll, 2000);
     }
@@ -50,21 +52,25 @@ export default function NasUpdate({ version }: { version: string }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [sending, version]);
 
-  async function submit(action: 'check' | 'install' | 'daily') {
+  async function submit(action: 'check' | 'install' | 'daily' | 'backup') {
     if (sending || state?.busy) return;
     setConfirm(false);
+    setBackupConfirm(false);
     setSending(true);
     setError('');
     try {
       if (action === 'daily') await api.put(path + '/daily', { enabled: !state?.daily });
       else {
         waiting.current = true;
-        setState(await api.post<State>(path + '/' + action, action === 'install' ? { confirm: true, digest: state?.release?.digest } : {}));
+        const payload = action === 'install' ? { confirm: true, digest: state?.release?.digest }
+          : action === 'backup' ? { confirm: true } : {};
+        setState(await api.post<State>(path + '/' + action, payload));
       }
     } catch (e) { waiting.current = false; setError(reason(e)); }
     finally { setSending(false); }
   }
   const release = state?.release;
+  const backup = state?.databaseBackup;
   const failure = state?.phase === 'failed' && state.history?.[0]?.phase === 'failed' ? state.history[0] : undefined;
   const legacy = state?.error?.startsWith('无法核对 Compose 项目');
   const busy = sending || state?.busy || state?.phase === 'manual';
@@ -94,6 +100,18 @@ export default function NasUpdate({ version }: { version: string }) {
           {release?.available && release.compatible && !state.busy && <Button type="primary" disabled={busy}
             onClick={() => setConfirm(true)}>立即更新</Button>}
         </Flex>
+        {backup ? <Flex vertical gap={6}>
+          <Flex wrap gap={8} align="center" justify="space-between">
+            <strong>数据库备份</strong>
+            <Button disabled={busy} loading={backup.phase === 'running'} onClick={() => setBackupConfirm(true)}>立即备份数据库</Button>
+          </Flex>
+          {backup.phase === 'running' && <Typography.Text>正在导出并校验数据库，可稍后再来查看结果。</Typography.Text>}
+          {backup.phase === 'failed' && <Alert type="error" title="本次备份未完成" description={backup.error} />}
+          {backup.completed && backup.file && <Typography.Text style={{ overflowWrap: 'anywhere' }}>
+            最近一次手动备份校验通过 · {time(backup.completed)} · {backup.file}
+          </Typography.Text>}
+          <Typography.Text type="secondary">保存在 NAS 的 update-state 卷。手动备份和升级前备份各保留最近 3 份。请另存部署配置、密钥和皮肤。</Typography.Text>
+        </Flex> : <Typography.Text type="secondary">如需单独备份数据库，请在绿联原项目中一并更新 updater 和 app。</Typography.Text>}
         {!!state.history?.length && <details><summary>更新历史</summary>
           {state.history.map(row => <p key={row.at}>{time(row.at)} · {row.version ? '安装 v' + row.version : '检查更新'} · {phases[row.phase]}
             {row.error && <><br />{row.error}</>}
@@ -102,6 +120,11 @@ export default function NasUpdate({ version }: { version: string }) {
       </>}
       {error && <Alert type="warning" title={error} action={<Button onClick={() => window.location.reload()}>刷新状态</Button>} />}
     </Flex>
+    <Modal open={backupConfirm} title="将数据库备份到 NAS？" okText="确认备份" cancelText="取消"
+      onCancel={() => setBackupConfirm(false)} onOk={() => submit('backup')} okButtonProps={{ disabled: !!busy }}>
+      <p>将导出小管家数据库并回读校验。服务会继续运行，不会安装更新或恢复数据。</p>
+      <p>手动备份超过 3 份时会移除最早的一份。请将需要长期保留的副本另存到私有存储。</p>
+    </Modal>
     <Modal open={confirm} title={'确认升级至 v' + release?.version + '？'} okText="确认升级" cancelText="暂不更新"
       onCancel={() => setConfirm(false)} onOk={() => submit('install')} okButtonProps={{ disabled: !!busy }}>
       <p>请先保存正在编辑的内容。系统会校验镜像并备份数据库，再短暂重启小管家。MySQL 将保持运行。</p>

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { context, control, storage, preparationError } from './engine.mjs';
+import { context, control, storage, preparationError, backup } from './engine.mjs';
 import { install, restore } from './install.mjs';
 import { latest, metadata, newer } from './release.mjs';
 
@@ -35,6 +35,11 @@ const failures = {
   verifying: '新版未能通过健康检查。',
 };
 
+state.databaseBackup ??= { phase: 'idle' };
+if (state.databaseBackup.phase === 'running') {
+  Object.assign(state.databaseBackup, { phase: 'failed', error: '上次备份意外中断，请核对存储空间后重试。' });
+  persist();
+}
 if (state.job) {
   try {
     await restore(state.job);
@@ -43,6 +48,26 @@ if (state.job) {
   } catch { transition('manual', { error: '升级被中断，恢复失败，请在绿联 Docker 检查原容器。' }); }
 } else if (['checking', 'preparing', 'pulling', 'backup', 'switching', 'verifying'].includes(state.phase)) {
   transition('failed', { error: '更新服务上次意外中断，请重新检查当前版本。' });
+}
+
+async function saveDatabase() {
+  busy = true;
+  const task = state.databaseBackup;
+  Object.assign(task, { phase: 'running', error: '', started: Date.now() });
+  persist();
+  let located = false;
+  try {
+    const { db } = await context();
+    located = true;
+    const file = await backup(db, true);
+    Object.assign(task, { phase: 'done', file, completed: Date.now() });
+  } catch (err) {
+    Object.assign(task, { phase: 'failed', error: located ?
+      '未能完成数据库导出、校验或文件整理，请检查数据库和备份卷。' : preparationError(err) });
+  } finally {
+    persist();
+    busy = false;
+  }
 }
 
 async function run(expected) {
@@ -88,10 +113,11 @@ const server = http.createServer({ maxHeaderSize: 2048, requestTimeout: 5000 }, 
   };
   if (req.method === 'GET' && req.url === '/status') return status();
   const digest = req.url.match(/^\/install\/(sha256:[0-9a-f]{64})$/)?.[1];
-  if (req.method !== 'POST' || (!digest && req.url !== '/check')) return res.writeHead(404).end();
-  if (busy || state.job || (digest && (state.release?.digest !== digest || !state.release.available || !state.release.compatible)))
+  const manual = req.url === '/backup';
+  if (req.method !== 'POST' || (!digest && req.url !== '/check' && !manual)) return res.writeHead(404).end();
+  if (busy || state.job || state.phase === 'manual' || (digest && (state.release?.digest !== digest || !state.release.available || !state.release.compatible)))
     return res.writeHead(409).end();
-  void run(digest).catch(() => { process.exitCode = 1; server.close(); });
+  void (manual ? saveDatabase() : run(digest)).catch(() => { process.exitCode = 1; server.close(); });
   status();
 });
 server.listen(socket, () => {
