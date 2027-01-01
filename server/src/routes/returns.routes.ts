@@ -6,7 +6,8 @@ import { changeInput, changeMovement, debitRows, importDebit, loadSpending, remo
 import { guardOpen, lossDates, lossPrefix, lossQuery } from '../modules/returns/loss';
 import { ApiError, asyncHandler, parsePositiveInt } from '../lib/errors';
 import { prisma } from '../lib/prisma';
-import { allocate, compatibleDestinations, destinationInput, fingerprint, orderFingerprint, storedOrderKey, outstanding, planInput, receiptInput, type PlanInput, type ReceiptInput } from '../modules/returns/ledger';
+import { destinationInput, storedOrderKey, outstanding, planInput, receiptInput } from '../modules/returns/ledger';
+import { clearLinks, savePlan, saveReceipt } from '../modules/returns/write';
 import { recordReturnSave } from '../modules/bills/screenshot-upload';
 import { requireAuth, type AuthedRequest } from './middleware';
 import { registerBillPlans, ruleInput, ruleOrder } from '../modules/returns/rules';
@@ -122,54 +123,6 @@ router.put('/destinations', asyncHandler(async (req, res) => {
   });
   res.json({ destinations });
 }));
-
-async function savePlan(tx: Tx, row: PlanInput, id?: number) {
-  const { captureRef: _ref, orderKey, basis, gross, discountLabel, saving, ...fields } = row;
-  const meta = gross || basis ? { basis, gross, discountLabel, saving } : undefined;
-  const original = fingerprint(row);
-  const data = { ...fields, fingerprint: original };
-  if (!id) {
-    if (orderKey) {
-      if (await tx.returnPlan.findUnique({ where: { fingerprint: original }, select: { id: true } })) {
-        throw new ApiError(409, '已有相同的消费记录，请核对后再保存');
-      }
-      data.fingerprint = orderFingerprint(orderKey);
-      if (await tx.returnPlan.findUnique({ where: { fingerprint: data.fingerprint }, select: { id: true } })) {
-        throw new ApiError(409, '该订单已登记，请刷新并核对原消费记录');
-      }
-    }
-    const created = await tx.returnPlan.create({ data });
-    if (meta) await savePayment(tx, 'plan', created.id, meta);
-    return;
-  }
-  await guardOpen(tx, [id]);
-  const allocations = await tx.returnAllocation.findMany({ where: { planId: id }, include: { receipt: true } });
-  if (outstanding({ expected: row.expected, allocations }) < 0 ||
-    allocations.some(a => a.receipt.date < row.date || !compatibleDestinations([a.receipt.destination, row.destination]))) {
-    throw new ApiError(409, '修改与已匹配回款冲突，请先在到账流水中解除匹配');
-  }
-  const prior = await tx.returnPlan.findUnique({ where: { id }, select: { fingerprint: true } });
-  if (prior && storedOrderKey(prior.fingerprint)) data.fingerprint = prior.fingerprint;
-  await tx.returnPlan.update({ where: { id }, data });
-  await savePayment(tx, 'plan', id, meta);
-}
-
-async function clearLinks(tx: Tx, receiptId: number) {
-  const links = await tx.returnAllocation.findMany({ where: { receiptId }, select: { planId: true } });
-  await guardOpen(tx, links.map(a => a.planId));
-  await tx.returnAllocation.deleteMany({ where: { receiptId } });
-}
-
-async function saveReceipt(tx: Tx, row: ReceiptInput, id?: number) {
-  const { planIds, planBalances: _balances, unassignedPlanIds: _unassigned, matchDays: _matchDays, captureRef: _ref, ...fields } = row;
-  if (id) await clearLinks(tx, id);
-  await guardOpen(tx, planIds);
-  const plans = planIds.length ? await tx.returnPlan.findMany({ where: { id: { in: planIds } }, include: { allocations: true } }) : [];
-  const links = allocate(row, plans);
-  const data = { ...fields, fingerprint: fingerprint(row) };
-  const receipt = id ? await tx.returnReceipt.update({ where: { id }, data }) : await tx.returnReceipt.create({ data });
-  if (links.length) await tx.returnAllocation.createMany({ data: links.map(link => ({ ...link, receiptId: receipt.id })) });
-}
 
 const saveRule = asyncHandler(async (req, res) => {
   const id = req.params.id == null ? undefined : parsePositiveInt(req.params.id);

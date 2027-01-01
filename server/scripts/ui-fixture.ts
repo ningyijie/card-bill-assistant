@@ -96,9 +96,56 @@ const matchesTransaction = (row: typeof transactions[number], where: any): boole
   return true;
 };
 const transactionMatch = (where: any = {}) => transactions.filter(row => matchesTransaction(row, where));
+// 仅供本机账本端到端验收，所有写入都在当前进程的合成数据中。
+const local = { plans: [] as any[], receipts: [] as any[], backups: [] as any[] };
+stored.installedAt = '2026-01-01';
 const delegates: Record<string, any> = {
+  returnPlan: {
+    findMany: async ({ where }: any = {}) => local.plans.filter(p => !where?.id?.in || where.id.in.includes(p.id)),
+    findUnique: async ({ where }: any) => local.plans.find(p => p.id === where.id),
+    create: async ({ data }: any) => {
+      if (local.plans.some(p => p.fingerprint === data.fingerprint)) throw { code: 'P2002' };
+      const row = { ...data, id: local.plans.length + 1, allocations: [] };
+      local.plans.push(row);
+      return row;
+    },
+  },
+  returnReceipt: {
+    findMany: async () => local.receipts.map(({ fingerprint, ...r }) => r),
+    create: async ({ data }: any) => {
+      if (local.receipts.some(r => r.fingerprint === data.fingerprint)) throw { code: 'P2002' };
+      const row = { ...data, id: local.receipts.length + 1 };
+      local.receipts.push(row);
+      return row;
+    },
+  },
+  returnAllocation: {
+    createMany: async ({ data }: any) => { for (const link of data) local.plans.find(p => p.id === link.planId).allocations.push(link); },
+  },
+  deviceBackup: {
+    findMany: async () => local.backups.map(({ id, createdAt }) => ({ id, createdAt })),
+    count: async () => local.backups.length,
+    findFirst: async ({ where }: any) => local.backups.find(b => b.id === where.id && b.adminId === where.adminId),
+    deleteMany: async ({ where }: any) => {
+      const before = local.backups.length;
+      local.backups = local.backups.filter(b => b.id !== where.id || b.adminId !== where.adminId);
+      return { count: before - local.backups.length };
+    },
+    create: async ({ data }: any) => {
+      const metadata = { id: data.id, createdAt: new Date() };
+      local.backups.unshift({ ...data, ...metadata });
+      return metadata;
+    },
+  },
   admin: { findUnique: async ({ where }: any) => where.id === 1 ? { id: 1, username: 'admin' } : null },
   card: {
+    create: async ({ data }: any) => {
+      const row = { ...data, id: cardRows.length + 1, hidden: false, status: 'active', createdAt: new Date(), updatedAt: new Date(),
+        isPrimary: false, primaryManual: false, priority: 0 };
+      cardRows.push(row);
+      return row;
+    },
+    update: async ({ where, data }: any) => Object.assign(cardRows.find(c => c.id === where.id)!, data),
     findMany: async ({ where }: any = {}) =>
       cardRows.filter((c) => {
         if (where?.hidden !== undefined && c.hidden !== where.hidden) return false;
@@ -108,9 +155,19 @@ const delegates: Record<string, any> = {
         if (where?.bankName && c.bankName !== where.bankName) return false;
         return true;
       }),
-    findUnique: async ({ where }: any) => cardRows.find(c => c.id === where.id) ?? null,
+    findUnique: async ({ where }: any) => cardRows.find(c => where.bankName_cardLast4
+      ? c.bankName === where.bankName_cardLast4.bankName && c.cardLast4 === where.bankName_cardLast4.cardLast4
+      : c.id === where.id) ?? null,
   },
-  bill: { findMany: async ({ where, include, select }: any = {}) => bills
+  bill: {
+    create: async ({ data }: any) => {
+      const row = { ...data, id: 1000 + bills.length, cards: [], updatedAt: new Date(), hasDetails: false };
+      bills.push(row);
+      return row;
+    },
+    findFirst: async ({ where }: any) => bills.find(b => b.period === where.period && b.currency === where.currency &&
+      (b.cardId === where.OR[0].cardId || b.cards.some((c: any) => c.cardId === where.OR[0].cardId))),
+    update: async ({ where, data }: any) => Object.assign(bills.find(b => b.id === where.id), data, { updatedAt: new Date() }), findMany: async ({ where, include, select }: any = {}) => bills
     .filter(b => {
       if (where?.source && b.source !== where.source) return false;
       if (typeof where?.paidStatus === 'string' && b.paidStatus !== where.paidStatus) return false;
@@ -202,8 +259,22 @@ const delegates: Record<string, any> = {
         return true;
       }),
   },
-  $transaction: async (ops: any) => Array.isArray(ops) ? Promise.all(ops) : ops(delegates),
+  $transaction: async (ops: any, options: any) => {
+    if (Array.isArray(ops)) return Promise.all(ops);
+    if (options?.isolationLevel !== 'Serializable') return ops(delegates);
+    const copy = structuredClone({ bills, local, stored, cardRows });
+    try { return await ops(delegates); }
+    catch (err) {
+      bills = copy.bills;
+      cardRows.splice(0, cardRows.length, ...copy.cardRows);
+      Object.assign(local, copy.local);
+      for (const k of Object.keys(stored)) if (k.startsWith('nas.local.')) delete stored[k];
+      Object.assign(stored, copy.stored);
+      throw err;
+    }
+  },
   appSetting: {
+    create: async ({ data }: any) => { stored[data.key] = data.value; return data; },
     findMany: async ({ where }: any = {}) => {
       const prefix = where?.key?.startsWith;
       const keyIn = Array.isArray(where?.key?.in) ? where.key.in : null;
@@ -271,8 +342,11 @@ const app = express(); app.use(express.json()); app.use(cookieParser());
 let authed = process.env.UI_FIXTURE_FRESH !== '1'; let installed = process.env.UI_FIXTURE_FRESH !== '1'; let upgrade: any = null; let failNext: string | null = null;
 const signed = jwt.sign({ sub: '1', username: 'admin' }, process.env.JWT_SECRET, { expiresIn: '7d' });
 app.use((req, res, next) => { if (authed) req.cookies.drc_token = signed; if (failNext && req.path === failNext) { failNext = null; res.status(503).json({ error: '请求暂时失败，请重试' }); } else next(); });
+app.get('/__fixture/identity', (_req, res) => res.type('text/plain').send('cardflow-in-memory'));
 app.post('/__fixture', (req, res) => {
   if (req.body.reset) {
+    local.plans = []; local.receipts = []; local.backups = [];
+    for (const k of Object.keys(stored)) if (k.startsWith('nas.local.')) delete stored[k];
     bills = structuredClone(initialData.bills); transactions = structuredClone(initialData.transactions); occurrences = structuredClone(initialData.occurrences); reminders = structuredClone(initialData.reminders); cardRows.splice(0, cardRows.length, ...structuredClone(initialData.cards)); accounts = structuredClone(initialData.accounts); historyByAccount = structuredClone(initialData.historyByAccount); channels = []; channelSequence = 0; notificationSends = [];
     for (const k of Object.keys(stored)) {
       if (k.startsWith('dashboard.cfg.') || k.startsWith('dashboard.fee.') || k === 'annualFeeNoticeReadThrough' || k === 'annualFeeNotice.cursor') delete stored[k];
@@ -340,6 +414,8 @@ app.post('/__fixture', (req, res) => {
   if ('failNext' in req.body) failNext = req.body.failNext;
   res.json({ ok: true });
 });
+app.use('/api/local', (await import('../src/routes/local.routes')).default);
+app.use('/kaxu-sync', (await import('../src/routes/local.routes')).phoneRoutes);
 app.get('/api/app', async (_req, res) => res.json({ name: '守候信用卡小管家', version: APP_DISPLAY_VERSION, skin: await activeSkin() }));
 app.get('/api/upgrades/latest-result', (_req, res) => res.json(null));
 app.get('/api/setup/status', (_req, res) => res.json({ installed, dbOk: true, installedAt: installed ? '2026-01-01' : null, notificationProviders: listNotificationProviderDefinitions() }));

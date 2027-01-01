@@ -1,0 +1,5 @@
+{
+ "name":"卡序","short_name":"卡序","lang":"zh-CN","id":"./","start_url":"./","scope":"./",
+ "display":"standalone","theme_color":"#f4f7fa","background_color":"#f4f7fa",
+ "icons":[{"src":"icon.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"touch.png","sizes":"180x180","type":"image/png"}]
+}

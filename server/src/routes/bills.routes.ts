@@ -1,3 +1,4 @@
+import { markRepayment } from '../modules/bills/repayment';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -323,47 +324,7 @@ router.put(
       })
       .parse(req.body);
 
-    const amount = bill.amount != null ? Number(bill.amount) : null;
-    const now = new Date();
-    let settled = false;
-
-    if (input.action === 'unpaid') {
-      await prisma.bill.update({
-        where: { id },
-        data: { paidStatus: 'unpaid', paidAt: null, paidAmount: null },
-      });
-    } else if (input.action === 'full' || (input.paidAmount != null && amount != null && input.paidAmount >= amount)) {
-      // full，或 partial 金额 ≥ 应还金额时自动升级为全部结清（金额未知无法比较时按 partial 存）
-      await prisma.bill.update({
-        where: { id },
-        data: { paidStatus: 'paid', paidAt: now, paidAmount: amount },
-      });
-      settled = true;
-    } else {
-      if (input.paidAmount == null) throw new ApiError(400, '部分已还需填写已还金额');
-      if (!Number.isFinite(input.paidAmount) || input.paidAmount < 0) throw new ApiError(400, '已还金额须为非负数');
-      if (input.paidAmount === 0) {
-        await prisma.bill.update({
-          where: { id },
-          data: { paidStatus: 'unpaid', paidAt: null, paidAmount: null },
-        });
-      } else {
-        await prisma.bill.update({
-          where: { id },
-          data: { paidStatus: 'partial', paidAt: now, paidAmount: input.paidAmount },
-        });
-      }
-    }
-    if (settled && typeof prisma.card?.updateMany === 'function') {
-      const ownerCard = await prisma.card.findUnique({
-        where: { id: bill.cardId },
-        select: { bankName: true, cardLast4: true, displayLast4: true },
-      });
-      if (ownerCard && (ownerCard.cardLast4 === '----' || ownerCard.cardLast4 === '0000') && ownerCard.displayLast4 === '----') {
-        const reconciled = await reconcileUnfinishedPlaceholderCards(prisma, { bankNames: [ownerCard.bankName] });
-        if (reconciled.hiddenCardIds.length > 0) await recomputePrimary();
-      }
-    }
+    await markRepayment(prisma, bill, input);
     res.json({ ok: true });
   }),
 );

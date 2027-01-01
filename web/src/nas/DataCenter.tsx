@@ -81,6 +81,13 @@ export default function DataCenter() {
     ['截图识别', log.error || (last ? displayDate(last.time, { time: true }) : '暂无识别日志'), '/bills?diagnosis=ocr'],
   ];
   return <Page title="数据中心"><div className="nas-review">
+    <Card size="small" title="本机与 NAS" extra={<Tag color="blue">当前使用 NAS</Tag>}>
+      <Flex vertical gap={10}>
+        <span>这里的修改直接保存到 NAS。需要离线记账时，可在本机账本中手动同步、备份和恢复。</span>
+        <Flex wrap gap={8}><Button href="/kaxu/" type="primary">打开卡序手机版</Button><Button href="/local/">打开本机账本</Button></Flex>
+        <span>iPhone 请用 Safari 通过 HTTPS 打开卡序，添加到主屏幕后再开始记账。两个入口共用同一站点内的本机账本。</span>
+      </Flex>
+    </Card>
     <Card size="small" title="数据核对" extra={<Button size="small" onClick={()=>[funds,portfolio,summaryState].forEach(s=>void s.refresh())}>重新核对</Button>}>
       {checks.map(([n,label,to])=>n>0&&<div className="nas-line" key={label}><span>{n} {label}</span><Link to={to}>处理 ›</Link></div>)}
       {funds.loading||portfolio.loading||summaryState.loading?<Spin/>:!f||funds.error||portfolio.error||summaryState.error?

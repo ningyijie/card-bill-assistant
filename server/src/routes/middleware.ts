@@ -53,6 +53,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     if (shouldRenewSession(payload)) {
       setAuthCookie(res, signSession({ id: admin.id, username: admin.username }, version, id, issuedAt));
     }
+    res.locals.localIssuer = { adminId: admin.id, id, version, expires: payload.exp! * 1000 };
     (req as AuthedRequest).adminId = admin.id;
     (req as AuthedRequest).username = admin.username;
     next();

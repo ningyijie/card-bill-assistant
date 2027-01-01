@@ -304,7 +304,10 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     });
   });
 
-  it('完整渲染 8 大模块与折线走势组件，不渲染常驻重播引导按钮', async () => {
+  it('完整渲染 8 大模块与折线走势组件，不渲染常驻重播引导按钮', async ({ onTestFinished }) => {
+    // 样例账期在 2026 年，跨年时页面会有意显示完整年份。
+    vi.setSystemTime(new Date('2026-09-02T04:00:00Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
     renderDashboardWithNavAnchors();
     expect(await screen.findByText('当前待还')).toBeTruthy();
     expect(await screen.findByRole('region', { name: '还款进度与资金压力' })).toBeTruthy();

@@ -9,7 +9,7 @@ const db = vi.hoisted(() => ({
   appSetting: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
   returnRule: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   billTransaction: { findMany: vi.fn() },
-  returnPlan: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  returnPlan: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn().mockResolvedValue({ id: 1 }), update: vi.fn(), delete: vi.fn() },
   returnReceipt: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
   returnAllocation: { createMany: vi.fn(), count: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
 }));

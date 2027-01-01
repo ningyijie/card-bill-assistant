@@ -1,0 +1,13 @@
+{
+  "name": "小管家 · 本机账本",
+  "short_name": "小管家",
+  "lang": "zh-CN",
+  "start_url": "/local/",
+  "scope": "/local/",
+  "display": "standalone",
+  "background_color": "#f3f5f8",
+  "theme_color": "#153450",
+  "icons": [
+    { "src": "/local/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

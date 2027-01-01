@@ -568,3 +568,13 @@ model NotifyLog {
 
   @@unique([type, refId, fireDate, channel])
 }
+
+/// 本机账本的加密副本。解锁口令和明文均不上传。
+model DeviceBackup {
+  id        String   @id @db.Char(36)
+  adminId   Int
+  createdAt DateTime @default(now())
+  payload   Bytes    @db.MediumBlob
+
+  @@index([adminId, createdAt])
+}
