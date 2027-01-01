@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { context, control, storage, preparationError, backup } from './engine.mjs';
+import { context, control, storage, preparationError, backup, serverId, checkStartup } from './engine.mjs';
 import { install, restore } from './install.mjs';
 import { latest, metadata, newer } from './release.mjs';
 
@@ -48,6 +48,27 @@ if (state.job) {
   } catch { transition('manual', { error: '升级被中断，恢复失败，请在绿联 Docker 检查原容器。' }); }
 } else if (['checking', 'preparing', 'pulling', 'backup', 'switching', 'verifying'].includes(state.phase)) {
   transition('failed', { error: '更新服务上次意外中断，请重新检查当前版本。' });
+}
+
+// 仅通过原项目的共享套接字同步答复。外部 HTTP 路由不接受此操作。
+async function beforeMigration(uuid, res) {
+  busy = true;
+  let located = false;
+  try {
+    const ctx = await context();
+    checkStartup(ctx, uuid);
+    const { version } = metadata(ctx.app.Config.Labels);
+    located = true;
+    const file = await backup(ctx.db, false, uuid);
+    const receipt = { version, file, completed: Date.now() };
+    state.upgradeBackup = receipt;
+    persist();
+    console.info('[NAS] 升级前数据库备份已校验', version, file);
+    res.writeHead(200, { 'Content-Type':'application/json' }).end(JSON.stringify(receipt));
+  } catch (err) {
+    console.error('[NAS] 已阻止数据库迁移。', located ? '请核对 MySQL、剩余空间及备份卷。' : preparationError(err));
+    res.writeHead(503).end();
+  } finally { busy = false; }
 }
 
 async function saveDatabase() {
@@ -109,9 +130,15 @@ const server = http.createServer({ maxHeaderSize: 2048, requestTimeout: 5000 }, 
   const status = () => {
     const { job, ...view } = state;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ ...view, enabled: true, busy, retryHint, phase: state.phase || 'idle' }));
+    res.end(JSON.stringify({ ...view, enabled: true, startupBackup: true, busy, retryHint, phase: state.phase || 'idle' }));
   };
   if (req.method === 'GET' && req.url === '/status') return status();
+  if (req.method === 'POST' && req.url.startsWith('/before-migrate/')) {
+    const uuid = req.url.slice('/before-migrate/'.length);
+    if (!serverId.test(uuid)) return res.writeHead(400).end();
+    if (busy || state.job || state.phase === 'manual') return res.writeHead(409).end();
+    return void beforeMigration(uuid, res);
+  }
   const digest = req.url.match(/^\/install\/(sha256:[0-9a-f]{64})$/)?.[1];
   const manual = req.url === '/backup';
   if (req.method !== 'POST' || (!digest && req.url !== '/check' && !manual)) return res.writeHead(404).end();

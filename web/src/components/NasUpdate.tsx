@@ -12,13 +12,14 @@ type State = {
   enabled: boolean; phase: string; daily: boolean; checked?: number; busy: boolean; bytes?: number;
   target?: string; error?: string; retryHint?: string; cleanup?: boolean;
   databaseBackup?: { phase: 'idle' | 'running' | 'done' | 'failed'; completed?: number; file?: string; error?: string };
+  upgradeBackup?: { version: string; completed: number; file: string };
   release?: { version: string; notes: string; digest: string; available: boolean; compatible: boolean };
   history?: { at: number; version?: string; phase: string; error?: string; backup?: string }[];
 };
 const time = (ts: number) => new Date(ts).toLocaleString('zh-CN', { hour12: false });
 const reason = (e: unknown) => e instanceof Error ? e.message : '连接失败，请稍后重试';
 
-export default function NasUpdate({ version }: { version: string }) {
+export default function NasUpdate({ version, backupOnly = false }: { version?: string; backupOnly?: boolean }) {
   const [state, setState] = useState<State>();
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -36,7 +37,7 @@ export default function NasUpdate({ version }: { version: string }) {
         setState(next);
         if (waiting.current) setError('');
         failures = 0;
-        if (next.phase === 'done' && next.target && version !== next.target) {
+        if (version && next.phase === 'done' && next.target && version !== next.target) {
           const info = await api.get<{ version: string }>('/api/app');
           if (active && info.version === next.target) { window.location.reload(); return; }
         }
@@ -74,15 +75,16 @@ export default function NasUpdate({ version }: { version: string }) {
   const failure = state?.phase === 'failed' && state.history?.[0]?.phase === 'failed' ? state.history[0] : undefined;
   const legacy = state?.error?.startsWith('无法核对 Compose 项目');
   const busy = sending || state?.busy || state?.phase === 'manual';
-  return <section aria-label="系统更新" style={{ marginBlock: 16 }}>
+  return <section aria-label={backupOnly ? '备份数据' : '系统更新'} style={{ marginBlock: backupOnly ? 0 : 16 }}>
     <Flex vertical gap={10}>
-      <Flex wrap gap={8} align="center" justify="space-between">
+      {!backupOnly && <Flex wrap gap={8} align="center" justify="space-between">
         <strong>系统更新 · NAS 定制版</strong>
         {state?.enabled && <Flex align="center" gap={6}>每日检查并通过已启用的 Bark 提醒
           <Switch aria-label="每日检查更新" disabled={busy} checked={state.daily} onChange={() => submit('daily')} /></Flex>}
-      </Flex>
+      </Flex>}
       {state && !state.enabled && <Alert type="info" title="尚未连接更新服务" description="首次启用请在绿联 Docker 为此项目配置 updater 和共享控制卷。已配置时，请检查更新容器是否正常运行。" />}
       {state?.enabled && <>
+        {!backupOnly && <>
         <Typography.Text type="secondary">阿里云 ACR · {state.checked ? '上次成功检查 ' + time(state.checked) : '暂无成功检查记录'} · 确认后才会安装更新</Typography.Text>
         {state.phase !== 'idle' && <Alert showIcon type={state.error || state.phase === 'reverted' ? 'warning' : state.busy ? 'info' : 'success'}
           title={failure ? (failure.version ? '上次安装未完成' : '上次检查未完成') + ' · ' + time(failure.at) :
@@ -100,19 +102,25 @@ export default function NasUpdate({ version }: { version: string }) {
           {release?.available && release.compatible && !state.busy && <Button type="primary" disabled={busy}
             onClick={() => setConfirm(true)}>立即更新</Button>}
         </Flex>
+        </>}
         {backup ? <Flex vertical gap={6}>
           <Flex wrap gap={8} align="center" justify="space-between">
-            <strong>数据库备份</strong>
-            <Button disabled={busy} loading={backup.phase === 'running'} onClick={() => setBackupConfirm(true)}>立即备份数据库</Button>
+            <strong>{backupOnly ? '小管家数据库' : '数据库备份'}</strong>
+            <Button type={backupOnly ? 'primary' : 'default'} disabled={busy} loading={backup.phase === 'running'} onClick={() => setBackupConfirm(true)}>
+              {backupOnly ? '备份数据' : '立即备份数据库'}
+            </Button>
           </Flex>
           {backup.phase === 'running' && <Typography.Text>正在导出并校验数据库，可稍后再来查看结果。</Typography.Text>}
           {backup.phase === 'failed' && <Alert type="error" title="本次备份未完成" description={backup.error} />}
           {backup.completed && backup.file && <Typography.Text style={{ overflowWrap: 'anywhere' }}>
             最近一次手动备份校验通过 · {time(backup.completed)} · {backup.file}
           </Typography.Text>}
+          {state.upgradeBackup && <Typography.Text style={{ overflowWrap: 'anywhere' }}>
+            升级至 v{state.upgradeBackup.version} 前已备份并校验 · {time(state.upgradeBackup.completed)} · {state.upgradeBackup.file}
+          </Typography.Text>}
           <Typography.Text type="secondary">保存在 NAS 的 update-state 卷。手动备份和升级前备份各保留最近 3 份。请另存部署配置、密钥和皮肤。</Typography.Text>
         </Flex> : <Typography.Text type="secondary">如需单独备份数据库，请在绿联原项目中一并更新 updater 和 app。</Typography.Text>}
-        {!!state.history?.length && <details><summary>更新历史</summary>
+        {!backupOnly && !!state.history?.length && <details><summary>更新历史</summary>
           {state.history.map(row => <p key={row.at}>{time(row.at)} · {row.version ? '安装 v' + row.version : '检查更新'} · {phases[row.phase]}
             {row.error && <><br />{row.error}</>}
             {row.backup && <br />}{row.backup && '备份文件 ' + row.backup}</p>)}

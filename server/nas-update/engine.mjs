@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { createGzip, createGunzip } from 'node:zlib';
 import { createWriteStream, createReadStream } from 'node:fs';
-import { readFile, link, rm, readdir } from 'node:fs/promises';
+import { readFile, link, rm, readdir, open } from 'node:fs/promises';
 import { label, repoPattern } from './release.mjs';
 
 const enc = encodeURIComponent;
@@ -144,7 +144,7 @@ async function discover(read, local) {
   };
   const app = await find('app'), db = await find('db');
   checkServices(self, app, db);
-  return { repo, app, db };
+  return { repo, app, db, self };
 }
 
 // 仅重试只读查询，每轮重新定位所有服务，不重放备份、停机或切换操作。
@@ -227,32 +227,58 @@ async function* stdout(source) {
   if (buffer.length || bytes < 512) throw Error('incomplete');
 }
 
-export async function verifyDump(file) {
+export async function verifyDump(file, requireLedger = false) {
   await pipeline(createReadStream(file), createGunzip(), async chunks => {
     let size = 0, tail = Buffer.alloc(0);
+    const tables = new Set(['admin', 'appsetting', 'card', 'bill', '_prisma_migrations']);
     for await (const chunk of chunks) {
       size += chunk.length;
-      tail = Buffer.concat([tail, chunk]).subarray(-256);
+      const buffer = Buffer.concat([tail, chunk]);
+      if (requireLedger && tables.size) {
+        for (const m of buffer.toString().matchAll(/^CREATE TABLE \x60([a-z_]+)\x60 /gim)) tables.delete(m[1].toLowerCase());
+      }
+      tail = buffer.subarray(-256);
     }
+    if (requireLedger && tables.size) throw Error('missing ledger tables');
     if (size < 512 || !/-- Dump completed on [^\r\n]+\s*$/.test(tail.toString())) throw Error('incomplete');
   });
 }
 
-export async function backup(db, manual = false) {
+export const serverId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+export function checkStartup(ctx, uuid) {
+  if (!serverId.test(uuid)) throw Error('db identity');
+  if (!ctx.self.Mounts.some(m => m.Destination === storage && m.Type === 'volume' && m.Name && m.RW))
+    throw new DeploymentError('缺少可写的 update-state 数据卷，未开始数据库迁移。');
+  if (!ctx.app.Image || ctx.app.Image !== ctx.self.Image)
+    throw new DeploymentError('请在原项目同时更新 app 和 updater，数据库迁移已暂停。');
+}
+
+async function flush(file) {
+  const handle = await open(file, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+export async function backup(db, manual = false, uuid = '') {
+  if (uuid && !serverId.test(uuid)) throw Error('db identity');
   // 手动与升级前的副本独立轮换，接口不能指定任何路径或导出参数。
   const prefix = manual ? 'manual-' : 'backup-';
   const file = storage + '/' + prefix + Date.now() + '.sql.gz';
   const task = await api('/containers/' + db.Id + '/exec', {
     AttachStdout: true, AttachStderr: true,
-    Cmd: ['sh', '-ec', 'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysqldump --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --hex-blob -u reminder due_reminder'],
+    Cmd: ['sh', '-ec', 'export MYSQL_PWD="$MYSQL_PASSWORD"; ' +
+      'if [ -n "$1" ]; then test "$(mysql -N -B -u reminder due_reminder -e "SELECT @@server_uuid")" = "$1"; fi; ' +
+      'exec mysqldump --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --hex-blob -u reminder due_reminder', 'dump', uuid],
   });
   try {
     const source = await stream('/exec/' + task.Id + '/start', { Detach: false, Tty: false }, 300000);
     await pipeline(source, stdout, createGzip(), createWriteStream(file + '.part', { flags: 'wx', mode: 0o600 }));
     const result = await api('/exec/' + task.Id + '/json');
     if (result.Running || result.ExitCode !== 0) throw Error('dump');
-    await verifyDump(file + '.part');
+    await verifyDump(file + '.part', true);
+    await flush(file + '.part');
     await link(file + '.part', file);
+    await flush(storage);
     const files = (await readdir(storage)).filter(name =>
       name.startsWith(prefix) && /^(manual|backup)-\d+\.sql\.gz$/.test(name) && name !== file.split('/').pop()).sort();
     for (const old of files.slice(0, -2)) await rm(storage + '/' + old);

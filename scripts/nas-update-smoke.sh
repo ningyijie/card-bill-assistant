@@ -61,8 +61,44 @@ cleanup() {
   docker compose down -v --remove-orphans
 }
 trap cleanup EXIT
+# Reproduce the 0.9.5-0.5 schema using a disposable container. No production credentials or data.
+cat > readonly.yml <<'YAML'
+services:
+  updater:
+    volumes:
+      - state:/var/lib/nas-updater:ro
+YAML
+docker compose -f compose.yml -f readonly.yml up -d --wait db updater
+docker compose run --rm --no-deps --user 0:0 --entrypoint sh app -ec '
+  test -e nas-update/guard-required
+  mv prisma/migrations/20261231233000_device_backups /tmp/
+  ./node_modules/.bin/prisma migrate deploy
+'
+sql() {
+  docker compose exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -N -B -uroot due_reminder' <<< "$1"
+}
+sql "INSERT INTO AppSetting (\`key\`,\`value\`) VALUES ('test.preflight','before-migration')"
+table_count="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND LOWER(table_name)='devicebackup'"
+test "$(sql "$table_count")" = 0
+docker compose -f compose.yml -f readonly.yml up -d --no-deps app
+stopped=$(docker compose ps -aq app)
+test -n "$stopped"
+test "$(timeout 155 docker wait "$stopped")" = 1
+docker logs "$stopped" 2>&1 | grep -F '数据库迁移已暂停'
+docker compose logs updater | grep -F '缺少可写的 update-state'
+test "$(sql "$table_count")" = 0
+echo "PASS: unavailable backup storage blocked migration"
+docker compose up -d --wait db updater
 docker compose up -d
 curl -fsS --retry 45 --retry-all-errors --retry-delay 2 "http://127.0.0.1:3010/api/app"
+test "$(sql "$table_count")" = 1
+test "$(sql "SELECT COUNT(*) FROM AppSetting WHERE \`value\`='before-migration'")" = 1
+sql "CREATE DATABASE preflight_restored"
+docker compose exec -T updater sh -ec 'gzip -dc /var/lib/nas-updater/backup-*.sql.gz' |
+  docker compose exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -uroot preflight_restored'
+test "$(sql "USE preflight_restored; $table_count")" = 0
+test "$(sql "SELECT COUNT(*) FROM preflight_restored.AppSetting WHERE \`value\`='before-migration'")" = 1
+echo "PASS: restored pre-migration snapshot and preserved the old row in the upgraded database"
 docker compose exec -T app node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -77,7 +113,10 @@ const login = await post('/auth/login', {username:'admin', password});
 assert.equal(login.status, 200);
 const headers = {cookie:login.headers.get('set-cookie').split(';')[0]};
 const current = async () => (await fetch(root + '/nas-update', {headers})).json();
-assert.equal((await current()).busy, false);
+const initial = await current();
+assert.equal(initial.busy, false);
+assert.match(initial.upgradeBackup.file, /^backup-\d+\.sql\.gz$/);
+assert.equal(initial.upgradeBackup.version, (await (await fetch(root + '/app')).json()).version);
 assert.equal((await post(route, {}, headers)).status, 400);
 const accepted = await post(route, {confirm:true}, headers);
 assert.equal(accepted.status, 202);

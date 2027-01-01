@@ -7,6 +7,21 @@ afterEach(() => vi.restoreAllMocks());
 const release = { digest: 'sha256:' + 'a'.repeat(64), version: '0.9.4-0.7', notes: '测试更新', available: true, compatible: true };
 const ready = { enabled: true, daily: true, phase: 'ready', release };
 
+it('数据中心直接备份整库，显示本次升级前副本，不混入安装和更新操作', async () => {
+  const initial = { ...ready, databaseBackup: { phase: 'idle' },
+    upgradeBackup: { version:'0.9.5-0.8', file:'backup-123.sql.gz', completed:123 } };
+  vi.spyOn(api, 'get').mockResolvedValue(initial);
+  const post = vi.spyOn(api, 'post').mockResolvedValue(initial);
+  render(<NasUpdate backupOnly />);
+  expect(await screen.findByText(/升级至 v0.9.5-0.8 前已备份并校验.*backup-123.sql.gz/)).toBeTruthy();
+  expect(screen.queryByText('立即更新')).toBeNull();
+  expect(screen.queryByText('检查更新')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name:'备份数据'}));
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('确认备份'));
+  await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith('/api/nas-update/backup', {confirm:true}));
+});
+
 it('数据库变更时仍可手动备份，确认后只提交备份，不安装更新', async () => {
   const initial = { ...ready, release: { ...release, compatible: false }, databaseBackup: { phase: 'idle' } };
   const done = { ...initial, databaseBackup: { phase: 'done', file: 'manual-1234.sql.gz', completed: 1234 } };

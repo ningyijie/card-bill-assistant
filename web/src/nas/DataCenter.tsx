@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Alert, App, Button, Card, Flex, Select, Spin, Tag } from 'antd';
 import { Link } from 'react-router';
 import { Page } from '../components/Layout';
+import NasUpdate from '../components/NasUpdate';
 import { useResource } from '../lib/useResource';
 import { displayDate } from '../lib/displayDate';
 import { useLastMailboxSync } from '../historyGate';
@@ -81,6 +82,7 @@ export default function DataCenter() {
     ['截图识别', log.error || (last ? displayDate(last.time, { time: true }) : '暂无识别日志'), '/bills?diagnosis=ocr'],
   ];
   return <Page title="数据中心"><div className="nas-review">
+    <Card size="small"><NasUpdate backupOnly /></Card>
     <Card size="small" title="本机与 NAS" extra={<Tag color="blue">当前使用 NAS</Tag>}>
       <Flex vertical gap={10}>
         <span>这里的修改直接保存到 NAS。需要离线记账时，可在本机账本中手动同步、备份和恢复。</span>

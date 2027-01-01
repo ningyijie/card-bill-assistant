@@ -59,6 +59,8 @@ COPY --link --from=web-build /build/web/dist /app/web/dist
 RUN mkdir -p /app/data/skins && chown -R node:node /app/data
 
 EXPOSE 3000
-# 启动前自动执行数据库迁移
+# NAS 项目先通过原项目的 updater 获取已校验的备份，再启动迁移。
+ARG NAS_PROTECT=0
+RUN if [ "$NAS_PROTECT" = 1 ]; then touch nas-update/guard-required; fi
 USER node
-CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx src/index.ts"]
+CMD ["sh", "-c", "node --import tsx nas-update/before-migrate.mjs && ./node_modules/.bin/prisma migrate deploy && exec ./node_modules/.bin/tsx src/index.ts"]

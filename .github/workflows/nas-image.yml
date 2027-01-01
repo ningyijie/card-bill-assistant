@@ -48,7 +48,9 @@ jobs:
           sbom: false
           cache-from: type=gha,scope=nas-linux-amd64
           cache-to: type=gha,scope=nas-linux-amd64,mode=max
-          build-args: NAS_REFRESH=${{ steps.image.outputs.refresh }}
+          build-args: |
+            NAS_REFRESH=${{ steps.image.outputs.refresh }}
+            NAS_PROTECT=1
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

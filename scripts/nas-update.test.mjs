@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { label, latest, newer } from '../server/nas-update/release.mjs';
-import { context, spec, checkServices, preparationError, verifyDump } from '../server/nas-update/engine.mjs';
+import { context, spec, checkServices, preparationError, verifyDump, checkStartup, storage } from '../server/nas-update/engine.mjs';
+import { protect } from '../server/nas-update/before-migrate.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { gzipSync } from 'node:zlib';
@@ -17,10 +18,57 @@ test('回读区分完整的 mysqldump、缺少结尾的 SQL 和损坏的 gzip', 
   const complete = gzipSync(sample + '-- Dump completed on 2026-12-31 11:00:00\n');
   await writeFile(file, complete);
   await verifyDump(file);
+  await assert.rejects(verifyDump(file, true), /missing ledger/);
+  const tables = ['admin','AppSetting','Card','Bill','_prisma_migrations'].map(n => 'CREATE TABLE \x60'+n+'\x60 (i INT);\n').join('');
+  await writeFile(file, gzipSync(sample + tables + '-- Dump completed on 2026-12-31 11:00:00\n'));
+  await verifyDump(file, true);
   await writeFile(file, gzipSync(sample));
   await assert.rejects(verifyDump(file), /incomplete/);
   await writeFile(file, complete.subarray(0, complete.length - 2));
   await assert.rejects(verifyDump(file));
+});
+const old = { version:'0.9.5-0.8', uuid:'12345678-1234-1234-1234-123456789abc', current:false, empty:false };
+const ready = { startupBackup:true, busy:false };
+const receipt = { version:old.version, completed:1234567, file:'backup-1234567.sql.gz' };
+test('旧库启动只重试只读探测，必须收到当前版本的本次备份回执', async () => {
+  const calls = [];
+  const result = await protect(old, async path => {
+    calls.push(path);
+    if (calls.length === 1) throw Error('starting');
+    return path === '/status' ? ready : receipt;
+  }, async () => {});
+  assert.deepEqual(calls, ['/status','/status','/before-migrate/' + old.uuid]);
+  assert.deepEqual(result, { kind:'verified', file:receipt.file });
+  for (const response of [null, {}, {...receipt,version:'older'}, {...receipt,file:'manual-1.sql.gz'}]) {
+    await assert.rejects(protect(old, async path => path === '/status' ? ready : response), /receipt/);
+  }
+  let attempts = 0;
+  await assert.rejects(protect(old, async path => {
+    if (path === '/status') return {...ready,upgradeBackup:receipt};
+    attempts++;
+    throw Error('backup failed');
+  }), /backup failed/);
+  assert.equal(attempts,1);
+  await assert.rejects(protect(old,async()=>({busy:false}),async()=>{}),/not ready/);
+});
+test('空库和同容器正常重启不轮换备份，待迁移时不能沿用旧文件', async () => {
+  const stop = () => { throw Error('unexpected'); };
+  assert.equal((await protect({...old,empty:true},stop)).kind,'new');
+  assert.equal((await protect({...old,current:true,previous:old},stop)).kind,'restart');
+  const web = async () => ({busy:true,phase:'verifying',target:old.version,backup:receipt.file});
+  assert.equal((await protect({...old,current:true},web)).kind,'web');
+  await assert.rejects(protect({...old,previous:old},web,async()=>{}), /not ready/);
+  await assert.rejects(protect({...old,current:true,previous:{...old,uuid:'other'}},async()=>({phase:'manual'})),/manual/);
+});
+test('没有独立持久化备份卷、镜像不匹配或数据库识别失败时禁止继续', () => {
+  const ctx = { self:{Image:'a', Mounts:[{Destination:storage,Type:'volume',Name:'state',RW:true}]},app:{Image:'a'} };
+  checkStartup(ctx,old.uuid);
+  assert.throws(()=>checkStartup(ctx,'invalid'));
+  ctx.self.Mounts[0].RW=false;
+  assert.throws(()=>checkStartup(ctx,old.uuid), /update-state/);
+  ctx.self.Mounts[0].RW=true;
+  ctx.app.Image='b';
+  assert.throws(()=>checkStartup(ctx,old.uuid), /同时更新/);
 });
 const app = {
   Id: 'a'.repeat(64), Name: '/project-app-1', Config: { User: 'node', Image: 'test.aliyuncs.com/test/app:nas-custom', Env: [], Labels: {} },
